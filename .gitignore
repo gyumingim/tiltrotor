@@ -5,4 +5,5 @@ __pycache__/
 *.avl
 *.dat.bak
 runs/
-bin/          # XFOIL/AVL 실행파일 (MIT 배포본, 각자 다운로드 — README 참고)
+# XFOIL/AVL 실행파일 (MIT 배포본) — 커밋 안 함, tools/download_solvers.py 로 각자 받기
+bin/
