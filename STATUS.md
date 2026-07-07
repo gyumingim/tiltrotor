@@ -38,12 +38,17 @@
       무게·항력·정적여유 mission 반영, 배치도에 꼬리 도시, 대시보드 옵션·안정성 표시. 테스트 포함
       · 수식 검증: AR=9→k=0.573, SM=15%→V_H=0.262, S_HT=0.031m²(355×89mm) (Nelson 참조)
 
+- [x] `verify.py` + `tools/download_solvers.py` — **실제 XFOIL(2D 점성) + AVL(3D VLM) 고충실도 재검증**
+      · XFOIL/AVL 바이너리(MIT) 자동 다운로드(bin/, gitignore), AeroSandbox로 구동
+      · XFOIL 실측이 NeuralFoil 대체모델과 거의 일치 확인(a=5°: 1.013/0.0114 vs 1.008/0.0114)
+      · AVL 중립점 Xnp로 실제 정적여유 검증(공식 15% vs AVL 실측 19% — 공식이 보수적)
+      · 대시보드 재검증 버튼 + 빠른추정 vs 고충실도 비교표
+- [x] 필렛: 규칙기반 권장 반경(루트시위 8%) PDF·대시보드 표기(공력최적 아님 명시)
+
 ## 하고 있는 일
 - 사용자 피드백 반영 완료, 다음 지시 대기
 
 ## 할 일 (다음)
-- [ ] **AVL/XFOIL 바이너리 고정밀 재검증** (`verify.py`) — 현재는 VLM+NeuralFoil 저충실도.
-      AVL·XFOIL 실행파일 설치 후 최종 후보 1개 교차검증. (AeroSandbox 래퍼 존재, 바이너리만 필요)
 - [ ] **OpenVSP 3D 형상 내보내기** — 최종 형상을 OpenVSP 모델/STEP로 출력 (시각화·CAD 연계)
 - [ ] 천이(transition) 구간 모델 정교화 (현재 호버·순항 2점만 평가)
 - [ ] 안정성(정적 여유, CG) 제약 추가

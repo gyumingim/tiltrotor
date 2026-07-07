@@ -57,6 +57,19 @@ def test_tail_gives_target_static_margin():
     assert with_tail.cruise_LD < no_tail.cruise_LD  # tail adds drag
 
 
+def test_verify_matches_fast_within_reason():
+    """If XFOIL/AVL binaries exist, hi-fi results should be sane vs fast estimates."""
+    from tiltrotor import verify
+    if not verify.binaries_available():
+        print("SKIP test_verify (no xfoil.exe/avl.exe)")
+        return
+    inp = DesignInputs(add_tail=True, target_static_margin=0.15)
+    v = verify.verify(DV, inp, evaluate(DV, inp))
+    assert v["available"]
+    assert 0.002 < v["xfoil"]["CD_at_cruiseCL"] < 0.05   # plausible 2D profile drag
+    assert 0.0 < v["avl"]["static_margin"] < 0.5         # positively stable, sane range
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

@@ -371,9 +371,12 @@ def _build_assembly_sheet(dv, inp, res, date_str, designer):
     t.auto_set_font_size(False); t.set_fontsize(7.5); t.scale(1, 1.15)
 
     _title_block(fig, dv, inp, res, date_str, designer)
+    _, area0, _ = _wings(dv, inp.n_wings)[0]
+    root_c = _trapezoid_chords(area0, dv.span_m, dv.taper)[0] * MM
     fig.text(0.04, 0.02,
              "Constraint-driven layout (prop clearance + hover CG balance), not aero-optimized. "
-             "Rotor hubs symmetric about CG so hover thrust balances.",
+             f"Suggested wing-root fillet R ~ {0.08*root_c:.0f} mm (8% root chord rule of thumb, "
+             "NOT aero-optimized — tune in CAD; true fillet drag needs 3D RANS/CFD).",
              fontsize=6.5, color="#555")
     return fig
 

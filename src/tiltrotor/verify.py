@@ -1,0 +1,122 @@
+"""High-fidelity re-check of an optimized design with the REAL XFOIL and AVL.
+
+The optimizer uses fast surrogates (NeuralFoil + AeroBuildup). This module runs
+the actual MIT binaries on the final design so you can see how much to trust the
+fast numbers:
+
+  - XFOIL  : true 2D viscous airfoil polar (transition, separation, stall).
+  - AVL    : true 3D vortex-lattice — CL, induced CD, pitching moment, and the
+             neutral point Xnp, which gives a REAL static-margin check on the
+             tail sizing (vs the hand-formula used during optimization).
+
+Binaries live in <repo>/bin/ (xfoil.exe, avl.exe). If missing, verify() returns
+{"available": False} so the UI can explain how to get them.
+
+NOTE: AVL is inviscid and XFOIL is 2D — neither resolves fillets or junction
+flow. That is fundamentally a 3D-RANS (CFD) problem, out of scope here.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import aerosandbox as asb
+import aerosandbox.numpy as np
+
+from .config import DesignInputs, DesignVars
+from .geometry import build_airplane, build_wing
+from .layout import X_AC_WING, compute_tail
+from .mission import Result
+
+_BIN = Path(__file__).resolve().parents[2] / "bin"
+XFOIL_CMD = _BIN / "xfoil.exe"
+AVL_CMD = _BIN / "avl.exe"
+_NACA0012 = "naca0012"
+
+
+def binaries_available() -> bool:
+    return XFOIL_CMD.exists() and AVL_CMD.exists()
+
+
+def _full_airplane(dv: DesignVars, inp: DesignInputs):
+    """Airplane for AVL: main wing (+ H/V tail when the monoplane has one)."""
+    if not (inp.add_tail and inp.n_wings == 1):
+        ap = build_airplane(dv, n_wings=inp.n_wings)
+        ap.xyz_ref = [X_AC_WING * dv.mean_chord_m, 0, 0]
+        return ap
+
+    t = compute_tail(dv, inp.target_static_margin)
+    x_cg = X_AC_WING * dv.mean_chord_m
+    arm = t.arm_mm / 1000.0
+    wing = build_wing("Main", dv.wing_area_m2, dv)
+    fin_af = asb.Airfoil(_NACA0012)
+
+    c_h, b_h = t.c_h_mm / 1000, t.b_h_mm / 1000
+    xh = x_cg + arm - 0.25 * c_h
+    htail = asb.Wing(name="Htail", symmetric=True, xsecs=[
+        asb.WingXSec(xyz_le=[xh, 0, 0], chord=c_h, airfoil=fin_af),
+        asb.WingXSec(xyz_le=[xh, b_h / 2, 0], chord=c_h, airfoil=fin_af)])
+
+    c_v, h_v = t.c_v_mm / 1000, t.b_v_mm / 1000
+    xv = x_cg + arm - 0.25 * c_v
+    vtail = asb.Wing(name="Vtail", symmetric=False, xsecs=[
+        asb.WingXSec(xyz_le=[xv, 0, 0], chord=c_v, airfoil=fin_af),
+        asb.WingXSec(xyz_le=[xv, 0, h_v], chord=c_v, airfoil=fin_af)])
+
+    return asb.Airplane(name="tiltrotor", wings=[wing, htail, vtail],
+                        xyz_ref=[x_cg, 0, 0])
+
+
+def _interp_at(x_target, xs, ys):
+    """Interpolate ys at x_target, ignoring NaNs (unconverged XFOIL/AVL points)."""
+    xs, ys = np.array(xs), np.array(ys)
+    ok = np.isfinite(xs) & np.isfinite(ys)
+    xs, ys = xs[ok], ys[ok]
+    if len(xs) < 2:
+        return float("nan")
+    order = np.argsort(xs)
+    return float(np.interp(x_target, xs[order], ys[order]))
+
+
+def verify(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
+    """Run XFOIL + AVL on the optimized design; return a fast-vs-hifi comparison."""
+    if not binaries_available():
+        return {"available": False,
+                "reason": f"xfoil.exe/avl.exe not found in {_BIN}"}
+
+    m = inp.mission
+    atmo = asb.Atmosphere(altitude=m.altitude_m)
+    rho, mu = atmo.density(), atmo.dynamic_viscosity()
+    V, MAC = m.cruise_speed_ms, dv.mean_chord_m
+    Re = rho * V * MAC / mu
+    target_CL = res.cruise_CL
+
+    # --- XFOIL: real 2D viscous polar, profile CD at the cruise section CL ---
+    af = asb.Airfoil(dv.airfoil)
+    xf = asb.XFoil(airfoil=af, Re=Re, mach=V / atmo.speed_of_sound(),
+                   xfoil_command=str(XFOIL_CMD), timeout=60)
+    xr = xf.alpha(np.arange(-2, 11, 1.0))
+    xfoil = {
+        "Re": Re,
+        "CD_at_cruiseCL": _interp_at(target_CL, xr["CL"], xr["CD"]),
+        "CL_max": float(np.nanmax(xr["CL"])) if len(xr["CL"]) else float("nan"),
+    }
+
+    # --- AVL: real 3D VLM — induced CD at cruise CL + neutral point / SM ---
+    ap = _full_airplane(dv, inp)
+    alphas = [1.0, 3.0, 5.0]
+    CLs, CDs, Xnps = [], [], []
+    for a in alphas:
+        r = asb.AVL(airplane=ap, op_point=asb.OperatingPoint(atmosphere=atmo, velocity=V, alpha=a),
+                    avl_command=str(AVL_CMD), timeout=60).run()
+        CLs.append(r["CL"]); CDs.append(r["CD"]); Xnps.append(r["Xnp"])
+    x_cg = X_AC_WING * MAC
+    xnp_mean = float(np.nanmean(Xnps))
+    avl = {
+        "CD_ind_at_cruiseCL": _interp_at(target_CL, CLs, CDs),
+        "Xnp_m": xnp_mean,
+        "static_margin": (xnp_mean - x_cg) / MAC,
+    }
+
+    return {"available": True, "xfoil": xfoil, "avl": avl,
+            "fast": {"L_over_D": res.cruise_LD, "static_margin": res.static_margin,
+                     "cruise_CL": target_CL}}

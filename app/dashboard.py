@@ -26,7 +26,7 @@ from tiltrotor.config import (  # noqa: E402
 from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
 from tiltrotor.optimize import optimize  # noqa: E402
 from tiltrotor.layout import compute_layout  # noqa: E402
-from tiltrotor import export  # noqa: E402
+from tiltrotor import export, verify  # noqa: E402
 
 st.set_page_config(page_title="Tiltrotor Designer", page_icon="🚁", layout="wide")
 st.title("🚁 틸트로터 개념설계 최적화기")
@@ -203,6 +203,31 @@ if "best" in st.session_state:
         dl[1].download_button(f"✈️ 에어포일 {d.airfoil}.dat", export.airfoil_dat(d),
                               file_name=f"{d.airfoil}.dat", mime="text/plain",
                               use_container_width=True)
+        root_c = export.geometry_dims(d, inp)["wings"][0]["root_chord_mm"]
+        st.caption(f"💡 CAD 참고 — 권장 윙루트 필렛 반경 R ≈ {0.08*root_c:.0f} mm "
+                   f"(루트시위 8% 경험칙, **공력 최적값 아님** · Fusion에서 조정). "
+                   f"필렛 공력 최적화는 3D RANS(CFD) 영역이라 본 도구로는 불가.")
+
+        st.subheader("🔬 고충실도 재검증 (실제 XFOIL + AVL)")
+        if not verify.binaries_available():
+            st.warning("bin/xfoil.exe, bin/avl.exe 가 없습니다. "
+                       "`python tools/download_solvers.py` 실행 후 이용하세요.")
+        elif st.button("XFOIL + AVL 로 재검증 실행 (~5초)", use_container_width=True):
+            with st.spinner("실제 XFOIL(2D 점성) + AVL(3D VLM) 구동 중..."):
+                st.session_state["verify"] = verify.verify(d, inp, r)
+        if st.session_state.get("verify", {}).get("available"):
+            v = st.session_state["verify"]
+            import pandas as pd
+            rows = [
+                ["순항 CL (트림)", f"{v['fast']['cruise_CL']:.3f}", "—", "무게 트림"],
+                ["프로파일 CD (2D)", "NeuralFoil 내재", f"{v['xfoil']['CD_at_cruiseCL']:.5f}",
+                 f"XFOIL, Re={v['xfoil']['Re']:.0f}"],
+                ["유도 CD (3D)", "AeroBuildup 내재", f"{v['avl']['CD_ind_at_cruiseCL']:.5f}", "AVL VLM"],
+                ["정적여유 (SM)", f"{v['fast']['static_margin']*100:.1f}%",
+                 f"{v['avl']['static_margin']*100:.1f}%", "AVL 실제 중립점 Xnp"],
+            ]
+            st.table(pd.DataFrame(rows, columns=["항목", "빠른 추정(최적화)", "고충실도", "비고"]))
+            st.caption("※ XFOIL은 2D 점성, AVL은 3D 비점성입니다 — 둘 다 필렛/접합부는 못 봅니다(그건 RANS).")
 
         with st.expander("에어포일별 최적화 점수 (낮을수록 좋음)"):
             for af, score in best.history:
