@@ -20,6 +20,7 @@ from .config import DesignVars, MaterialSpec
 from .geometry import _trapezoid_chords
 
 WING_AREAL_DENSITY = 2.5     # kg/m^2 built wing mass (foam-composite small UAV)
+TAIL_AREAL_DENSITY = 2.0     # kg/m^2 built tail mass (thin stabiliser surfaces)
 FUSELAGE_MASS_FRACTION = 0.12  # fuselage+booms as fraction of MTOW
 AVIONICS_MASS_KG = 0.30      # FC, GPS, radio, wiring
 BATTERY_SPECIFIC_ENERGY_WH_KG = 180.0  # LiPo pack, usable (~150-200 typical)
@@ -73,13 +74,18 @@ def battery_mass_kg(energy_Wh: float) -> float:
     return energy_Wh / (BATTERY_SPECIFIC_ENERGY_WH_KG * BATTERY_USABLE_FRACTION)
 
 
+def tail_mass_kg(tail_area_m2: float) -> float:
+    return TAIL_AREAL_DENSITY * tail_area_m2
+
+
 def mtow_kg(dv: DesignVars, payload_kg: float, battery_kg: float,
-            rotor_mass_kg: float, mat: MaterialSpec | None = None) -> float:
+            rotor_mass_kg: float, mat: MaterialSpec | None = None,
+            tail_kg: float = 0.0) -> float:
     """Close the weight buildup. Fuselage scales with MTOW, so solve for it.
 
-    MTOW = payload + battery + wing + propulsion + avionics + f*MTOW
+    MTOW = payload + battery + wing + tail + propulsion + avionics + f*MTOW
     => MTOW = (fixed terms) / (1 - f)
     """
-    fixed = (payload_kg + battery_kg + wing_mass_kg(dv, mat)
+    fixed = (payload_kg + battery_kg + wing_mass_kg(dv, mat) + tail_kg
              + rotor_mass_kg + AVIONICS_MASS_KG)
     return fixed / (1.0 - FUSELAGE_MASS_FRACTION)

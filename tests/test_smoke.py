@@ -47,6 +47,16 @@ def test_layout_hover_balanced():
     assert lay.boom_y_mm > lay.rotor_radius_mm  # rotors clear the centreline/fuselage
 
 
+def test_tail_gives_target_static_margin():
+    """Sized tail should hit the requested static margin; tail costs weight+drag."""
+    with_tail = evaluate(DV, DesignInputs(add_tail=True, target_static_margin=0.15))
+    no_tail = evaluate(DV, DesignInputs(add_tail=False))
+    assert abs(with_tail.static_margin - 0.15) < 0.02
+    assert no_tail.static_margin == 0.0
+    assert with_tail.mtow_kg > no_tail.mtow_kg      # tail adds mass
+    assert with_tail.cruise_LD < no_tail.cruise_LD  # tail adds drag
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

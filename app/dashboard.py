@@ -40,6 +40,10 @@ with st.sidebar:
     n_rotors = st.selectbox("로터 개수", [4, 6], index=0)
     n_wings = st.selectbox("날개 개수", [1, 2], index=0,
                            format_func=lambda n: {1: "1 (단엽)", 2: "2 (직렬 탠덤)"}[n])
+    add_tail = st.checkbox("꼬리(안정판) 자동 추가", value=True,
+                           help="단엽에만 적용. 탠덤(2날개)은 뒷날개가 안정판 역할.")
+    target_sm = st.slider("목표 정적여유 (% MAC)", 5, 25, 15,
+                          help="순항 피치 안정성. 보통 10~15%가 적당(클수록 안정↑, 조종성↓).") / 100.0
 
     st.header("2. 미션")
     payload = st.number_input("적재량 (kg)", 0.0, 100.0, 2.0, 0.5)
@@ -83,6 +87,7 @@ def make_inputs() -> DesignInputs:
         material=MaterialSpec(use_printed=use_printed, density_kg_m3=mat_density,
                               n_walls=int(n_walls), line_width_mm=line_w,
                               infill_fraction=infill),
+        add_tail=add_tail, target_static_margin=target_sm,
     )
 
 
@@ -174,7 +179,18 @@ if "best" in st.session_state:
         c[1].metric("동체 폭", f"{lay.fus_width_mm:.0f} mm")
         c[2].metric("동체 높이", f"{lay.fus_height_mm:.0f} mm")
         c[3].metric("CG 위치", f"날개 LE +{lay.x_cg_mm:.0f} mm")
-        st.caption("PDF 2번째 시트에 로터·붐·동체 위치가 치수와 함께 상면도로 출력됩니다.")
+
+        if lay.tail is not None:
+            t = lay.tail
+            c = st.columns(4)
+            c[0].metric("정적여유 (안정성)", f"{r.static_margin*100:.1f}% MAC")
+            c[1].metric("수평미익", f"{t.b_h_mm:.0f}×{t.c_h_mm:.0f} mm")
+            c[2].metric("수직미익", f"{t.b_v_mm:.0f}×{t.c_v_mm:.0f} mm")
+            c[3].metric("꼬리 모멘트암", f"{t.arm_mm:.0f} mm")
+        else:
+            st.info("탠덤(2날개) 구성: 뒷날개가 안정판 역할 → 별도 꼬리 없음. "
+                    "단엽에서 꼬리 안정성을 보려면 날개 개수를 1로 두세요.")
+        st.caption("PDF 2번째 시트에 로터·붐·동체·꼬리 위치가 치수와 함께 상면도로 출력됩니다.")
 
         st.subheader("📐 Fusion용 내보내기")
         st.caption("PDF의 Cr·Ct 치수로 에어포일 .dat를 스케일→로프트하면 3D 외형 완성. "

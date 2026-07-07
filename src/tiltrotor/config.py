@@ -89,6 +89,8 @@ class DesignInputs:
     weights: ObjectiveWeights = field(default_factory=ObjectiveWeights)
     bounds: Bounds = field(default_factory=Bounds)
     material: MaterialSpec = field(default_factory=MaterialSpec)
+    add_tail: bool = True                 # size a conventional tail (monoplane only)
+    target_static_margin: float = 0.15    # desired pitch stability margin (fraction of MAC)
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
 
 

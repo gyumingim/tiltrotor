@@ -24,6 +24,7 @@ G = 9.81
 HOVER_DOWNLOAD_FACTOR = 1.05         # thrust must beat weight by ~5% (wake on wing)
 BASE_FUSELAGE_CDA_M2 = 0.012         # flat-plate equiv. drag area, small UAV body
 STOPPED_ROTOR_CDA_PER_R2 = 0.05      # per stopped rotor: CDA = factor * R^2 (folded prop)
+TAIL_CF = 0.010                      # skin-friction coeff for tail wetted-area drag
 
 
 @dataclass
@@ -35,6 +36,7 @@ class Result:
     cruise_LD: float
     battery_kg: float
     cruise_CL: float
+    static_margin: float = 0.0   # 0 = no tail (neutral, FC-stabilized)
     reason: str = ""
 
 
@@ -61,6 +63,16 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     rotor_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors)
     endurance_h = m.target_endurance_min / 60.0
     hover_h = m.hover_time_min / 60.0
+
+    # Tail (lazy import avoids the layout<->mission import cycle). Adds mass,
+    # parasite drag, and sets the static margin. None for tandem / disabled.
+    tail_kg, static_margin = 0.0, 0.0
+    if inp.add_tail and inp.n_wings == 1:
+        from .layout import compute_tail
+        tail = compute_tail(dv, inp.target_static_margin)
+        tail_kg = weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2)
+        extra_CDA += TAIL_CF * 2 * (tail.S_h_m2 + tail.S_v_m2)  # flat-plate wetted drag
+        static_margin = tail.static_margin
 
     # The drag polar depends only on geometry and speed, not on weight, so
     # compute it once. The weight loop below just re-reads CD at the new
@@ -89,7 +101,8 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
 
         energy_Wh = cruise_P * endurance_h + hover_P * hover_h
         batt_kg = weights.battery_mass_kg(energy_Wh)
-        new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg, inp.material)
+        new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg,
+                                   inp.material, tail_kg)
 
         if abs(new_mtow - mtow) < tol:
             mtow = new_mtow
@@ -107,4 +120,5 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
         cruise_LD=cruise_CL / cruise_CD,
         battery_kg=batt_kg,
         cruise_CL=cruise_CL,
+        static_margin=static_margin,
     )

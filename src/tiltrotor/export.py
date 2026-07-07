@@ -220,6 +220,20 @@ def _draw_assembly(ax, dv: DesignVars, inp: DesignInputs, lay: Layout):
         ax.add_patch(Circle((y, -x), R, fill=False, ec="#b45309", lw=1.4, zorder=4))
         ax.plot(y, -x, "o", color="#b45309", ms=3, zorder=5)
 
+    # tail: central boom + horizontal stab (planform) + vertical stab (edge-on)
+    if lay.tail is not None:
+        t = lay.tail
+        fx1 = lay.x_cg_mm + lay.fus_len_mm / 2
+        ax.plot([0, 0], [-fx1, -lay.tail_x_ac_mm], color="#374151", lw=2.0, zorder=1)
+        h_le = lay.tail_x_ac_mm - 0.25 * t.c_h_mm      # AC at 25% chord
+        ax.fill([-t.b_h_mm / 2, t.b_h_mm / 2, t.b_h_mm / 2, -t.b_h_mm / 2],
+                [-h_le, -h_le, -(h_le + t.c_h_mm), -(h_le + t.c_h_mm)],
+                color="#fee2e2", ec="#b91c1c", lw=1.1, zorder=3)     # H-stab
+        tv = 0.12 * t.c_v_mm
+        v_le = lay.tail_x_ac_mm - 0.25 * t.c_v_mm
+        ax.fill([-tv, tv, tv, -tv], [-v_le, -v_le, -(v_le + t.c_v_mm), -(v_le + t.c_v_mm)],
+                color="#94a3b8", ec="#334155", lw=1.0, zorder=4)     # V-stab (edge-on)
+
     # dimensions
     top = -(min(xs) - R)
     _dim_h(ax, -by, by, top + 0.10 * lay.boom_len_mm,
@@ -343,6 +357,13 @@ def _build_assembly_sheet(dv, inp, res, date_str, designer):
                 ["CG aft of wing LE", f"{lay.x_cg_mm:.0f} mm (25% MAC)"]]
     for i, (x, y) in enumerate(lay.rotors_xy_mm):
         lay_rows.append([f"Rotor {i+1} (x, y)", f"({x:.0f}, {y:.0f}) mm"])
+    if lay.tail is not None:
+        t = lay.tail
+        lay_rows += [["— Tail —", ""],
+                     ["  H-stab (span x chord)", f"{t.b_h_mm:.0f} x {t.c_h_mm:.0f} mm"],
+                     ["  V-stab (span x chord)", f"{t.b_v_mm:.0f} x {t.c_v_mm:.0f} mm"],
+                     ["  Tail arm", f"{t.arm_mm:.0f} mm"],
+                     ["  Static margin", f"{t.static_margin*100:.1f}% MAC"]]
     ax_t = fig.add_axes([0.66, 0.30, 0.30, 0.58]); ax_t.axis("off")
     ax_t.set_title("Layout (mm) — packaging/CG rules", loc="left", fontsize=10)
     t = ax_t.table(cellText=lay_rows, colLabels=["parameter", "value"],
