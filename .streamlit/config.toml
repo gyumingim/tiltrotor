@@ -1,0 +1,3 @@
+# 사용통계 수집 끄기 (이메일 프롬프트는 ~/.streamlit/credentials.toml 로 억제)
+[browser]
+gatherUsageStats = false
