@@ -15,11 +15,14 @@ import io
 import matplotlib
 matplotlib.use("Agg")  # headless: no display needed inside Streamlit/server
 import matplotlib.pyplot as plt
+from matplotlib.patches import Circle
+from matplotlib.backends.backend_pdf import PdfPages
 import numpy as np
 import aerosandbox as asb
 
 from .config import DesignInputs, DesignVars
 from .geometry import _trapezoid_chords
+from .layout import Layout, compute_layout
 from .mission import Result
 
 MM = 1000.0  # m -> mm
@@ -184,6 +187,59 @@ def _draw_airfoil(ax, dv: DesignVars, chord_mm: float):
     ax.set_aspect("equal"); ax.axis("off")
 
 
+def _draw_assembly(ax, dv: DesignVars, inp: DesignInputs, lay: Layout):
+    """Top-view general arrangement: wing, fuselage, 4 rotor disks, booms + dims.
+
+    Plot frame: horizontal = lateral y (centreline 0), vertical = -x_aft so the
+    nose is up. All dimensions in mm.
+    """
+    _, area, _ = _wings(dv, inp.n_wings)[0]
+    Cr, Ct = [c * MM for c in _trapezoid_chords(area, dv.span_m, dv.taper)]
+    b2 = dv.span_m / 2 * MM
+    sx = b2 * np.tan(np.radians(dv.sweep_deg))
+    R, by = lay.rotor_radius_mm, lay.boom_y_mm
+
+    # wing (both halves): points in (y_lat, x_aft) -> plot (y, -x)
+    for s in (1, -1):
+        ys = [0, s * b2, s * b2, 0]
+        xa = [0, sx, sx + Ct, Cr]
+        ax.fill([y for y in ys], [-x for x in xa], color="#dbeafe",
+                ec="#1d4ed8", lw=1.2, zorder=2)
+
+    # fuselage box centred at x_cg
+    fx0, fx1 = lay.x_cg_mm - lay.fus_len_mm / 2, lay.x_cg_mm + lay.fus_len_mm / 2
+    fw = lay.fus_width_mm / 2
+    ax.fill([-fw, fw, fw, -fw], [-fx0, -fx0, -fx1, -fx1], color="#e5e7eb",
+            ec="#374151", lw=1.2, zorder=3)
+
+    # booms (two side rails) + rotor disks
+    xs = sorted({x for x, _ in lay.rotors_xy_mm})
+    for s in (1, -1):
+        ax.plot([s * by, s * by], [-xs[0], -xs[1]], color="#374151", lw=2.4, zorder=1)
+    for (x, y) in lay.rotors_xy_mm:
+        ax.add_patch(Circle((y, -x), R, fill=False, ec="#b45309", lw=1.4, zorder=4))
+        ax.plot(y, -x, "o", color="#b45309", ms=3, zorder=5)
+
+    # dimensions
+    top = -(min(xs) - R)
+    _dim_h(ax, -by, by, top + 0.10 * lay.boom_len_mm,
+           f"rotor lateral = {lay.rotor_lat_sep_mm:.0f}", ext_to=top, tside=1)
+    _dim_v(ax, -(-xs[0]), -(-xs[1]), by + 0.14 * lay.boom_len_mm,
+           f"boom = {lay.boom_len_mm:.0f}", tside=1)
+    _dim_v(ax, -xs[0], -xs[1], -by - 0.14 * lay.boom_len_mm,
+           f"rotor long = {lay.rotor_long_sep_mm:.0f}", tside=-1)
+    _dim_v(ax, -fx0, -fx1, -fw - 0.06 * lay.boom_len_mm,
+           f"fus L = {lay.fus_len_mm:.0f}", tside=-1)
+    _dim_h(ax, -fw, fw, -fx0 + 0.03 * lay.boom_len_mm,
+           f"fus W = {lay.fus_width_mm:.0f}", ext_to=-fx0, tside=1)
+    ax.plot(0, -lay.x_cg_mm, "+", color="#111", ms=10, mew=1.5, zorder=6)  # CG marker
+    ax.text(0.02, 0.02, "+ = CG (25% MAC)", transform=ax.transAxes, fontsize=7,
+            color="#111")
+
+    ax.set_title("GENERAL ARRANGEMENT — top view   [mm]", fontsize=10, fontweight="bold")
+    ax.set_aspect("equal"); ax.axis("off")
+
+
 def _title_block(fig, dv, inp, res, date_str, designer):
     """Standard engineering title block in the bottom-right corner."""
     ax = fig.add_axes([0.66, 0.03, 0.30, 0.20]); ax.axis("off")
@@ -212,7 +268,7 @@ def _build_figure(dv: DesignVars, inp: DesignInputs, res: Result,
     dims = geometry_dims(dv, inp)
     root_chord_mm = dims["wings"][0]["root_chord_mm"]
     fig = plt.figure(figsize=(11.7, 8.3))  # A4 landscape (inches)
-    fig.suptitle("TILTROTOR — CONCEPTUAL DESIGN DRAWING",
+    fig.suptitle("TILTROTOR — WING DETAIL (Sheet 1/2)",
                  fontsize=13, fontweight="bold")
 
     ax_pf = fig.add_axes([0.05, 0.40, 0.54, 0.50])
@@ -266,11 +322,48 @@ def _build_figure(dv: DesignVars, inp: DesignInputs, res: Result,
     return fig
 
 
+def _build_assembly_sheet(dv, inp, res, date_str, designer):
+    """Sheet 2: general-arrangement top view + layout table + title block."""
+    lay = compute_layout(dv, inp, res)
+    fig = plt.figure(figsize=(11.7, 8.3))
+    fig.suptitle("TILTROTOR — GENERAL ARRANGEMENT (Sheet 2/2)",
+                 fontsize=13, fontweight="bold")
+
+    ax = fig.add_axes([0.04, 0.30, 0.60, 0.60])
+    _draw_assembly(ax, dv, inp, lay)
+
+    lay_rows = [["Overall length", f"{lay.total_length_mm:.0f} mm"],
+                ["Rotor diameter", f"{2*lay.rotor_radius_mm:.0f} mm"],
+                ["Rotor long. spacing", f"{lay.rotor_long_sep_mm:.0f} mm"],
+                ["Rotor lateral spacing", f"{lay.rotor_lat_sep_mm:.0f} mm"],
+                ["Boom length", f"{lay.boom_len_mm:.0f} mm"],
+                ["Boom y (each side)", f"{lay.boom_y_mm:.0f} mm"],
+                ["Fuselage L x W x H",
+                 f"{lay.fus_len_mm:.0f} x {lay.fus_width_mm:.0f} x {lay.fus_height_mm:.0f}"],
+                ["CG aft of wing LE", f"{lay.x_cg_mm:.0f} mm (25% MAC)"]]
+    for i, (x, y) in enumerate(lay.rotors_xy_mm):
+        lay_rows.append([f"Rotor {i+1} (x, y)", f"({x:.0f}, {y:.0f}) mm"])
+    ax_t = fig.add_axes([0.66, 0.30, 0.30, 0.58]); ax_t.axis("off")
+    ax_t.set_title("Layout (mm) — packaging/CG rules", loc="left", fontsize=10)
+    t = ax_t.table(cellText=lay_rows, colLabels=["parameter", "value"],
+                   cellLoc="left", loc="center")
+    t.auto_set_font_size(False); t.set_fontsize(7.5); t.scale(1, 1.15)
+
+    _title_block(fig, dv, inp, res, date_str, designer)
+    fig.text(0.04, 0.02,
+             "Constraint-driven layout (prop clearance + hover CG balance), not aero-optimized. "
+             "Rotor hubs symmetric about CG so hover thrust balances.",
+             fontsize=6.5, color="#555")
+    return fig
+
+
 def build_pdf(dv: DesignVars, inp: DesignInputs, res: Result,
               date_str: str | None = None, designer: str = "Tiltrotor Designer") -> bytes:
-    """One-page A4-landscape dimensioned drawing + numeric tables. Returns PDF bytes."""
-    fig = _build_figure(dv, inp, res, date_str, designer)
+    """Two-sheet A4-landscape drawing set (wing detail + general arrangement)."""
     buf = io.BytesIO()
-    fig.savefig(buf, format="pdf")
-    plt.close(fig)
+    with PdfPages(buf) as pdf:
+        for fig in (_build_figure(dv, inp, res, date_str, designer),
+                    _build_assembly_sheet(dv, inp, res, date_str, designer)):
+            pdf.savefig(fig)
+            plt.close(fig)
     return buf.getvalue()

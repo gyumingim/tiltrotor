@@ -25,6 +25,7 @@ from tiltrotor.config import (  # noqa: E402
 )
 from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
 from tiltrotor.optimize import optimize  # noqa: E402
+from tiltrotor.layout import compute_layout  # noqa: E402
 from tiltrotor import export  # noqa: E402
 
 st.set_page_config(page_title="Tiltrotor Designer", page_icon="🚁", layout="wide")
@@ -160,6 +161,20 @@ if "best" in st.session_state:
         g = st.columns(2)
         g[0].plotly_chart(planform_figure(d, inp.n_wings), use_container_width=True)
         g[1].plotly_chart(polar_figure(inp, d), use_container_width=True)
+
+        st.subheader("🛩️ 기체 배치 (패키징·CG 규칙)")
+        lay = compute_layout(d, inp, r)
+        c = st.columns(4)
+        c[0].metric("전체 길이", f"{lay.total_length_mm:.0f} mm")
+        c[1].metric("붐 길이", f"{lay.boom_len_mm:.0f} mm")
+        c[2].metric("로터 전후 간격", f"{lay.rotor_long_sep_mm:.0f} mm")
+        c[3].metric("로터 좌우 간격", f"{lay.rotor_lat_sep_mm:.0f} mm")
+        c = st.columns(4)
+        c[0].metric("동체 길이", f"{lay.fus_len_mm:.0f} mm")
+        c[1].metric("동체 폭", f"{lay.fus_width_mm:.0f} mm")
+        c[2].metric("동체 높이", f"{lay.fus_height_mm:.0f} mm")
+        c[3].metric("CG 위치", f"날개 LE +{lay.x_cg_mm:.0f} mm")
+        st.caption("PDF 2번째 시트에 로터·붐·동체 위치가 치수와 함께 상면도로 출력됩니다.")
 
         st.subheader("📐 Fusion용 내보내기")
         st.caption("PDF의 Cr·Ct 치수로 에어포일 .dat를 스케일→로프트하면 3D 외형 완성. "

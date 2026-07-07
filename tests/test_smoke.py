@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
 from tiltrotor.geometry import build_airplane
+from tiltrotor.layout import compute_layout
 from tiltrotor.mission import evaluate
 
 DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
@@ -34,6 +35,16 @@ def test_front2_costs_more_than_all4():
     f = evaluate(DV, DesignInputs(tilt=TiltConfig.FRONT2))
     assert f.cruise_power_W > a.cruise_power_W
     assert f.cruise_LD < a.cruise_LD
+
+
+def test_layout_hover_balanced():
+    """Rotor hubs must be longitudinally symmetric about the CG (hover balance)."""
+    inp = DesignInputs()
+    lay = compute_layout(DV, inp, evaluate(DV, inp))
+    xs = [x for x, _ in lay.rotors_xy_mm]
+    assert abs(sum(xs) / len(xs) - lay.x_cg_mm) < 1e-6
+    assert lay.fus_len_mm > 0 and lay.boom_len_mm > 0
+    assert lay.boom_y_mm > lay.rotor_radius_mm  # rotors clear the centreline/fuselage
 
 
 if __name__ == "__main__":
