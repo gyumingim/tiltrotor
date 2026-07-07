@@ -19,10 +19,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from tiltrotor.aero import cruise_polar  # noqa: E402
 from tiltrotor.config import (  # noqa: E402
-    AIRFOIL_CANDIDATES, Bounds, DesignInputs, Mission, ObjectiveWeights, TiltConfig,
+    AIRFOIL_CANDIDATES, Bounds, DesignInputs, MaterialSpec, Mission,
+    ObjectiveWeights, TiltConfig,
 )
 from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
 from tiltrotor.optimize import optimize  # noqa: E402
+from tiltrotor import export  # noqa: E402
 
 st.set_page_config(page_title="Tiltrotor Designer", page_icon="🚁", layout="wide")
 st.title("🚁 틸트로터 개념설계 최적화기")
@@ -54,6 +56,14 @@ with st.sidebar:
         ar_rng = st.slider("가로세로비 (AR)", 4.0, 20.0, (5.0, 14.0))
         r_rng = st.slider("로터 반지름 (m)", 0.08, 0.8, (0.12, 0.45))
 
+    with st.expander("5. 재료 / 프린팅 (무게 추정)"):
+        use_printed = st.checkbox("3D 프린팅 질량으로 추정", value=True)
+        mat_density = st.number_input("재료 밀도 (kg/m³)", 500.0, 2000.0, 1240.0, 10.0,
+                                      help="PLA ≈ 1240")
+        n_walls = st.number_input("벽(월) 개수", 1, 8, 2)
+        line_w = st.number_input("라인 폭 (mm)", 0.2, 1.0, 0.4, 0.05)
+        infill = st.number_input("채움 비율 (%)", 0.0, 100.0, 5.0, 1.0) / 100.0
+
     budget = st.select_slider("탐색 강도", ["fast", "normal", "thorough"], value="fast",
                               format_func=lambda b: {"fast": "빠름 (~1-2분)", "normal": "보통 (~3-5분)",
                                                      "thorough": "정밀 (~10분+)"}[b])
@@ -68,6 +78,9 @@ def make_inputs() -> DesignInputs:
                         hover_time_min=hover_t),
         weights=ObjectiveWeights(hover=w_hover, cruise=w_cruise, weight=w_weight),
         bounds=Bounds(span_m=span_rng, aspect_ratio=ar_rng, rotor_radius_m=r_rng),
+        material=MaterialSpec(use_printed=use_printed, density_kg_m3=mat_density,
+                              n_walls=int(n_walls), line_width_mm=line_w,
+                              infill_fraction=infill),
     )
 
 
@@ -146,6 +159,17 @@ if "best" in st.session_state:
         g = st.columns(2)
         g[0].plotly_chart(planform_figure(d, inp.n_wings), use_container_width=True)
         g[1].plotly_chart(polar_figure(inp, d), use_container_width=True)
+
+        st.subheader("📐 Fusion용 내보내기")
+        st.caption("PDF의 Cr·Ct 치수로 에어포일 .dat를 스케일→로프트하면 3D 외형 완성. "
+                   "필렛·스파·마운트는 Fusion에서 추가하세요.")
+        dl = st.columns(2)
+        dl[0].download_button("📄 치수 PDF 다운로드", export.build_pdf(d, inp, r),
+                              file_name="tiltrotor_design.pdf", mime="application/pdf",
+                              use_container_width=True)
+        dl[1].download_button(f"✈️ 에어포일 {d.airfoil}.dat", export.airfoil_dat(d),
+                              file_name=f"{d.airfoil}.dat", mime="text/plain",
+                              use_container_width=True)
 
         with st.expander("에어포일별 최적화 점수 (낮을수록 좋음)"):
             for af, score in best.history:

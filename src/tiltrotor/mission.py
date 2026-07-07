@@ -89,7 +89,7 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
 
         energy_Wh = cruise_P * endurance_h + hover_P * hover_h
         batt_kg = weights.battery_mass_kg(energy_Wh)
-        new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg)
+        new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg, inp.material)
 
         if abs(new_mtow - mtow) < tol:
             mtow = new_mtow

@@ -48,6 +48,22 @@ class ObjectiveWeights:
 
 
 @dataclass
+class MaterialSpec:
+    """3D-print material + slicer settings used to estimate the printed wing mass.
+
+    Wing mass = shell (n_walls * line_width thick) + gyroid infill fraction of
+    the remaining interior. Defaults are the user's setup: PLA, 2 walls, 5%
+    gyroid. Set `use_printed=False` to fall back to the areal-density estimate.
+    """
+    use_printed: bool = True
+    name: str = "PLA"
+    density_kg_m3: float = 1240.0   # PLA ~1.24 g/cm^3
+    n_walls: int = 2
+    line_width_mm: float = 0.4      # typical 0.4 mm nozzle line width
+    infill_fraction: float = 0.05   # 5% gyroid
+
+
+@dataclass
 class Bounds:
     """(min, max) search range for each continuous design variable."""
     span_m: tuple[float, float] = (0.8, 3.0)
@@ -72,6 +88,7 @@ class DesignInputs:
     mission: Mission = field(default_factory=Mission)
     weights: ObjectiveWeights = field(default_factory=ObjectiveWeights)
     bounds: Bounds = field(default_factory=Bounds)
+    material: MaterialSpec = field(default_factory=MaterialSpec)
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
 
 
