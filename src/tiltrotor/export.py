@@ -11,11 +11,13 @@ the PDF and the analyzed geometry are guaranteed to be the same shape.
 from __future__ import annotations
 
 import io
+import struct
 
 import matplotlib
 matplotlib.use("Agg")  # headless: no display needed inside Streamlit/server
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle
+from matplotlib.collections import PolyCollection
 from matplotlib.backends.backend_pdf import PdfPages
 import numpy as np
 import aerosandbox as asb
@@ -388,6 +390,108 @@ def build_pdf(dv: DesignVars, inp: DesignInputs, res: Result,
     with PdfPages(buf) as pdf:
         for fig in (_build_figure(dv, inp, res, date_str, designer),
                     _build_assembly_sheet(dv, inp, res, date_str, designer)):
+            pdf.savefig(fig)
+            plt.close(fig)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------- full set
+def _stl_triangles(stl_bytes: bytes) -> np.ndarray:
+    """Parse a binary STL into an (n, 3, 3) triangle-vertex array (mm)."""
+    n = struct.unpack("<I", stl_bytes[80:84])[0]
+    tris = np.empty((n, 3, 3), dtype=np.float32)
+    off = 84
+    for i in range(n):
+        vals = struct.unpack("<12f", stl_bytes[off:off + 48]); off += 50
+        tris[i] = np.array(vals[3:12]).reshape(3, 3)
+    return tris
+
+
+def _silhouette(ax, tris, ix, iy, sx=1, sy=1, title=""):
+    polys = tris[:, :, [ix, iy]].astype(float)
+    polys[:, :, 0] *= sx; polys[:, :, 1] *= sy
+    ax.add_collection(PolyCollection(polys, facecolors="#cfe0ff", edgecolors="none"))
+    ax.autoscale(); ax.set_aspect("equal"); ax.axis("off")
+    ax.set_title(title, fontsize=9, fontweight="bold")
+
+
+def _build_threeview_sheet(dv, inp, res, date_str, designer, stl_bytes):
+    """Sheet: top / front / side silhouettes from the 3D solid + overall dims."""
+    tris = _stl_triangles(stl_bytes)
+    p = tris.reshape(-1, 3)
+    L, W, H = (float(np.ptp(p[:, i])) for i in range(3))  # X aft, Y span, Z up
+    fig = plt.figure(figsize=(11.7, 8.3))
+    fig.suptitle("TILTROTOR — 3-VIEW (from 3D solid)   [mm]",
+                 fontsize=13, fontweight="bold")
+    _silhouette(fig.add_axes([0.05, 0.50, 0.55, 0.40]), tris, 1, 0, 1, -1,
+                f"TOP    (span {W:.0f} x length {L:.0f})")
+    _silhouette(fig.add_axes([0.63, 0.50, 0.33, 0.40]), tris, 1, 2, 1, 1,
+                f"FRONT  (span {W:.0f} x height {H:.0f})")
+    _silhouette(fig.add_axes([0.05, 0.14, 0.55, 0.32]), tris, 0, 2, -1, 1,
+                f"SIDE   (length {L:.0f} x height {H:.0f})")
+    fig.text(0.63, 0.45, f"Overall envelope\n L = {L:.0f} mm\n W = {W:.0f} mm\n"
+             f" H = {H:.0f} mm", fontsize=10, va="top", family="monospace")
+    _title_block(fig, dv, inp, res, date_str, designer)
+    fig.text(0.05, 0.02, "Orthographic silhouettes projected from the STEP/STL solid. "
+             "Import the STEP into Fusion for dimensioned production drawings.",
+             fontsize=6.5, color="#555")
+    return fig
+
+
+def _build_struct_bom_sheet(dv, inp, res, date_str, designer):
+    """Sheet: structural beam-model check + bill of materials."""
+    from .structures import compute_structures
+    from .bom import compute_bom, bom_total_g
+    s = compute_structures(dv, inp, res)
+    rows = compute_bom(dv, inp, res)
+
+    fig = plt.figure(figsize=(11.7, 8.3))
+    fig.suptitle("TILTROTOR — STRUCTURE & BOM", fontsize=13, fontweight="bold")
+
+    verdict = "OK" if s.safety_factor >= 1.5 else "UNDER-STRENGTH"
+    st_rows = [["Load factor", f"{s.load_factor:.1f} g"],
+               ["Root bending stress", f"{s.root_bending_stress_MPa:.1f} MPa"],
+               ["Material yield", f"{inp.material.yield_strength_MPa:.0f} MPa"],
+               ["Safety factor", f"{s.safety_factor:.2f}  ({verdict})"],
+               ["Tip deflection", f"{s.tip_deflection_mm:.0f} mm"],
+               ["Spar box h x w", f"{s.spar_height_mm:.0f} x {s.spar_width_mm:.0f} mm"],
+               ["Shell wall", f"{s.wall_thickness_mm:.1f} mm"]]
+    ax_s = fig.add_axes([0.06, 0.55, 0.40, 0.32]); ax_s.axis("off")
+    ax_s.set_title("Wing structure (beam model)", loc="left", fontsize=10)
+    t = ax_s.table(cellText=st_rows, colLabels=["parameter", "value"],
+                   cellLoc="left", loc="center")
+    t.auto_set_font_size(False); t.set_fontsize(8); t.scale(1, 1.25)
+
+    bom_rows = [[r.category, r.item, str(r.qty), f"{r.unit_mass_g:.0f}",
+                 f"{r.total_mass_g:.0f}", r.spec] for r in rows]
+    bom_rows.append(["", "TOTAL", "", "", f"{bom_total_g(rows):.0f}", ""])
+    ax_b = fig.add_axes([0.06, 0.05, 0.90, 0.42]); ax_b.axis("off")
+    ax_b.set_title("Bill of materials (mass in g, conceptual)", loc="left", fontsize=10)
+    tb = ax_b.table(cellText=bom_rows,
+                    colLabels=["Category", "Item", "Qty", "Unit(g)", "Total(g)", "Spec/Note"],
+                    cellLoc="left", loc="center")
+    tb.auto_set_font_size(False); tb.set_fontsize(8); tb.scale(1, 1.25)
+
+    fig.text(0.50, 0.53, f"MTOW {res.mtow_kg:.2f} kg   ·   {date_str or ''}   ·   {designer}",
+             fontsize=9, ha="center", color="#333")
+    fig.text(0.06, 0.01, "Beam-model first-pass sizing (not 3D FEM). BOM masses are conceptual "
+             "estimates — confirm against selected hardware.", fontsize=6.5, color="#555")
+    return fig
+
+
+def build_full_design_pdf(dv: DesignInputs, inp, res, stl_bytes: bytes,
+                          date_str: str | None = None,
+                          designer: str = "Tiltrotor Designer") -> bytes:
+    """Complete drawing set: wing detail, GA, 3-view, structure+BOM."""
+    buf = io.BytesIO()
+    with PdfPages(buf) as pdf:
+        sheets = [
+            _build_figure(dv, inp, res, date_str, designer),
+            _build_assembly_sheet(dv, inp, res, date_str, designer),
+            _build_threeview_sheet(dv, inp, res, date_str, designer, stl_bytes),
+            _build_struct_bom_sheet(dv, inp, res, date_str, designer),
+        ]
+        for fig in sheets:
             pdf.savefig(fig)
             plt.close(fig)
     return buf.getvalue()

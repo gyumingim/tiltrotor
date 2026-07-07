@@ -61,6 +61,8 @@ class MaterialSpec:
     n_walls: int = 2
     line_width_mm: float = 0.4      # typical 0.4 mm nozzle line width
     infill_fraction: float = 0.05   # 5% gyroid
+    yield_strength_MPa: float = 40.0  # PLA printed tensile yield (conservative)
+    youngs_modulus_GPa: float = 3.5   # PLA stiffness
 
 
 @dataclass

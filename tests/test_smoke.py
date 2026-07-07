@@ -70,6 +70,31 @@ def test_verify_matches_fast_within_reason():
     assert 0.0 < v["avl"]["static_margin"] < 0.5         # positively stable, sane range
 
 
+def test_structures_sane():
+    from tiltrotor.structures import compute_structures
+    s = compute_structures(DV, DesignInputs(), evaluate(DV, DesignInputs()), load_factor=3.5)
+    assert s.root_bending_stress_MPa > 0
+    assert s.safety_factor > 0
+    assert s.tip_deflection_mm > 0
+
+
+def test_bom_total_near_mtow():
+    from tiltrotor.bom import compute_bom, bom_total_g
+    inp = DesignInputs()
+    r = evaluate(DV, inp)
+    total_kg = bom_total_g(compute_bom(DV, inp, r)) / 1000
+    assert abs(total_kg - r.mtow_kg) / r.mtow_kg < 0.10   # within 10% of MTOW
+
+
+def test_solid_builds_and_exports():
+    from tiltrotor import solid
+    inp = DesignInputs()
+    comp = solid.build_solid(DV, inp, evaluate(DV, inp))
+    assert comp.volume > 0
+    assert len(solid.export_step_bytes(comp)) > 1000
+    assert len(solid.export_stl_bytes(comp)) > 1000
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

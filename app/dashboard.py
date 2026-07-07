@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -26,7 +27,8 @@ from tiltrotor.config import (  # noqa: E402
 from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
 from tiltrotor.optimize import optimize  # noqa: E402
 from tiltrotor.layout import compute_layout  # noqa: E402
-from tiltrotor import export, verify  # noqa: E402
+from tiltrotor.structures import compute_structures  # noqa: E402
+from tiltrotor import export, verify, solid, bom  # noqa: E402
 
 st.set_page_config(page_title="Tiltrotor Designer", page_icon="🚁", layout="wide")
 st.title("🚁 틸트로터 개념설계 최적화기")
@@ -228,6 +230,43 @@ if "best" in st.session_state:
             ]
             st.table(pd.DataFrame(rows, columns=["항목", "빠른 추정(최적화)", "고충실도", "비고"]))
             st.caption("※ XFOIL은 2D 점성, AVL은 3D 비점성입니다 — 둘 다 필렛/접합부는 못 봅니다(그건 RANS).")
+
+        st.subheader("📦 풀 설계도 (3D 솔리드 + 구조 + BOM)")
+        s = compute_structures(d, inp, r)
+        c = st.columns(4)
+        c[0].metric("안전율 (3.5G)", f"{s.safety_factor:.2f}",
+                    "OK" if s.safety_factor >= 1.5 else "부족", delta_color="off")
+        c[1].metric("루트 굽힘응력", f"{s.root_bending_stress_MPa:.1f} MPa")
+        c[2].metric("팁 처짐 (3.5G)", f"{s.tip_deflection_mm:.0f} mm")
+        c[3].metric("스파 박스 h×w", f"{s.spar_height_mm:.0f}×{s.spar_width_mm:.0f} mm")
+
+        with st.expander("BOM (부품표) 보기"):
+            brows = bom.compute_bom(d, inp, r)
+            df = pd.DataFrame(
+                [[x.category, x.item, x.qty, round(x.unit_mass_g), round(x.total_mass_g), x.spec]
+                 for x in brows],
+                columns=["구분", "품목", "수량", "단중(g)", "합계(g)", "규격/비고"])
+            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.caption(f"BOM 합계 ≈ {bom.bom_total_g(brows):.0f} g  (MTOW 추정 {r.mtow_kg*1000:.0f} g)")
+
+        if st.button("🏗️ 풀 설계도 생성 (3D 솔리드 → STEP/STL + 4시트 PDF, ~5초)",
+                     use_container_width=True):
+            with st.spinner("build123d로 3D 솔리드 생성 중..."):
+                comp = solid.build_solid(d, inp, r)
+                st.session_state["step"] = solid.export_step_bytes(comp)
+                st.session_state["stl"] = solid.export_stl_bytes(comp)
+                st.session_state["fullpdf"] = export.build_full_design_pdf(
+                    d, inp, r, st.session_state["stl"], date_str=str(date.today()))
+        if "step" in st.session_state:
+            dl = st.columns(3)
+            dl[0].download_button("📐 STEP (CAD/Fusion)", st.session_state["step"],
+                                  "tiltrotor.step", "application/step", use_container_width=True)
+            dl[1].download_button("🖨️ STL (프린팅)", st.session_state["stl"],
+                                  "tiltrotor.stl", "model/stl", use_container_width=True)
+            dl[2].download_button("📚 풀 설계도 PDF (4시트)", st.session_state["fullpdf"],
+                                  "full_design.pdf", "application/pdf", use_container_width=True)
+            st.caption("STEP를 Fusion에서 열면 정식 치수 도면·상세설계로 이어집니다. "
+                       "필렛은 규칙 반경(기하학적)만 반영 — 공력 최적은 CFD 영역.")
 
         with st.expander("에어포일별 최적화 점수 (낮을수록 좋음)"):
             for af, score in best.history:
