@@ -9,6 +9,7 @@ performance, a planform + 3D view, and the drag polar.
 from __future__ import annotations
 
 import sys
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -164,7 +165,8 @@ if "best" in st.session_state:
         st.caption("PDF의 Cr·Ct 치수로 에어포일 .dat를 스케일→로프트하면 3D 외형 완성. "
                    "필렛·스파·마운트는 Fusion에서 추가하세요.")
         dl = st.columns(2)
-        dl[0].download_button("📄 치수 PDF 다운로드", export.build_pdf(d, inp, r),
+        dl[0].download_button("📄 치수 PDF 다운로드",
+                              export.build_pdf(d, inp, r, date_str=str(date.today())),
                               file_name="tiltrotor_design.pdf", mime="application/pdf",
                               use_container_width=True)
         dl[1].download_button(f"✈️ 에어포일 {d.airfoil}.dat", export.airfoil_dat(d),
