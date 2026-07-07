@@ -1,0 +1,156 @@
+"""Streamlit dashboard for the tiltrotor conceptual-design tool.
+
+Run:  streamlit run app/dashboard.py
+
+Left panel = the fixed problem (tilt layout, mission, objective priorities,
+search bounds). Press Optimize; the right panel shows the best design, its
+performance, a planform + 3D view, and the drag polar.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import plotly.graph_objects as go
+import streamlit as st
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tiltrotor.aero import cruise_polar  # noqa: E402
+from tiltrotor.config import (  # noqa: E402
+    AIRFOIL_CANDIDATES, Bounds, DesignInputs, Mission, ObjectiveWeights, TiltConfig,
+)
+from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
+from tiltrotor.optimize import optimize  # noqa: E402
+
+st.set_page_config(page_title="Tiltrotor Designer", page_icon="🚁", layout="wide")
+st.title("🚁 틸트로터 개념설계 최적화기")
+st.caption("AeroSandbox(VLM + NeuralFoil) 엔진 · 조건을 넣으면 최적 날개 형상·기체 크기를 찾아줍니다.")
+
+# ------------------------------------------------------------------ sidebar
+with st.sidebar:
+    st.header("1. 형상 구성 (고정)")
+    tilt = st.radio("틸트 구성", list(TiltConfig),
+                    format_func=lambda t: {"all4": "4개 전부 틸트", "front2": "앞 2개만 틸트"}[t.value])
+    n_rotors = st.selectbox("로터 개수", [4, 6], index=0)
+    n_wings = st.selectbox("날개 개수", [1, 2], index=0,
+                           format_func=lambda n: {1: "1 (단엽)", 2: "2 (직렬 탠덤)"}[n])
+
+    st.header("2. 미션")
+    payload = st.number_input("적재량 (kg)", 0.0, 100.0, 2.0, 0.5)
+    cruise_v = st.number_input("순항 속도 (m/s)", 8.0, 80.0, 20.0, 1.0)
+    altitude = st.number_input("고도 (m)", 0.0, 5000.0, 0.0, 100.0)
+    endurance = st.number_input("목표 체공 (분)", 5.0, 300.0, 30.0, 5.0)
+    hover_t = st.number_input("호버 시간 예산 (분)", 0.5, 20.0, 2.0, 0.5)
+
+    st.header("3. 최적화 목표 우선순위")
+    w_hover = st.slider("호버 전력 최소화", 0.0, 3.0, 1.0, 0.5)
+    w_cruise = st.slider("순항 전력 최소화", 0.0, 3.0, 1.0, 0.5)
+    w_weight = st.slider("중량 최소화", 0.0, 3.0, 1.0, 0.5)
+
+    with st.expander("4. 탐색 범위 (고급)"):
+        span_rng = st.slider("스팬 (m)", 0.5, 5.0, (0.8, 3.0))
+        ar_rng = st.slider("가로세로비 (AR)", 4.0, 20.0, (5.0, 14.0))
+        r_rng = st.slider("로터 반지름 (m)", 0.08, 0.8, (0.12, 0.45))
+
+    budget = st.select_slider("탐색 강도", ["fast", "normal", "thorough"], value="fast",
+                              format_func=lambda b: {"fast": "빠름 (~1-2분)", "normal": "보통 (~3-5분)",
+                                                     "thorough": "정밀 (~10분+)"}[b])
+    run = st.button("🚀 최적화 실행", type="primary", use_container_width=True)
+
+
+def make_inputs() -> DesignInputs:
+    return DesignInputs(
+        tilt=tilt, n_rotors=n_rotors, n_wings=n_wings,
+        mission=Mission(payload_kg=payload, cruise_speed_ms=cruise_v,
+                        altitude_m=altitude, target_endurance_min=endurance,
+                        hover_time_min=hover_t),
+        weights=ObjectiveWeights(hover=w_hover, cruise=w_cruise, weight=w_weight),
+        bounds=Bounds(span_m=span_rng, aspect_ratio=ar_rng, rotor_radius_m=r_rng),
+    )
+
+
+def planform_figure(dv, n_wings) -> go.Figure:
+    """Top-down planform outline (both half-wings)."""
+    fig = go.Figure()
+    areas = [dv.wing_area_m2] if n_wings == 1 else [dv.wing_area_m2 / 2] * 2
+    x_offsets = [0.0] if n_wings == 1 else [0.0, 2.5 * _trapezoid_chords(areas[0], dv.span_m, dv.taper)[0]]
+    for area, x0 in zip(areas, x_offsets):
+        c_root, c_tip = _trapezoid_chords(area, dv.span_m, dv.taper)
+        half = dv.span_m / 2
+        x_tip = x0 + half * np.tan(np.radians(dv.sweep_deg))
+        # right half then mirror
+        xs = [x0, x_tip, x_tip + c_tip, x0 + c_root, x0]
+        ys = [0, half, half, 0, 0]
+        for sign in (1, -1):
+            fig.add_trace(go.Scatter(x=[y * sign for y in ys], y=[-x for x in xs],
+                                     fill="toself", mode="lines",
+                                     line=dict(color="#2563eb"), showlegend=False))
+    fig.update_layout(title="평면 형상 (위에서 본 모습)", xaxis_title="스팬 방향 (m)",
+                      yaxis_title="기체 길이 방향 (m)", height=380,
+                      yaxis_scaleanchor="x", yaxis_scaleratio=1, margin=dict(l=0, r=0, t=40, b=0))
+    return fig
+
+
+def polar_figure(inp, dv) -> go.Figure:
+    ap = build_airplane(dv, n_wings=inp.n_wings)
+    from tiltrotor.mission import _cruise_extra_CDA
+    pol = cruise_polar(ap, inp.mission.cruise_speed_ms, inp.mission.altitude_m,
+                       _cruise_extra_CDA(dv, inp))
+    fig = go.Figure(go.Scatter(x=pol["CD"], y=pol["CL"], mode="lines+markers",
+                               line=dict(color="#16a34a")))
+    fig.update_layout(title="순항 항력 극선 (Drag Polar)", xaxis_title="CD", yaxis_title="CL",
+                      height=380, margin=dict(l=0, r=0, t=40, b=0))
+    return fig
+
+
+# ------------------------------------------------------------------ run
+if run:
+    inp = make_inputs()
+    bar = st.progress(0.0, text="최적화 시작...")
+    best = optimize(inp, budget=budget,
+                    progress=lambda f, m: bar.progress(f, text=m))
+    bar.empty()
+    st.session_state["best"] = best
+    st.session_state["inp"] = inp
+
+if "best" in st.session_state:
+    best = st.session_state["best"]
+    inp = st.session_state["inp"]
+    d, r = best.design, best.result
+
+    if not r.feasible:
+        st.error(f"실행 가능한 설계를 찾지 못했습니다: {r.reason}. 미션/범위를 완화해 보세요.")
+    else:
+        st.subheader("📊 최적 설계 성능")
+        c = st.columns(5)
+        c[0].metric("MTOW", f"{r.mtow_kg:.2f} kg")
+        c[1].metric("호버 전력", f"{r.hover_power_W:.0f} W")
+        c[2].metric("순항 전력", f"{r.cruise_power_W:.0f} W")
+        c[3].metric("순항 L/D", f"{r.cruise_LD:.1f}")
+        c[4].metric("배터리", f"{r.battery_kg:.2f} kg")
+
+        st.subheader("✈️ 최적 날개 형상 / 기체 크기")
+        c = st.columns(4)
+        c[0].metric("에어포일", d.airfoil)
+        c[1].metric("스팬", f"{d.span_m:.2f} m")
+        c[2].metric("날개 면적", f"{d.wing_area_m2:.3f} m²")
+        c[3].metric("가로세로비", f"{d.aspect_ratio:.1f}")
+        c = st.columns(4)
+        c[0].metric("테이퍼비", f"{d.taper:.2f}")
+        c[1].metric("뒤젖힘", f"{d.sweep_deg:.1f}°")
+        c[2].metric("비틀림(워시아웃)", f"{d.twist_deg:.1f}°")
+        c[3].metric("로터 반지름", f"{d.rotor_radius_m:.3f} m")
+
+        g = st.columns(2)
+        g[0].plotly_chart(planform_figure(d, inp.n_wings), use_container_width=True)
+        g[1].plotly_chart(polar_figure(inp, d), use_container_width=True)
+
+        with st.expander("에어포일별 최적화 점수 (낮을수록 좋음)"):
+            for af, score in best.history:
+                st.write(f"- **{af}**: {score:.4f}" + ("  ⬅ 최적" if af == d.airfoil else ""))
+        st.caption("※ 이 값들은 AeroSandbox VLM+NeuralFoil 저충실도 개념설계 추정치입니다. "
+                   "최종 후보는 AVL/XFOIL 고정밀 재검증을 권장합니다 (verify 모듈 예정).")
+else:
+    st.info("← 왼쪽에서 조건을 설정하고 **최적화 실행**을 누르세요.")

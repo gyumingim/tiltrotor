@@ -1,0 +1,8 @@
+# Tiltrotor conceptual design tool — core dependencies
+# Installed & verified with Python 3.13 on Windows 11.
+aerosandbox==4.2.10   # geometry + VLM/AeroBuildup + AVL/XFOIL wrappers + weights/propulsion
+neuralfoil==0.3.2     # fast differentiable XFOIL surrogate (2D airfoil polars)
+streamlit==1.59.0     # web dashboard UI
+plotly==6.8.0         # interactive result charts
+scipy==1.18.0         # differential_evolution global optimizer (bundled with aerosandbox)
+numpy==2.5.1
