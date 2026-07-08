@@ -33,6 +33,9 @@ class Mission:
     altitude_m: float = 0.0          # ISA sea level by default
     target_endurance_min: float = 30.0
     hover_time_min: float = 2.0      # total VTOL/hover budget (takeoff+landing)
+    transition_time_min: float = 0.5  # tilt hover<->cruise (both directions)
+    climb_rate_ms: float = 2.5       # target rate of climb
+    reserve_fraction: float = 0.20   # battery reserve kept unused (never land at 0%)
 
 
 @dataclass
@@ -93,6 +96,11 @@ class DesignInputs:
     material: MaterialSpec = field(default_factory=MaterialSpec)
     add_tail: bool = True                 # size a conventional tail (monoplane only)
     target_static_margin: float = 0.15    # desired pitch stability margin (fraction of MAC)
+    # Low-fidelity corrections / rotor model (see IMPROVEMENTS.md)
+    drag_margin: float = 1.35             # VLM/AeroBuildup under-predicts drag ~1.3-1.5x vs CFD
+    rotor_tip_speed_ms: float = 110.0     # hover blade tip speed (BEMT figure-of-merit)
+    rotor_solidity: float = 0.10          # blade area / disk area (BEMT)
+    blade_cd0: float = 0.02               # blade profile drag coefficient (BEMT)
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
 
 

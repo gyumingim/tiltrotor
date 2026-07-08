@@ -39,10 +39,21 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
     n = inp.n_rotors
     rows: list[BomRow] = []
 
+    # Battery cell count (needed for motor KV) — bigger craft -> higher voltage.
+    cells = 3 if res.mtow_kg < 2 else 4 if res.mtow_kg < 6 else 6 if res.mtow_kg < 15 else 12
+    voltage = cells * CELL_NOMINAL_V
+
+    # (7) Motor/prop matching: prop pitch speed matched to cruise -> required KV.
+    prop_dia_in = 2 * dv.rotor_radius_m / 0.0254
+    prop_pitch_in = 0.5 * prop_dia_in                    # typical pitch ~ 50% diameter
+    pitch_m = prop_pitch_in * 0.0254
+    rpm_cruise = inp.mission.cruise_speed_ms / pitch_m * 60
+    kv = rpm_cruise / (0.7 * voltage)                    # cruise ~ 70% throttle
+
     # Propulsion: motor+prop group mass from the sizing model, ESCs separate.
     motor_group_g = propulsion.rotor_mass_kg(dv.rotor_radius_m, n) / n * 1000
     rows.append(BomRow("Propulsion", "Motor+prop assy", n, motor_group_g,
-                       f"disk D={2*dv.rotor_radius_m*1000:.0f}mm"))
+                       f"~{kv:.0f}KV, prop {prop_dia_in:.0f}x{prop_pitch_in:.0f}in @ {cells}S"))
     rows.append(BomRow("Propulsion", "ESC", n, ESC_MASS_G, ""))
     n_tilt = n if inp.tilt == TiltConfig.ALL4 else 2
     rows.append(BomRow("Propulsion", "Tilt servo", n_tilt, TILT_SERVO_MASS_G,
@@ -50,8 +61,7 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
 
     # Energy: battery from sized energy + suggested cell count.
     energy_Wh = res.battery_kg * weights.BATTERY_SPECIFIC_ENERGY_WH_KG * weights.BATTERY_USABLE_FRACTION
-    cells = 3 if res.mtow_kg < 2 else 4 if res.mtow_kg < 6 else 6 if res.mtow_kg < 15 else 12
-    cap_mAh = energy_Wh / (cells * CELL_NOMINAL_V) * 1000
+    cap_mAh = energy_Wh / voltage * 1000
     rows.append(BomRow("Energy", "Battery (LiPo)", 1, res.battery_kg * 1000,
                        f"{cells}S ~{cap_mAh:.0f}mAh ({energy_Wh:.0f}Wh)"))
 

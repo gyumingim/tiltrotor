@@ -105,10 +105,13 @@ def verify(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     ap = _full_airplane(dv, inp)
     alphas = [1.0, 3.0, 5.0]
     CLs, CDs, Xnps = [], [], []
+    mid = None
     for a in alphas:
         r = asb.AVL(airplane=ap, op_point=asb.OperatingPoint(atmosphere=atmo, velocity=V, alpha=a),
                     avl_command=str(AVL_CMD), timeout=60).run()
         CLs.append(r["CL"]); CDs.append(r["CD"]); Xnps.append(r["Xnp"])
+        if a == 3.0:
+            mid = r
     x_cg = X_AC_WING * MAC
     xnp_mean = float(np.nanmean(Xnps))
     avl = {
@@ -118,5 +121,29 @@ def verify(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     }
 
     return {"available": True, "xfoil": xfoil, "avl": avl,
+            "stability": _dynamic_stability(mid, res.cruise_LD),
             "fast": {"L_over_D": res.cruise_LD, "static_margin": res.static_margin,
                      "cruise_CL": target_CL}}
+
+
+def _dynamic_stability(avl_run: dict, LD: float) -> dict:
+    """3-axis static + dynamic stability from AVL derivatives.
+
+    Static:  pitch Cma<0, yaw Cnb>0, roll(dihedral) Clb<0.
+    Damping: pitch Cmq<0, roll Clp<0, yaw Cnr<0.
+    Phugoid: zeta ~ 1/(sqrt(2)*L/D)  (Lanchester approximation).
+    Spiral:  stable if Clb*Cnr - Clr*Cnb > 0.
+    """
+    g = lambda k: float(avl_run.get(k, float("nan")))
+    Cma, Cmq = g("Cma"), g("Cmq")
+    Clb, Clp, Clr = g("Clb"), g("Clp"), g("Clr")
+    Cnb, Cnr = g("Cnb"), g("Cnr")
+    spiral = Clb * Cnr - Clr * Cnb
+    return {
+        "Cma": Cma, "Cmq": Cmq, "Clb": Clb, "Clp": Clp, "Cnb": Cnb, "Cnr": Cnr,
+        "phugoid_zeta": 1.0 / (2 ** 0.5 * LD) if LD > 0 else float("nan"),
+        "pitch_stable": Cma < 0 and Cmq < 0,
+        "yaw_stable": Cnb > 0 and Cnr < 0,
+        "roll_stable": Clb < 0 and Clp < 0,
+        "spiral_stable": spiral > 0,
+    }

@@ -53,8 +53,17 @@
       · 대시보드: 구조 지표·BOM·STEP/STL/풀PDF 다운로드
       · 검증: 솔리드 12바디 STL 3면 렌더 육안확인, 구조 손계산 일치, BOM≈MTOW(오차<10%)
 
+- [x] **IMPROVEMENTS.md 기반 개선 일괄 반영** (유사 프로젝트 실코드·논문 정독 근거)
+      · ① `sizing.py` 제약 다이어그램(W/S·W/P, 호버가 출력 지배) — 대시보드 플롯
+      · ② `mission` 천이(transition) 세그먼트(중간천이점 로터부하+호버 하한) + 에너지
+      · ③ `verify` 동적 안정성(AVL Cma/Cmq/Cnb/Clb + phugoid 감쇠 + 나선)
+      · ④ 항력마진(×1.35, VLM 저평가 보정) ⑤ 구조 비틀림(Bredt) ⑥ BEMT Figure of Merit
+      · ⑦ 모터 KV/프롭 매칭(BOM) ⑧ 상승 세그먼트 + 배터리 예비율(20%)
+      · 테스트 11종 통과, 대시보드 부팅 정상
+      · 제외: ⑨연성 aerostructural(대형 리팩터), ⑩surrogate(현재 불필요)
+
 ## 하고 있는 일
-- 풀 설계도 파이프라인 완료, 다음 지시 대기
+- IMPROVEMENTS 반영 완료, 다음 지시 대기
 
 ## 할 일 (다음)
 - [ ] **OpenVSP 3D 형상 내보내기** — 최종 형상을 OpenVSP 모델/STEP로 출력 (시각화·CAD 연계)

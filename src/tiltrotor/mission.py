@@ -25,6 +25,11 @@ HOVER_DOWNLOAD_FACTOR = 1.05         # thrust must beat weight by ~5% (wake on w
 BASE_FUSELAGE_CDA_M2 = 0.012         # flat-plate equiv. drag area, small UAV body
 STOPPED_ROTOR_CDA_PER_R2 = 0.05      # per stopped rotor: CDA = factor * R^2 (folded prop)
 TAIL_CF = 0.010                      # skin-friction coeff for tail wetted-area drag
+TRANSITION_SPEED_FACTOR = 0.75       # representative mid-transition airspeed / stall speed
+TRANSITION_CLMAX_FRAC = 0.9          # usable CL during transition (fraction of CLmax)
+TRANSITION_MIN_ROTOR_FRAC = 0.3      # rotors always carry >= this fraction of weight
+TRANSITION_HOVER_FLOOR = 0.8         # transition power >= this * hover (edgewise rotor losses)
+MIN_CLIMB_HEIGHT_M = 50.0            # climb at least to a safe altitude
 
 
 @dataclass
@@ -37,6 +42,8 @@ class Result:
     battery_kg: float
     cruise_CL: float
     static_margin: float = 0.0   # 0 = no tail (neutral, FC-stabilized)
+    transition_power_W: float = 0.0
+    climb_power_W: float = 0.0
     reason: str = ""
 
 
@@ -80,27 +87,53 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     polar = aero.cruise_polar(ap, m.cruise_speed_ms, m.altitude_m, extra_CDA)
     s_ref = polar["s_ref"]
     q = 0.5 * rho * m.cruise_speed_ms ** 2
+    clmax = float(max(polar["CL"]))
+
+    def hover_P_of(thrust_N):  # BEMT figure of merit, tilt download included by caller
+        return propulsion.hover_power_W(
+            thrust_N, dv.rotor_radius_m, inp.n_rotors, rho,
+            tip_speed_ms=inp.rotor_tip_speed_ms, solidity=inp.rotor_solidity,
+            blade_cd0=inp.blade_cd0)
+
+    endurance_h, hover_h = m.target_endurance_min / 60, m.hover_time_min / 60
+    trans_h = m.transition_time_min / 60
+    climb_height = max(m.altitude_m, MIN_CLIMB_HEIGHT_M)
+    climb_h = (climb_height / m.climb_rate_ms) / 3600
 
     # Fixed-point on MTOW. Seed with a light guess and let it grow.
     mtow = m.payload_kg * 2.0 + 1.0
     batt_kg = 0.0
-    hover_P = cruise_P = cruise_CL = cruise_CD = 0.0
+    hover_P = cruise_P = trans_P = climb_P = cruise_CL = cruise_CD = 0.0
 
     for _ in range(max_iter):
         weight_N = mtow * G
         cruise_CL = weight_N / (q * s_ref)
-        cruise_CD = aero.cd_at_cl(polar, cruise_CL)
+        cruise_CD = aero.cd_at_cl(polar, cruise_CL) * inp.drag_margin  # (4) VLM under-predict
         if not math.isfinite(cruise_CD) or cruise_CD <= 0:
             return Result(False, mtow, 0.0, 0.0, 0.0, 0.0, cruise_CL,
                           reason="cruise stalled (required CL exceeds CLmax)")
 
-        hover_P = propulsion.hover_power_W(
-            HOVER_DOWNLOAD_FACTOR * weight_N, dv.rotor_radius_m, inp.n_rotors, rho)
+        hover_P = hover_P_of(HOVER_DOWNLOAD_FACTOR * weight_N)
         drag_N = q * s_ref * cruise_CD
         cruise_P = propulsion.cruise_power_W(drag_N, m.cruise_speed_ms)
 
-        energy_Wh = cruise_P * endurance_h + hover_P * hover_h
-        batt_kg = weights.battery_mass_kg(energy_Wh)
+        # (8) climb: extra power to gain height at ROC
+        climb_P = cruise_P + weight_N * m.climb_rate_ms / (
+            propulsion.ETA_PROP_CRUISE * propulsion.ETA_MOTOR)
+
+        # (2) transition: rotors carry weight not yet supported by the wing at
+        # V = 1.3*Vstall; the residual vertical thrust sets the (usually peak) power.
+        v_stall = math.sqrt(2 * weight_N / (rho * s_ref * clmax))
+        v_trans = TRANSITION_SPEED_FACTOR * v_stall
+        lift_wing = 0.5 * rho * v_trans ** 2 * s_ref * TRANSITION_CLMAX_FRAC * clmax
+        thrust_vert = max(weight_N - lift_wing, TRANSITION_MIN_ROTOR_FRAC * weight_N)
+        # tilted rotors are less efficient in forward flight -> floor near hover power
+        trans_P = max(hover_P_of(HOVER_DOWNLOAD_FACTOR * thrust_vert),
+                      TRANSITION_HOVER_FLOOR * hover_P)
+
+        energy_Wh = (cruise_P * endurance_h + hover_P * hover_h
+                     + trans_P * trans_h + climb_P * climb_h)
+        batt_kg = weights.battery_mass_kg(energy_Wh / (1 - m.reserve_fraction))  # (8) reserve
         new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg,
                                    inp.material, tail_kg)
 
@@ -121,4 +154,6 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
         battery_kg=batt_kg,
         cruise_CL=cruise_CL,
         static_margin=static_margin,
+        transition_power_W=trans_P,
+        climb_power_W=climb_P,
     )

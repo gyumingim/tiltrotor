@@ -127,6 +127,24 @@ def polar_figure(inp, dv) -> go.Figure:
     return fig
 
 
+def sizing_figure(sz) -> go.Figure:
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=sz.ws_axis, y=sz.pw_cruise, mode="lines",
+                             name="순항", line=dict(color="#16a34a")))
+    fig.add_trace(go.Scatter(x=sz.ws_axis, y=sz.pw_climb, mode="lines",
+                             name="상승", line=dict(color="#f59e0b")))
+    fig.add_hline(y=sz.pw_hover, line=dict(color="#2563eb", dash="dash"),
+                  annotation_text="호버")
+    fig.add_vline(x=sz.ws_stall, line=dict(color="#b91c1c", dash="dash"),
+                  annotation_text="실속 한계")
+    fig.add_trace(go.Scatter(x=[sz.ws_design], y=[sz.pw_design], mode="markers",
+                             name="설계점", marker=dict(color="#111", size=12, symbol="star")))
+    fig.update_layout(title="제약 다이어그램 (필요 출력/중량 vs 날개하중)",
+                      xaxis_title="날개하중 W/S [N/m²]", yaxis_title="출력하중 P/W [W/N]",
+                      height=380, margin=dict(l=0, r=0, t=40, b=0))
+    return fig
+
+
 # ------------------------------------------------------------------ run
 if run:
     inp = make_inputs()
@@ -152,6 +170,11 @@ if "best" in st.session_state:
         c[2].metric("순항 전력", f"{r.cruise_power_W:.0f} W")
         c[3].metric("순항 L/D", f"{r.cruise_LD:.1f}")
         c[4].metric("배터리", f"{r.battery_kg:.2f} kg")
+        c = st.columns(5)
+        c[0].metric("천이 전력", f"{r.transition_power_W:.0f} W")
+        c[1].metric("상승 전력", f"{r.climb_power_W:.0f} W")
+        c[2].caption("천이·상승 세그먼트와 배터리 예비율이 반영된 값입니다. "
+                     "순항 L/D는 VLM 저평가 보정(×항력마진) 후.")
 
         st.subheader("✈️ 최적 날개 형상 / 기체 크기")
         c = st.columns(4)
@@ -168,6 +191,17 @@ if "best" in st.session_state:
         g = st.columns(2)
         g[0].plotly_chart(planform_figure(d, inp.n_wings), use_container_width=True)
         g[1].plotly_chart(polar_figure(inp, d), use_container_width=True)
+
+        st.subheader("📐 제약 다이어그램 (사이징 출발점)")
+        from tiltrotor.sizing import compute_constraint_diagram
+        sz = compute_constraint_diagram(d, inp, r)
+        gg = st.columns([3, 2])
+        gg[0].plotly_chart(sizing_figure(sz), use_container_width=True)
+        gg[1].metric("실속 날개하중 한계", f"{sz.ws_stall:.0f} N/m²")
+        gg[1].metric("호버 출력하중", f"{sz.pw_hover:.1f} W/N")
+        gg[1].metric("설계점 필요출력", f"{sz.installed_power_W:.0f} W")
+        gg[1].caption("호버선이 순항·상승보다 위 → **호버가 출력을 결정**(VTOL 특성). "
+                      "설계점(★)은 실속한계에서 가장 작은 날개.")
 
         st.subheader("🛩️ 기체 배치 (패키징·CG 규칙)")
         lay = compute_layout(d, inp, r)
@@ -231,6 +265,20 @@ if "best" in st.session_state:
             st.table(pd.DataFrame(rows, columns=["항목", "빠른 추정(최적화)", "고충실도", "비고"]))
             st.caption("※ XFOIL은 2D 점성, AVL은 3D 비점성입니다 — 둘 다 필렛/접합부는 못 봅니다(그건 RANS).")
 
+            sb = v.get("stability")
+            if sb:
+                st.markdown("**동적 안정성 (AVL 안정미분)**")
+                ok = lambda b: "✅ 안정" if b else "⚠️ 불안정"
+                srows = [
+                    ["피치 (세로)", f"Cma={sb['Cma']:.3f}, Cmq={sb['Cmq']:.2f}", ok(sb["pitch_stable"])],
+                    ["요 (방향)", f"Cnb={sb['Cnb']:.4f}, Cnr={sb['Cnr']:.4f}", ok(sb["yaw_stable"])],
+                    ["롤 (가로/상반각)", f"Clb={sb['Clb']:.4f}, Clp={sb['Clp']:.3f}", ok(sb["roll_stable"])],
+                    ["나선 (spiral)", "Clb·Cnr − Clr·Cnb", ok(sb["spiral_stable"])],
+                    ["장주기 감쇠 ζ", f"{sb['phugoid_zeta']:.3f}", "(0.04~0.1 전형적)"],
+                ]
+                st.table(pd.DataFrame(srows, columns=["모드", "안정미분", "판정"]))
+                st.caption("나선 불안정은 흔하며 FC가 잡아줍니다. 장주기(phugoid)는 원래 약하게 감쇠됩니다.")
+
         st.subheader("📦 풀 설계도 (3D 솔리드 + 구조 + BOM)")
         s = compute_structures(d, inp, r)
         c = st.columns(4)
@@ -239,6 +287,10 @@ if "best" in st.session_state:
         c[1].metric("루트 굽힘응력", f"{s.root_bending_stress_MPa:.1f} MPa")
         c[2].metric("팁 처짐 (3.5G)", f"{s.tip_deflection_mm:.0f} mm")
         c[3].metric("스파 박스 h×w", f"{s.spar_height_mm:.0f}×{s.spar_width_mm:.0f} mm")
+        c = st.columns(4)
+        c[0].metric("비틀림 응력", f"{s.torsion_stress_MPa:.2f} MPa")
+        c[1].metric("비틀림 각(팁)", f"{s.twist_angle_deg:.2f}°")
+        c[2].caption("굽힘·비틀림 모두 반영. 보통 굽힘이 지배적이고 비틀림은 작습니다.")
 
         with st.expander("BOM (부품표) 보기"):
             brows = bom.compute_bom(d, inp, r)

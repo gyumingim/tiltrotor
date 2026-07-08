@@ -76,6 +76,21 @@ def test_structures_sane():
     assert s.root_bending_stress_MPa > 0
     assert s.safety_factor > 0
     assert s.tip_deflection_mm > 0
+    assert s.torsion_stress_MPa > 0            # torsion now modeled
+    assert 0 < s.twist_angle_deg < 30
+
+
+def test_transition_and_climb_modeled():
+    r = evaluate(DV, DesignInputs())
+    assert r.transition_power_W > 0            # transition segment now considered
+    assert r.climb_power_W > r.cruise_power_W  # climb needs more than level flight
+
+
+def test_constraint_diagram():
+    from tiltrotor.sizing import compute_constraint_diagram
+    sz = compute_constraint_diagram(DV, DesignInputs(), evaluate(DV, DesignInputs()))
+    assert sz.wing_area_m2 > 0 and sz.installed_power_W > 0
+    assert sz.pw_hover > max(sz.pw_cruise)     # hover dominates power (VTOL)
 
 
 def test_bom_total_near_mtow():

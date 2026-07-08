@@ -32,6 +32,9 @@ from .mission import Result
 G = 9.81
 STRUCT_BOX_CHORD_FRAC = 0.5   # structural box spans ~50% of chord
 ELLIPTIC_CENTROID = 4 / (3 * math.pi)   # ~0.424
+ELASTIC_AXIS_FRAC = 0.40      # torsion axis at ~40% chord; lift acts at 25% -> nose-up torque
+AERO_CENTER_FRAC = 0.25
+POISSON = 0.35                # PLA, for shear modulus G = E / (2(1+nu))
 
 
 @dataclass
@@ -43,6 +46,8 @@ class StructResult:
     spar_height_mm: float
     spar_width_mm: float
     wall_thickness_mm: float
+    torsion_stress_MPa: float = 0.0
+    twist_angle_deg: float = 0.0
 
 
 def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
@@ -68,6 +73,15 @@ def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
     E = mat.youngs_modulus_GPa * 1e9
     deflection = L_half * half ** 3 / (8 * E * I)    # tip deflection (m)
 
+    # --- Torsion (thin-walled closed box, Bredt's formula) ---
+    # Lift acts ahead of the elastic axis -> nose-up torque along the span.
+    torque = L_half * (ELASTIC_AXIS_FRAC - AERO_CENTER_FRAC) * c_root  # N*m at root
+    A_box = h * w                                    # enclosed area of the box (m^2)
+    tau = torque / (2 * A_box * t_w)                 # Bredt shear stress (Pa)
+    J_t = 4 * A_box ** 2 * t_w / (2 * (h + w))       # torsion constant, thin closed section
+    G_shear = E / (2 * (1 + POISSON))
+    twist = torque * half / (G_shear * J_t)          # tip twist (rad)
+
     return StructResult(
         load_factor=load_factor,
         root_bending_stress_MPa=sigma / 1e6,
@@ -76,4 +90,6 @@ def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
         spar_height_mm=h * 1000,
         spar_width_mm=w * 1000,
         wall_thickness_mm=t_w * 1000,
+        torsion_stress_MPa=tau / 1e6,
+        twist_angle_deg=math.degrees(twist),
     )
