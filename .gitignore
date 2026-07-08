@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.streamlit/secrets.toml
+*.avl
+*.dat.bak
+runs/
+# XFOIL/AVL 실행파일 (MIT 배포본) — 커밋 안 함, tools/download_solvers.py 로 각자 받기
+bin/

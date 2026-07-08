@@ -1,0 +1,147 @@
+"""Phase 1 — parametric 3D solid via build123d, exported to STEP / STL.
+
+Builds the outer-mould-line assembly from the optimized DesignVars + Layout:
+wing (lofted airfoil sections), fuselage pod (with geometric fillets), side
+booms, tail surfaces, and motor cans. Exported as a multi-body STEP (each part
+stays a separate body for CAD) and a fused STL for printing.
+
+Frame (mm, matches layout.py): X = aft, Y = lateral (span), Z = up. Wing-root
+leading edge at the origin.
+
+Fillets here are GEOMETRIC defaults (rule-of-thumb radius), not aero-optimized.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import build123d as bd
+import aerosandbox as asb
+
+from .config import DesignInputs, DesignVars
+from .geometry import _trapezoid_chords
+from .layout import Layout, compute_layout, compute_tail
+from .mission import Result
+
+MM = 1000.0
+_TAIL_AF = "naca0012"
+
+
+def _section_face(airfoil: str, chord_mm: float, y_mm: float, x_le_mm: float) -> bd.Face:
+    """Planar airfoil wire at spanwise station y (in the X-Z plane), as a face."""
+    coords = asb.Airfoil(airfoil).coordinates  # unit-chord (x, z)
+    pts = [(float(x * chord_mm + x_le_mm), float(y_mm), float(z * chord_mm))
+           for x, z in coords]
+    return bd.make_face(bd.Polyline(*pts, close=True))
+
+
+def _lofted_surface(airfoil: str, c_root: float, c_tip: float, half_span: float,
+                    x_le_root: float, sweep_off: float, mirror: bool = True):
+    """Loft root->tip; optionally mirror to the other side. Returns a solid."""
+    root = _section_face(airfoil, c_root, 0.0, x_le_root)
+    tip = _section_face(airfoil, c_tip, half_span, x_le_root + sweep_off)
+    half = bd.loft([root, tip])
+    if not mirror:
+        return half
+    other = bd.mirror(half, about=bd.Plane.XZ)
+    return bd.Compound([half, other])
+
+
+def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float):
+    c_root, c_tip = [c * MM for c in _trapezoid_chords(area_m2, dv.span_m, dv.taper)]
+    half = dv.span_m / 2 * MM
+    sweep_off = half * math.tan(math.radians(dv.sweep_deg))
+    return _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
+
+
+def _fuselage(lay: Layout, fillet_r_mm: float):
+    box = bd.Pos(lay.x_cg_mm, 0, 0) * bd.Box(lay.fus_len_mm, lay.fus_width_mm,
+                                             lay.fus_height_mm)
+    try:  # round the four vertical edges into a pod
+        r = min(fillet_r_mm, 0.45 * lay.fus_width_mm, 0.45 * lay.fus_height_mm)
+        box = bd.fillet(box.edges().filter_by(bd.Axis.Z), radius=r)
+    except Exception:
+        pass
+    return box
+
+
+def _booms(lay: Layout):
+    xs = sorted({x for x, _ in lay.rotors_xy_mm})
+    x_center = (xs[0] + xs[1]) / 2
+    solids = []
+    for s in (1, -1):
+        solids.append(bd.Pos(x_center, s * lay.boom_y_mm, 0)
+                      * bd.Box(lay.boom_len_mm, 22, 22))
+    return bd.Compound(solids)
+
+
+def _motor_cans(lay: Layout):
+    cans = []
+    for (x, y) in lay.rotors_xy_mm:
+        cans.append(bd.Pos(x, y, 0) * bd.Cylinder(radius=17, height=34))
+    return bd.Compound(cans)
+
+
+def _tail(dv: DesignVars, inp: DesignInputs, lay: Layout):
+    if lay.tail is None:
+        return None
+    t = lay.tail
+    parts = []
+    # horizontal stab (lofted, mirrored)
+    xh = lay.tail_x_ac_mm - 0.25 * t.c_h_mm
+    parts.append(_lofted_surface(_TAIL_AF, t.c_h_mm, t.c_h_mm, t.b_h_mm / 2, xh, 0.0))
+    # vertical stab: a fin standing in the X-Z... build as loft in X-Y plane rotated up
+    xv = lay.tail_x_ac_mm - 0.25 * t.c_v_mm
+    root = _vertical_section(t.c_v_mm, 0.0, xv)
+    tip = _vertical_section(t.c_v_mm, t.b_v_mm, xv)
+    parts.append(bd.loft([root, tip]))
+    return bd.Compound(parts)
+
+
+def _vertical_section(chord_mm: float, z_mm: float, x_le_mm: float) -> bd.Face:
+    """Airfoil wire in the X-Y plane at height z (for the vertical fin)."""
+    coords = asb.Airfoil(_TAIL_AF).coordinates
+    pts = [(float(x * chord_mm + x_le_mm), float(zt * chord_mm), float(z_mm))
+           for x, zt in coords]
+    return bd.make_face(bd.Polyline(*pts, close=True))
+
+
+def build_solid(dv: DesignVars, inp: DesignInputs, res: Result,
+                lay: Layout | None = None) -> bd.Compound:
+    """Assemble the full multi-body outer-mould-line solid."""
+    if lay is None:
+        lay = compute_layout(dv, inp, res)
+    c_root_mm = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
+    fillet_r = 0.08 * c_root_mm
+
+    parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
+             "motors": _motor_cans(lay)}
+    if inp.n_wings == 1:
+        parts["wing"] = _wing(dv, dv.wing_area_m2, 0.0)
+    else:
+        half_area = dv.wing_area_m2 / 2
+        c_r = _trapezoid_chords(half_area, dv.span_m, dv.taper)[0] * MM
+        parts["wing_front"] = _wing(dv, half_area, 0.0)
+        parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r)
+    tail = _tail(dv, inp, lay)
+    if tail is not None:
+        parts["tail"] = tail
+
+    solids = list(parts.values())
+    return bd.Compound(solids, label="tiltrotor")
+
+
+def export_step_bytes(compound: bd.Compound) -> bytes:
+    tmp = Path(__file__).with_name("_tmp_export.step")
+    bd.export_step(compound, str(tmp))
+    data = tmp.read_bytes()
+    tmp.unlink(missing_ok=True)
+    return data
+
+
+def export_stl_bytes(compound: bd.Compound) -> bytes:
+    tmp = Path(__file__).with_name("_tmp_export.stl")
+    bd.export_stl(compound, str(tmp))
+    data = tmp.read_bytes()
+    tmp.unlink(missing_ok=True)
+    return data

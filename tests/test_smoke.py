@@ -1,0 +1,130 @@
+"""Fast smoke tests — run: .venv/Scripts/python.exe tests/test_smoke.py
+
+No pytest dependency; plain asserts so it runs anywhere.
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+from tiltrotor.geometry import build_airplane
+from tiltrotor.layout import compute_layout
+from tiltrotor.mission import evaluate
+
+DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
+                twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+
+
+def test_geometry_area_matches():
+    ap = build_airplane(DV, n_wings=1)
+    assert abs(ap.s_ref - DV.wing_area_m2) < 1e-6
+
+
+def test_both_tilt_configs_feasible():
+    for tilt in (TiltConfig.ALL4, TiltConfig.FRONT2):
+        r = evaluate(DV, DesignInputs(tilt=tilt))
+        assert r.feasible, f"{tilt} infeasible: {r.reason}"
+        assert 2 < r.mtow_kg < 20
+        assert r.cruise_LD > 3
+
+
+def test_front2_costs_more_than_all4():
+    """Stopping the rear rotors must raise cruise power (extra drag)."""
+    a = evaluate(DV, DesignInputs(tilt=TiltConfig.ALL4))
+    f = evaluate(DV, DesignInputs(tilt=TiltConfig.FRONT2))
+    assert f.cruise_power_W > a.cruise_power_W
+    assert f.cruise_LD < a.cruise_LD
+
+
+def test_layout_hover_balanced():
+    """Rotor hubs must be longitudinally symmetric about the CG (hover balance)."""
+    inp = DesignInputs()
+    lay = compute_layout(DV, inp, evaluate(DV, inp))
+    xs = [x for x, _ in lay.rotors_xy_mm]
+    assert abs(sum(xs) / len(xs) - lay.x_cg_mm) < 1e-6
+    assert lay.fus_len_mm > 0 and lay.boom_len_mm > 0
+    assert lay.boom_y_mm > lay.rotor_radius_mm  # rotors clear the centreline/fuselage
+
+
+def test_tail_gives_target_static_margin():
+    """Sized tail should hit the requested static margin; tail costs weight+drag."""
+    with_tail = evaluate(DV, DesignInputs(add_tail=True, target_static_margin=0.15))
+    no_tail = evaluate(DV, DesignInputs(add_tail=False))
+    assert abs(with_tail.static_margin - 0.15) < 0.02
+    assert no_tail.static_margin == 0.0
+    assert with_tail.mtow_kg > no_tail.mtow_kg      # tail adds mass
+    assert with_tail.cruise_LD < no_tail.cruise_LD  # tail adds drag
+
+
+def test_verify_matches_fast_within_reason():
+    """If XFOIL/AVL binaries exist, hi-fi results should be sane vs fast estimates."""
+    from tiltrotor import verify
+    if not verify.binaries_available():
+        print("SKIP test_verify (no xfoil.exe/avl.exe)")
+        return
+    inp = DesignInputs(add_tail=True, target_static_margin=0.15)
+    v = verify.verify(DV, inp, evaluate(DV, inp))
+    assert v["available"]
+    assert 0.002 < v["xfoil"]["CD_at_cruiseCL"] < 0.05   # plausible 2D profile drag
+    assert 0.0 < v["avl"]["static_margin"] < 0.5         # positively stable, sane range
+
+
+def test_structures_sane():
+    from tiltrotor.structures import compute_structures
+    s = compute_structures(DV, DesignInputs(), evaluate(DV, DesignInputs()), load_factor=3.5)
+    assert s.root_bending_stress_MPa > 0
+    assert s.safety_factor > 0
+    assert s.tip_deflection_mm > 0
+    assert s.torsion_stress_MPa > 0            # torsion now modeled
+    assert 0 < s.twist_angle_deg < 30
+
+
+def test_transition_and_climb_modeled():
+    r = evaluate(DV, DesignInputs())
+    assert r.transition_power_W > 0            # transition segment now considered
+    assert r.climb_power_W > r.cruise_power_W  # climb needs more than level flight
+
+
+def test_constraint_diagram():
+    from tiltrotor.sizing import compute_constraint_diagram
+    sz = compute_constraint_diagram(DV, DesignInputs(), evaluate(DV, DesignInputs()))
+    assert sz.wing_area_m2 > 0 and sz.installed_power_W > 0
+    assert sz.pw_hover > max(sz.pw_cruise)     # hover dominates power (VTOL)
+
+
+def test_bom_total_near_mtow():
+    from tiltrotor.bom import compute_bom, bom_total_g
+    inp = DesignInputs()
+    r = evaluate(DV, inp)
+    total_kg = bom_total_g(compute_bom(DV, inp, r)) / 1000
+    assert abs(total_kg - r.mtow_kg) / r.mtow_kg < 0.10   # within 10% of MTOW
+
+
+def test_solid_builds_and_exports():
+    from tiltrotor import solid
+    inp = DesignInputs()
+    comp = solid.build_solid(DV, inp, evaluate(DV, inp))
+    assert comp.volume > 0
+    assert len(solid.export_step_bytes(comp)) > 1000
+    assert len(solid.export_stl_bytes(comp)) > 1000
+
+
+def test_structure_calibration_scales_mtow():
+    light = evaluate(DV, DesignInputs(structure_calibration=0.7))
+    base = evaluate(DV, DesignInputs(structure_calibration=1.0))
+    assert light.mtow_kg < base.mtow_kg       # lower calibration -> lighter
+
+
+def test_ardupilot_param_file():
+    from tiltrotor.ardupilot import build_param_file
+    txt = build_param_file(DV, DesignInputs(), evaluate(DV, DesignInputs()))
+    assert "Q_ENABLE,1" in txt and "ARSPD_FBW_MIN" in txt and "BATT_CAPACITY" in txt
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for fn in fns:
+        fn()
+        print(f"PASS {fn.__name__}")
+    print(f"\n{len(fns)} tests passed.")

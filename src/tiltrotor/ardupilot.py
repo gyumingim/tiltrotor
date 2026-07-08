@@ -1,0 +1,71 @@
+"""Generate a starter ArduPilot (QuadPlane/tiltrotor) parameter file.
+
+Bridges the conceptual design to a real flight controller: derives the
+airspeed, frame, tilt and battery parameters from the optimized design. This is
+a STARTING POINT to load in Mission Planner, then tune in flight (as in the DTU
+workflow, arXiv 2101.05672) — not a flight-ready tune.
+"""
+from __future__ import annotations
+
+import aerosandbox.numpy as np
+
+from . import aero
+from .config import DesignInputs, DesignVars, TiltConfig
+from .geometry import build_airplane
+from .mission import _cruise_extra_CDA
+from .bom import compute_bom
+
+G = 9.81
+_FRAME_CLASS = {3: 7, 4: 1, 6: 2}   # ArduPilot Q_FRAME_CLASS: Tri/Quad/Hexa
+
+
+def _stall_speed(dv: DesignVars, inp: DesignInputs, res) -> float:
+    ap = build_airplane(dv, n_wings=inp.n_wings)
+    polar = aero.cruise_polar(ap, inp.mission.cruise_speed_ms, inp.mission.altitude_m,
+                              _cruise_extra_CDA(dv, inp))
+    clmax = float(np.max(polar["CL"]))
+    rho = aero._atmosphere(inp.mission.altitude_m).density()
+    return float(np.sqrt(2 * res.mtow_kg * G / (rho * polar["s_ref"] * clmax)))
+
+
+def build_param_file(dv: DesignVars, inp: DesignInputs, res) -> str:
+    m = inp.mission
+    v_stall = _stall_speed(dv, inp, res)
+    # battery capacity from the BOM battery row spec (…mAh…)
+    batt_mah = 0
+    for r in compute_bom(dv, inp, res):
+        if "mAh" in r.spec:
+            try:
+                batt_mah = int(r.spec.split("~")[1].split("mAh")[0])
+            except (IndexError, ValueError):
+                pass
+    n_tilt = inp.n_rotors if inp.tilt == TiltConfig.ALL4 else 2
+
+    lines = [
+        "# ArduPlane QuadPlane/tiltrotor STARTER params (tune in flight!)",
+        f"# Generated for a {inp.n_rotors}-rotor {inp.tilt.value} tiltrotor,"
+        f" MTOW {res.mtow_kg:.1f} kg, cruise {m.cruise_speed_ms:.0f} m/s",
+        "Q_ENABLE,1",
+        f"Q_FRAME_CLASS,{_FRAME_CLASS.get(inp.n_rotors, 1)}",
+        "Q_FRAME_TYPE,1",
+        "Q_TILT_ENABLE,1",
+        "Q_TILT_TYPE,0",                     # 0 = continuous tilt servos
+        f"Q_TILT_MOTOR_MASK,{(1 << n_tilt) - 1}",  # front tilting motors; match to wiring!
+        "Q_TILT_RATE_UP,40",
+        "Q_TILT_RATE_DN,30",
+        f"ARSPD_FBW_MIN,{max(1.2 * v_stall, 8):.0f}",
+        f"ARSPD_FBW_MAX,{1.35 * m.cruise_speed_ms:.0f}",
+        f"TRIM_ARSPD_CM,{m.cruise_speed_ms * 100:.0f}",
+        f"Q_ASSIST_SPEED,{1.3 * v_stall:.0f}",
+        "Q_RTL_MODE,1",
+        f"BATT_CAPACITY,{batt_mah}",
+        "BATT_LOW_MAH,%d" % int(batt_mah * m.reserve_fraction),
+        "Q_M_SPIN_ARM,0.10",
+        "Q_M_SPIN_MIN,0.15",
+        "Q_WP_SPEED,500",
+        "WP_LOITER_RAD,60",
+        "# --- derived ---",
+        f"# stall speed ~ {v_stall:.1f} m/s, tilting motors = {n_tilt}",
+        f"# reserve fraction {m.reserve_fraction*100:.0f}% -> BATT_LOW_MAH",
+    ]
+    return "\n".join(lines) + "\n"

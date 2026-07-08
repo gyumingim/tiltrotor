@@ -1,0 +1,142 @@
+"""Constraint-driven layout: fuselage box, rotor positions, boom length.
+
+These are NOT aerodynamically optimized — they are geometric/packaging rules:
+  - Fuselage: a box sized to hold payload + battery + avionics (with margin).
+  - CG: placed at 25% of the mean chord (standard subsonic neutral-point margin).
+  - Rotors: longitudinally symmetric about the CG so hover thrust balances, and
+            far enough fore/aft to clear the wing; laterally clear of the fuselage.
+  - Booms: two side rails spanning the front-to-rear rotor pair.
+
+All outputs in mm. Coordinate frame for the assembly: x = aft (downstream) from
+the wing-root leading edge, y = lateral from the centreline.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from .config import DesignInputs, DesignVars
+from .mission import Result
+from .weights import BATTERY_SPECIFIC_ENERGY_WH_KG, BATTERY_USABLE_FRACTION
+
+MM = 1000.0
+# Packaging assumptions (conceptual; first thing to tune against real hardware).
+PAYLOAD_DENSITY = 700.0        # kg/m^3, mixed payload/electronics packing
+BATTERY_DENSITY = 1900.0       # kg/m^3, LiPo pack (~180 Wh/kg, ~350 Wh/L)
+AVIONICS_VOLUME_M3 = 5.0e-4    # 0.5 L for FC/GPS/radio/wiring
+PACKING_MARGIN = 1.4           # empty space inside the fuselage
+CLEARANCE_MM = 25.0            # prop-tip to structure clearance
+# Fuselage box proportions: length : width : height
+FUS_LEN_TO_H = 3.0
+FUS_W_TO_H = 1.3
+
+# Tail sizing (conceptual, tail-volume method). H-tail is sized to hit the
+# target static margin; V-tail uses a standard volume coefficient.
+X_AC_WING = 0.25       # wing aerodynamic centre, fraction of MAC
+TAIL_ARM_FACTOR = 3.0  # tail moment arm L = factor * MAC
+TAIL_EFF = 0.9         # tail dynamic-pressure efficiency (eta_t)
+V_TAIL_VOLUME = 0.035  # vertical-tail volume coefficient (typical 0.02-0.04)
+AR_HTAIL = 4.0
+AR_VTAIL = 1.5
+
+
+@dataclass
+class Tail:
+    arm_mm: float          # moment arm, wing AC -> tail AC
+    S_h_m2: float; b_h_mm: float; c_h_mm: float    # horizontal stab
+    S_v_m2: float; b_v_mm: float; c_v_mm: float    # vertical stab
+    V_H: float; V_V: float                          # volume coefficients achieved
+    static_margin: float   # fraction of MAC (CG ahead of neutral point)
+    np_mac: float          # neutral point, fraction of MAC
+
+
+def compute_tail(dv: DesignVars, sm_target: float) -> Tail:
+    """Size the tail by the tail-volume method to reach `sm_target`.
+
+    With CG at the wing AC (25% MAC, set by compute_layout), the static margin
+    equals V_H * k where k = eta_t * (1 - de/da). So the required horizontal
+    tail volume is V_H = sm_target / k. Verified numerically: AR=9 -> k=0.573,
+    sm=0.15 -> V_H=0.262, S_HT=0.031 m^2 (355 x 89 mm). (Nelson, Flight Stability)
+    """
+    S_w, MAC, b, AR = dv.wing_area_m2, dv.mean_chord_m, dv.span_m, dv.aspect_ratio
+    CLa_w = 2 * math.pi * AR / (AR + 2)      # finite-wing lift-curve slope, /rad
+    de_da = 2 * CLa_w / (math.pi * AR)       # downwash gradient
+    k = TAIL_EFF * (1 - de_da)
+    L = TAIL_ARM_FACTOR * MAC
+
+    V_H = sm_target / k
+    S_h = V_H * S_w * MAC / L
+    b_h = math.sqrt(AR_HTAIL * S_h); c_h = S_h / b_h
+
+    V_V = V_TAIL_VOLUME
+    S_v = V_V * S_w * b / L
+    b_v = math.sqrt(AR_VTAIL * S_v); c_v = S_v / b_v
+
+    np_mac = X_AC_WING + V_H * k
+    return Tail(arm_mm=L * MM, S_h_m2=S_h, b_h_mm=b_h * MM, c_h_mm=c_h * MM,
+                S_v_m2=S_v, b_v_mm=b_v * MM, c_v_mm=c_v * MM, V_H=V_H, V_V=V_V,
+                static_margin=np_mac - X_AC_WING, np_mac=np_mac)
+
+
+@dataclass
+class Layout:
+    x_cg_mm: float                      # aft of wing-root LE
+    fus_len_mm: float
+    fus_width_mm: float
+    fus_height_mm: float
+    rotor_radius_mm: float
+    rotor_long_sep_mm: float            # front-to-rear rotor spacing (2*Lx)
+    rotor_lat_sep_mm: float             # left-to-right spacing (2*boom_y)
+    boom_len_mm: float
+    boom_y_mm: float
+    rotors_xy_mm: list                  # [(x, y), ...] 4 rotor hub centres
+    total_length_mm: float              # nose (front prop) to tail (rear prop/stab)
+    tail: Tail | None = None            # None for tandem (rear wing is the stabiliser)
+    tail_x_ac_mm: float = 0.0           # tail aerodynamic centre, aft of wing LE
+
+
+def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
+    mean_chord_mm = dv.mean_chord_m * MM
+    R = dv.rotor_radius_m * MM
+
+    # --- fuselage box from internal volume ---
+    energy_Wh = res.battery_kg * BATTERY_SPECIFIC_ENERGY_WH_KG * BATTERY_USABLE_FRACTION
+    v_payload = inp.mission.payload_kg / PAYLOAD_DENSITY
+    v_batt = res.battery_kg / BATTERY_DENSITY
+    v_int = (v_payload + v_batt + AVIONICS_VOLUME_M3) * PACKING_MARGIN  # m^3
+    h = (v_int / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)               # m
+    fus_h, fus_w, fus_len = h * MM, FUS_W_TO_H * h * MM, FUS_LEN_TO_H * h * MM
+
+    # --- CG at 25% mean chord (aft of wing-root LE) ---
+    x_cg = 0.25 * mean_chord_mm
+
+    # --- rotor longitudinal positions: symmetric about CG, clear of the wing ---
+    Lx = 0.5 * mean_chord_mm + R + CLEARANCE_MM
+    x_front = x_cg - Lx
+    x_rear = x_cg + Lx
+
+    # --- rotor lateral position: clear of the fuselage side ---
+    boom_y = fus_w / 2 + R + CLEARANCE_MM
+
+    rotors = [(x_front, +boom_y), (x_front, -boom_y),
+              (x_rear, +boom_y), (x_rear, -boom_y)]
+    boom_len = (x_rear - x_front) + 2 * R
+
+    # --- tail (monoplane only; tandem's rear wing is the stabiliser) ---
+    tail = None
+    tail_x_ac = 0.0
+    aft_extent = x_rear + R
+    if inp.add_tail and inp.n_wings == 1:
+        tail = compute_tail(dv, inp.target_static_margin)
+        tail_x_ac = x_cg + tail.arm_mm
+        tail_te = tail_x_ac + 0.75 * tail.c_h_mm      # tail AC at 25% tail chord
+        aft_extent = max(aft_extent, tail_te)
+
+    total_len = aft_extent - (x_front - R)
+
+    return Layout(
+        x_cg_mm=x_cg, fus_len_mm=fus_len, fus_width_mm=fus_w, fus_height_mm=fus_h,
+        rotor_radius_mm=R, rotor_long_sep_mm=2 * Lx, rotor_lat_sep_mm=2 * boom_y,
+        boom_len_mm=boom_len, boom_y_mm=boom_y, rotors_xy_mm=rotors,
+        total_length_mm=total_len, tail=tail, tail_x_ac_mm=tail_x_ac,
+    )

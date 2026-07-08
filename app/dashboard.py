@@ -1,0 +1,345 @@
+"""Streamlit dashboard for the tiltrotor conceptual-design tool.
+
+Run:  streamlit run app/dashboard.py
+
+Left panel = the fixed problem (tilt layout, mission, objective priorities,
+search bounds). Press Optimize; the right panel shows the best design, its
+performance, a planform + 3D view, and the drag polar.
+"""
+from __future__ import annotations
+
+import sys
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tiltrotor.aero import cruise_polar  # noqa: E402
+from tiltrotor.config import (  # noqa: E402
+    AIRFOIL_CANDIDATES, Bounds, DesignInputs, MaterialSpec, Mission,
+    ObjectiveWeights, TiltConfig,
+)
+from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
+from tiltrotor.optimize import optimize  # noqa: E402
+from tiltrotor.layout import compute_layout  # noqa: E402
+from tiltrotor.structures import compute_structures  # noqa: E402
+from tiltrotor import export, verify, solid, bom  # noqa: E402
+
+st.set_page_config(page_title="Tiltrotor Designer", page_icon="🚁", layout="wide")
+st.title("🚁 틸트로터 개념설계 최적화기")
+st.caption("AeroSandbox(VLM + NeuralFoil) 엔진 · 조건을 넣으면 최적 날개 형상·기체 크기를 찾아줍니다.")
+
+# ------------------------------------------------------------------ sidebar
+with st.sidebar:
+    st.header("1. 형상 구성 (고정)")
+    tilt = st.radio("틸트 구성", list(TiltConfig),
+                    format_func=lambda t: {"all4": "4개 전부 틸트", "front2": "앞 2개만 틸트"}[t.value])
+    n_rotors = st.selectbox("로터 개수", [4, 6], index=0)
+    n_wings = st.selectbox("날개 개수", [1, 2], index=0,
+                           format_func=lambda n: {1: "1 (단엽)", 2: "2 (직렬 탠덤)"}[n])
+    add_tail = st.checkbox("꼬리(안정판) 자동 추가", value=True,
+                           help="단엽에만 적용. 탠덤(2날개)은 뒷날개가 안정판 역할.")
+    target_sm = st.slider("목표 정적여유 (% MAC)", 5, 25, 15,
+                          help="순항 피치 안정성. 보통 10~15%가 적당(클수록 안정↑, 조종성↓).") / 100.0
+
+    st.header("2. 미션")
+    payload = st.number_input("적재량 (kg)", 0.0, 100.0, 2.0, 0.5)
+    cruise_v = st.number_input("순항 속도 (m/s)", 8.0, 80.0, 20.0, 1.0)
+    altitude = st.number_input("고도 (m)", 0.0, 5000.0, 0.0, 100.0)
+    endurance = st.number_input("목표 체공 (분)", 5.0, 300.0, 30.0, 5.0)
+    hover_t = st.number_input("호버 시간 예산 (분)", 0.5, 20.0, 2.0, 0.5)
+
+    st.header("3. 최적화 목표 우선순위")
+    w_hover = st.slider("호버 전력 최소화", 0.0, 3.0, 1.0, 0.5)
+    w_cruise = st.slider("순항 전력 최소화", 0.0, 3.0, 1.0, 0.5)
+    w_weight = st.slider("중량 최소화", 0.0, 3.0, 1.0, 0.5)
+
+    with st.expander("4. 탐색 범위 (고급)"):
+        span_rng = st.slider("스팬 (m)", 0.5, 5.0, (0.8, 3.0))
+        ar_rng = st.slider("가로세로비 (AR)", 4.0, 20.0, (5.0, 14.0))
+        r_rng = st.slider("로터 반지름 (m)", 0.08, 0.8, (0.12, 0.45))
+
+    with st.expander("5. 재료 / 프린팅 (무게 추정)"):
+        use_printed = st.checkbox("3D 프린팅 질량으로 추정", value=True)
+        struct_cal = st.slider("무게 보정계수 (실측 후 조정)", 0.5, 1.5, 1.0, 0.05,
+                               help="실제 기체를 만들어 무게를 재면 여기서 보정. "
+                                    "기본 1.0은 보수적(과대) 경향 — VALIDATION.md 참고.")
+        mat_density = st.number_input("재료 밀도 (kg/m³)", 500.0, 2000.0, 1240.0, 10.0,
+                                      help="PLA ≈ 1240")
+        n_walls = st.number_input("벽(월) 개수", 1, 8, 2)
+        line_w = st.number_input("라인 폭 (mm)", 0.2, 1.0, 0.4, 0.05)
+        infill = st.number_input("채움 비율 (%)", 0.0, 100.0, 5.0, 1.0) / 100.0
+
+    budget = st.select_slider("탐색 강도", ["fast", "normal", "thorough"], value="fast",
+                              format_func=lambda b: {"fast": "빠름 (~1-2분)", "normal": "보통 (~3-5분)",
+                                                     "thorough": "정밀 (~10분+)"}[b])
+    run = st.button("🚀 최적화 실행", type="primary", use_container_width=True)
+
+
+def make_inputs() -> DesignInputs:
+    return DesignInputs(
+        tilt=tilt, n_rotors=n_rotors, n_wings=n_wings,
+        mission=Mission(payload_kg=payload, cruise_speed_ms=cruise_v,
+                        altitude_m=altitude, target_endurance_min=endurance,
+                        hover_time_min=hover_t),
+        weights=ObjectiveWeights(hover=w_hover, cruise=w_cruise, weight=w_weight),
+        bounds=Bounds(span_m=span_rng, aspect_ratio=ar_rng, rotor_radius_m=r_rng),
+        material=MaterialSpec(use_printed=use_printed, density_kg_m3=mat_density,
+                              n_walls=int(n_walls), line_width_mm=line_w,
+                              infill_fraction=infill),
+        add_tail=add_tail, target_static_margin=target_sm,
+        structure_calibration=struct_cal,
+    )
+
+
+def planform_figure(dv, n_wings) -> go.Figure:
+    """Top-down planform outline (both half-wings)."""
+    fig = go.Figure()
+    areas = [dv.wing_area_m2] if n_wings == 1 else [dv.wing_area_m2 / 2] * 2
+    x_offsets = [0.0] if n_wings == 1 else [0.0, 2.5 * _trapezoid_chords(areas[0], dv.span_m, dv.taper)[0]]
+    for area, x0 in zip(areas, x_offsets):
+        c_root, c_tip = _trapezoid_chords(area, dv.span_m, dv.taper)
+        half = dv.span_m / 2
+        x_tip = x0 + half * np.tan(np.radians(dv.sweep_deg))
+        # right half then mirror
+        xs = [x0, x_tip, x_tip + c_tip, x0 + c_root, x0]
+        ys = [0, half, half, 0, 0]
+        for sign in (1, -1):
+            fig.add_trace(go.Scatter(x=[y * sign for y in ys], y=[-x for x in xs],
+                                     fill="toself", mode="lines",
+                                     line=dict(color="#2563eb"), showlegend=False))
+    fig.update_layout(title="평면 형상 (위에서 본 모습)", xaxis_title="스팬 방향 (m)",
+                      yaxis_title="기체 길이 방향 (m)", height=380,
+                      yaxis_scaleanchor="x", yaxis_scaleratio=1, margin=dict(l=0, r=0, t=40, b=0))
+    return fig
+
+
+def polar_figure(inp, dv) -> go.Figure:
+    ap = build_airplane(dv, n_wings=inp.n_wings)
+    from tiltrotor.mission import _cruise_extra_CDA
+    pol = cruise_polar(ap, inp.mission.cruise_speed_ms, inp.mission.altitude_m,
+                       _cruise_extra_CDA(dv, inp))
+    fig = go.Figure(go.Scatter(x=pol["CD"], y=pol["CL"], mode="lines+markers",
+                               line=dict(color="#16a34a")))
+    fig.update_layout(title="순항 항력 극선 (Drag Polar)", xaxis_title="CD", yaxis_title="CL",
+                      height=380, margin=dict(l=0, r=0, t=40, b=0))
+    return fig
+
+
+def sizing_figure(sz) -> go.Figure:
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=sz.ws_axis, y=sz.pw_cruise, mode="lines",
+                             name="순항", line=dict(color="#16a34a")))
+    fig.add_trace(go.Scatter(x=sz.ws_axis, y=sz.pw_climb, mode="lines",
+                             name="상승", line=dict(color="#f59e0b")))
+    fig.add_hline(y=sz.pw_hover, line=dict(color="#2563eb", dash="dash"),
+                  annotation_text="호버")
+    fig.add_vline(x=sz.ws_stall, line=dict(color="#b91c1c", dash="dash"),
+                  annotation_text="실속 한계")
+    fig.add_trace(go.Scatter(x=[sz.ws_design], y=[sz.pw_design], mode="markers",
+                             name="설계점", marker=dict(color="#111", size=12, symbol="star")))
+    fig.update_layout(title="제약 다이어그램 (필요 출력/중량 vs 날개하중)",
+                      xaxis_title="날개하중 W/S [N/m²]", yaxis_title="출력하중 P/W [W/N]",
+                      height=380, margin=dict(l=0, r=0, t=40, b=0))
+    return fig
+
+
+# ------------------------------------------------------------------ run
+if run:
+    inp = make_inputs()
+    bar = st.progress(0.0, text="최적화 시작...")
+    best = optimize(inp, budget=budget,
+                    progress=lambda f, m: bar.progress(f, text=m))
+    bar.empty()
+    st.session_state["best"] = best
+    st.session_state["inp"] = inp
+
+if "best" in st.session_state:
+    best = st.session_state["best"]
+    inp = st.session_state["inp"]
+    d, r = best.design, best.result
+
+    if not r.feasible:
+        st.error(f"실행 가능한 설계를 찾지 못했습니다: {r.reason}. 미션/범위를 완화해 보세요.")
+    else:
+        st.subheader("📊 최적 설계 성능")
+        c = st.columns(5)
+        c[0].metric("MTOW", f"{r.mtow_kg:.2f} kg")
+        c[1].metric("호버 전력", f"{r.hover_power_W:.0f} W")
+        c[2].metric("순항 전력", f"{r.cruise_power_W:.0f} W")
+        c[3].metric("순항 L/D", f"{r.cruise_LD:.1f}")
+        c[4].metric("배터리", f"{r.battery_kg:.2f} kg")
+        c = st.columns(5)
+        c[0].metric("천이 전력", f"{r.transition_power_W:.0f} W")
+        c[1].metric("상승 전력", f"{r.climb_power_W:.0f} W")
+        c[2].caption("천이·상승 세그먼트와 배터리 예비율이 반영된 값입니다. "
+                     "순항 L/D는 VLM 저평가 보정(×항력마진) 후.")
+
+        st.subheader("✈️ 최적 날개 형상 / 기체 크기")
+        c = st.columns(4)
+        c[0].metric("에어포일", d.airfoil)
+        c[1].metric("스팬", f"{d.span_m:.2f} m")
+        c[2].metric("날개 면적", f"{d.wing_area_m2:.3f} m²")
+        c[3].metric("가로세로비", f"{d.aspect_ratio:.1f}")
+        c = st.columns(4)
+        c[0].metric("테이퍼비", f"{d.taper:.2f}")
+        c[1].metric("뒤젖힘", f"{d.sweep_deg:.1f}°")
+        c[2].metric("비틀림(워시아웃)", f"{d.twist_deg:.1f}°")
+        c[3].metric("로터 반지름", f"{d.rotor_radius_m:.3f} m")
+
+        g = st.columns(2)
+        g[0].plotly_chart(planform_figure(d, inp.n_wings), use_container_width=True)
+        g[1].plotly_chart(polar_figure(inp, d), use_container_width=True)
+
+        st.subheader("📐 제약 다이어그램 (사이징 출발점)")
+        from tiltrotor.sizing import compute_constraint_diagram
+        sz = compute_constraint_diagram(d, inp, r)
+        gg = st.columns([3, 2])
+        gg[0].plotly_chart(sizing_figure(sz), use_container_width=True)
+        gg[1].metric("실속 날개하중 한계", f"{sz.ws_stall:.0f} N/m²")
+        gg[1].metric("호버 출력하중", f"{sz.pw_hover:.1f} W/N")
+        gg[1].metric("설계점 필요출력", f"{sz.installed_power_W:.0f} W")
+        gg[1].caption("호버선이 순항·상승보다 위 → **호버가 출력을 결정**(VTOL 특성). "
+                      "설계점(★)은 실속한계에서 가장 작은 날개.")
+
+        st.subheader("🛩️ 기체 배치 (패키징·CG 규칙)")
+        lay = compute_layout(d, inp, r)
+        c = st.columns(4)
+        c[0].metric("전체 길이", f"{lay.total_length_mm:.0f} mm")
+        c[1].metric("붐 길이", f"{lay.boom_len_mm:.0f} mm")
+        c[2].metric("로터 전후 간격", f"{lay.rotor_long_sep_mm:.0f} mm")
+        c[3].metric("로터 좌우 간격", f"{lay.rotor_lat_sep_mm:.0f} mm")
+        c = st.columns(4)
+        c[0].metric("동체 길이", f"{lay.fus_len_mm:.0f} mm")
+        c[1].metric("동체 폭", f"{lay.fus_width_mm:.0f} mm")
+        c[2].metric("동체 높이", f"{lay.fus_height_mm:.0f} mm")
+        c[3].metric("CG 위치", f"날개 LE +{lay.x_cg_mm:.0f} mm")
+
+        if lay.tail is not None:
+            t = lay.tail
+            c = st.columns(4)
+            c[0].metric("정적여유 (안정성)", f"{r.static_margin*100:.1f}% MAC")
+            c[1].metric("수평미익", f"{t.b_h_mm:.0f}×{t.c_h_mm:.0f} mm")
+            c[2].metric("수직미익", f"{t.b_v_mm:.0f}×{t.c_v_mm:.0f} mm")
+            c[3].metric("꼬리 모멘트암", f"{t.arm_mm:.0f} mm")
+        else:
+            st.info("탠덤(2날개) 구성: 뒷날개가 안정판 역할 → 별도 꼬리 없음. "
+                    "단엽에서 꼬리 안정성을 보려면 날개 개수를 1로 두세요.")
+        st.caption("PDF 2번째 시트에 로터·붐·동체·꼬리 위치가 치수와 함께 상면도로 출력됩니다.")
+
+        st.subheader("📐 Fusion용 내보내기")
+        st.caption("PDF의 Cr·Ct 치수로 에어포일 .dat를 스케일→로프트하면 3D 외형 완성. "
+                   "필렛·스파·마운트는 Fusion에서 추가하세요.")
+        dl = st.columns(2)
+        dl[0].download_button("📄 치수 PDF 다운로드",
+                              export.build_pdf(d, inp, r, date_str=str(date.today())),
+                              file_name="tiltrotor_design.pdf", mime="application/pdf",
+                              use_container_width=True)
+        dl[1].download_button(f"✈️ 에어포일 {d.airfoil}.dat", export.airfoil_dat(d),
+                              file_name=f"{d.airfoil}.dat", mime="text/plain",
+                              use_container_width=True)
+        root_c = export.geometry_dims(d, inp)["wings"][0]["root_chord_mm"]
+        st.caption(f"💡 CAD 참고 — 권장 윙루트 필렛 반경 R ≈ {0.08*root_c:.0f} mm "
+                   f"(루트시위 8% 경험칙, **공력 최적값 아님** · Fusion에서 조정). "
+                   f"필렛 공력 최적화는 3D RANS(CFD) 영역이라 본 도구로는 불가.")
+
+        st.subheader("🔬 고충실도 재검증 (실제 XFOIL + AVL)")
+        if not verify.binaries_available():
+            st.warning("bin/xfoil.exe, bin/avl.exe 가 없습니다. "
+                       "`python tools/download_solvers.py` 실행 후 이용하세요.")
+        elif st.button("XFOIL + AVL 로 재검증 실행 (~5초)", use_container_width=True):
+            with st.spinner("실제 XFOIL(2D 점성) + AVL(3D VLM) 구동 중..."):
+                st.session_state["verify"] = verify.verify(d, inp, r)
+        if st.session_state.get("verify", {}).get("available"):
+            v = st.session_state["verify"]
+            import pandas as pd
+            rows = [
+                ["순항 CL (트림)", f"{v['fast']['cruise_CL']:.3f}", "—", "무게 트림"],
+                ["프로파일 CD (2D)", "NeuralFoil 내재", f"{v['xfoil']['CD_at_cruiseCL']:.5f}",
+                 f"XFOIL, Re={v['xfoil']['Re']:.0f}"],
+                ["유도 CD (3D)", "AeroBuildup 내재", f"{v['avl']['CD_ind_at_cruiseCL']:.5f}", "AVL VLM"],
+                ["정적여유 (SM)", f"{v['fast']['static_margin']*100:.1f}%",
+                 f"{v['avl']['static_margin']*100:.1f}%", "AVL 실제 중립점 Xnp"],
+            ]
+            st.table(pd.DataFrame(rows, columns=["항목", "빠른 추정(최적화)", "고충실도", "비고"]))
+            st.caption("※ XFOIL은 2D 점성, AVL은 3D 비점성입니다 — 둘 다 필렛/접합부는 못 봅니다(그건 RANS).")
+
+            sb = v.get("stability")
+            if sb:
+                st.markdown("**동적 안정성 (AVL 안정미분)**")
+                ok = lambda b: "✅ 안정" if b else "⚠️ 불안정"
+                srows = [
+                    ["피치 (세로)", f"Cma={sb['Cma']:.3f}, Cmq={sb['Cmq']:.2f}", ok(sb["pitch_stable"])],
+                    ["요 (방향)", f"Cnb={sb['Cnb']:.4f}, Cnr={sb['Cnr']:.4f}", ok(sb["yaw_stable"])],
+                    ["롤 (가로/상반각)", f"Clb={sb['Clb']:.4f}, Clp={sb['Clp']:.3f}", ok(sb["roll_stable"])],
+                    ["나선 (spiral)", "Clb·Cnr − Clr·Cnb", ok(sb["spiral_stable"])],
+                    ["장주기 감쇠 ζ", f"{sb['phugoid_zeta']:.3f}", "(0.04~0.1 전형적)"],
+                ]
+                st.table(pd.DataFrame(srows, columns=["모드", "안정미분", "판정"]))
+                st.caption("나선 불안정은 흔하며 FC가 잡아줍니다. 장주기(phugoid)는 원래 약하게 감쇠됩니다.")
+
+        st.subheader("📦 풀 설계도 (3D 솔리드 + 구조 + BOM)")
+        s = compute_structures(d, inp, r)
+        c = st.columns(4)
+        c[0].metric("안전율 (3.5G)", f"{s.safety_factor:.2f}",
+                    "OK" if s.safety_factor >= 1.5 else "부족", delta_color="off")
+        c[1].metric("루트 굽힘응력", f"{s.root_bending_stress_MPa:.1f} MPa")
+        c[2].metric("팁 처짐 (3.5G)", f"{s.tip_deflection_mm:.0f} mm")
+        c[3].metric("스파 박스 h×w", f"{s.spar_height_mm:.0f}×{s.spar_width_mm:.0f} mm")
+        c = st.columns(4)
+        c[0].metric("비틀림 응력", f"{s.torsion_stress_MPa:.2f} MPa")
+        c[1].metric("비틀림 각(팁)", f"{s.twist_angle_deg:.2f}°")
+        c[2].caption("굽힘·비틀림 모두 반영. 보통 굽힘이 지배적이고 비틀림은 작습니다.")
+
+        with st.expander("BOM (부품표) 보기"):
+            brows = bom.compute_bom(d, inp, r)
+            df = pd.DataFrame(
+                [[x.category, x.item, x.qty, round(x.unit_mass_g), round(x.total_mass_g), x.spec]
+                 for x in brows],
+                columns=["구분", "품목", "수량", "단중(g)", "합계(g)", "규격/비고"])
+            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.caption(f"BOM 합계 ≈ {bom.bom_total_g(brows):.0f} g  (MTOW 추정 {r.mtow_kg*1000:.0f} g)")
+
+        if st.button("🏗️ 풀 설계도 생성 (3D 솔리드 → STEP/STL + 4시트 PDF, ~5초)",
+                     use_container_width=True):
+            with st.spinner("build123d로 3D 솔리드 생성 중..."):
+                comp = solid.build_solid(d, inp, r)
+                st.session_state["step"] = solid.export_step_bytes(comp)
+                st.session_state["stl"] = solid.export_stl_bytes(comp)
+                st.session_state["fullpdf"] = export.build_full_design_pdf(
+                    d, inp, r, st.session_state["stl"], date_str=str(date.today()))
+        if "step" in st.session_state:
+            dl = st.columns(3)
+            dl[0].download_button("📐 STEP (CAD/Fusion)", st.session_state["step"],
+                                  "tiltrotor.step", "application/step", use_container_width=True)
+            dl[1].download_button("🖨️ STL (프린팅)", st.session_state["stl"],
+                                  "tiltrotor.stl", "model/stl", use_container_width=True)
+            dl[2].download_button("📚 풀 설계도 PDF (4시트)", st.session_state["fullpdf"],
+                                  "full_design.pdf", "application/pdf", use_container_width=True)
+            st.caption("STEP를 Fusion에서 열면 정식 치수 도면·상세설계로 이어집니다. "
+                       "필렛은 규칙 반경(기하학적)만 반영 — 공력 최적은 CFD 영역.")
+
+        st.subheader("🛩️ 실기 연결 — ArduPilot 파라미터")
+        from tiltrotor.ardupilot import build_param_file
+        st.download_button("⚙️ ArduPilot .param 다운로드 (스타터)",
+                           build_param_file(d, inp, r), "tiltrotor.param", "text/plain",
+                           use_container_width=True)
+        st.caption("Mission Planner에 불러올 시작용 파라미터(속도·프레임·틸트·배터리). "
+                   "**비행 중 튜닝 필수** — 완성된 튠 아님.")
+
+        st.info("**신뢰 지침** (검증 완료): 공력·안정성·상대비교는 신뢰 가능(에어포일 XFOIL 대비 <3%). "
+                "무게·전력 절대값은 **보수적(과대) 경향** — 실제 기체 무게를 재서 사이드바 '무게 보정계수'로 "
+                "맞추면 정확도↑. 자세한 근거는 docs/VALIDATION.md.")
+
+        with st.expander("에어포일별 최적화 점수 (낮을수록 좋음)"):
+            for af, score in best.history:
+                st.write(f"- **{af}**: {score:.4f}" + ("  ⬅ 최적" if af == d.airfoil else ""))
+        st.caption("※ 이 값들은 AeroSandbox VLM+NeuralFoil 저충실도 개념설계 추정치입니다. "
+                   "최종 후보는 AVL/XFOIL 고정밀 재검증을 권장합니다 (verify 모듈 예정).")
+else:
+    st.info("← 왼쪽에서 조건을 설정하고 **최적화 실행**을 누르세요.")
