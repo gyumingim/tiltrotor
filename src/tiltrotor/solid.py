@@ -82,18 +82,30 @@ def _motor_cans(lay: Layout):
     return bd.Compound(cans)
 
 
+TAIL_TAPER = 0.6   # tapered stabilisers look/perform better than a plain rectangle
+
+
+def _taper_chords(mean_chord: float, taper: float = TAIL_TAPER):
+    """Root/tip chords keeping the mean chord (area) fixed, + quarter-chord LE sweep."""
+    c_root = 2 * mean_chord / (1 + taper)
+    c_tip = taper * c_root
+    return c_root, c_tip, 0.25 * (c_root - c_tip)   # sweep_off keeps 1/4-chord straight
+
+
 def _tail(dv: DesignVars, inp: DesignInputs, lay: Layout):
     if lay.tail is None:
         return None
     t = lay.tail
     parts = []
-    # horizontal stab (lofted, mirrored)
-    xh = lay.tail_x_ac_mm - 0.25 * t.c_h_mm
-    parts.append(_lofted_surface(_TAIL_AF, t.c_h_mm, t.c_h_mm, t.b_h_mm / 2, xh, 0.0))
-    # vertical stab: a fin standing in the X-Z... build as loft in X-Y plane rotated up
-    xv = lay.tail_x_ac_mm - 0.25 * t.c_v_mm
-    root = _vertical_section(t.c_v_mm, 0.0, xv)
-    tip = _vertical_section(t.c_v_mm, t.b_v_mm, xv)
+    # horizontal stab (tapered, lofted, mirrored)
+    ch_r, ch_t, ch_sw = _taper_chords(t.c_h_mm)
+    xh = lay.tail_x_ac_mm - 0.25 * ch_r
+    parts.append(_lofted_surface(_TAIL_AF, ch_r, ch_t, t.b_h_mm / 2, xh, ch_sw))
+    # vertical stab (tapered fin standing in the X-Z plane)
+    cv_r, cv_t, cv_sw = _taper_chords(t.c_v_mm)
+    xv = lay.tail_x_ac_mm - 0.25 * cv_r
+    root = _vertical_section(cv_r, 0.0, xv)
+    tip = _vertical_section(cv_t, t.b_v_mm, xv + cv_sw)
     parts.append(bd.loft([root, tip]))
     return bd.Compound(parts)
 
