@@ -62,8 +62,22 @@
       · 테스트 11종 통과, 대시보드 부팅 정상
       · 제외: ⑨연성 aerostructural(대형 리팩터), ⑩surrogate(현재 불필요)
 
+- [x] **검증(validation)**: 공력 XFOIL 대비 <3%·박막이론 0.5% 일치, 3D L/D 9% 오차, 무게 보수적
+      (`validation/validate.py`, `docs/VALIDATION.md`)
+- [x] **납품 완성(v1.0)**:
+      · 무게 보정계수(structure_calibration) — 실측 후 조정
+      · `ardupilot.py` — ArduPilot .param 스타터 출력(속도·프레임·틸트·배터리)
+      · 대시보드 신뢰 지침·보정 슬라이더·ArduPilot 다운로드
+      · README 납품용 전면 재작성, 테스트 13종
+      · main 병합 + v1.0 태그
+
 ## 하고 있는 일
-- IMPROVEMENTS 반영 완료, 다음 지시 대기
+- v1.0 납품 완료
+
+## 향후 과제 (범위 밖/후속)
+- 무게모델 실측 캘리브레이션(현재 보수적), 플라잉윙 config, 연성 공력-구조 최적화
+- 완전 BEMT 블레이드 설계, 로터-날개 간섭, 천이 전구간 스윕
+- 2D SU2 RANS 검증(랩탑 가능), 필렛 3D RANS 최적화(클라우드)
 
 ## 할 일 (다음)
 - [ ] **OpenVSP 3D 형상 내보내기** — 최종 형상을 OpenVSP 모델/STEP로 출력 (시각화·CAD 연계)

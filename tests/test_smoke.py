@@ -110,6 +110,18 @@ def test_solid_builds_and_exports():
     assert len(solid.export_stl_bytes(comp)) > 1000
 
 
+def test_structure_calibration_scales_mtow():
+    light = evaluate(DV, DesignInputs(structure_calibration=0.7))
+    base = evaluate(DV, DesignInputs(structure_calibration=1.0))
+    assert light.mtow_kg < base.mtow_kg       # lower calibration -> lighter
+
+
+def test_ardupilot_param_file():
+    from tiltrotor.ardupilot import build_param_file
+    txt = build_param_file(DV, DesignInputs(), evaluate(DV, DesignInputs()))
+    assert "Q_ENABLE,1" in txt and "ARSPD_FBW_MIN" in txt and "BATT_CAPACITY" in txt
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

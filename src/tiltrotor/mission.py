@@ -135,7 +135,7 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
                      + trans_P * trans_h + climb_P * climb_h)
         batt_kg = weights.battery_mass_kg(energy_Wh / (1 - m.reserve_fraction))  # (8) reserve
         new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg,
-                                   inp.material, tail_kg)
+                                   inp.material, tail_kg, inp.structure_calibration)
 
         if abs(new_mtow - mtow) < tol:
             mtow = new_mtow

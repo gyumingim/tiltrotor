@@ -80,12 +80,13 @@ def tail_mass_kg(tail_area_m2: float) -> float:
 
 def mtow_kg(dv: DesignVars, payload_kg: float, battery_kg: float,
             rotor_mass_kg: float, mat: MaterialSpec | None = None,
-            tail_kg: float = 0.0) -> float:
+            tail_kg: float = 0.0, calibration: float = 1.0) -> float:
     """Close the weight buildup. Fuselage scales with MTOW, so solve for it.
 
-    MTOW = payload + battery + wing + tail + propulsion + avionics + f*MTOW
-    => MTOW = (fixed terms) / (1 - f)
+    MTOW = payload + battery + cal*(wing + tail) + propulsion + avionics + cal*f*MTOW
+    => MTOW = (fixed terms) / (1 - cal*f)
+    `calibration` scales printed structure to match a weighed build (see VALIDATION.md).
     """
-    fixed = (payload_kg + battery_kg + wing_mass_kg(dv, mat) + tail_kg
-             + rotor_mass_kg + AVIONICS_MASS_KG)
-    return fixed / (1.0 - FUSELAGE_MASS_FRACTION)
+    struct = calibration * (wing_mass_kg(dv, mat) + tail_kg)
+    fixed = payload_kg + battery_kg + struct + rotor_mass_kg + AVIONICS_MASS_KG
+    return fixed / (1.0 - calibration * FUSELAGE_MASS_FRACTION)

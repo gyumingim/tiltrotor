@@ -96,6 +96,9 @@ class DesignInputs:
     material: MaterialSpec = field(default_factory=MaterialSpec)
     add_tail: bool = True                 # size a conventional tail (monoplane only)
     target_static_margin: float = 0.15    # desired pitch stability margin (fraction of MAC)
+    # Calibration: scale printed structural mass to match a measured build.
+    # 1.0 = raw model. Raise/lower after weighing a real airframe (see VALIDATION.md).
+    structure_calibration: float = 1.0
     # Low-fidelity corrections / rotor model (see IMPROVEMENTS.md)
     drag_margin: float = 1.35             # VLM/AeroBuildup under-predicts drag ~1.3-1.5x vs CFD
     rotor_tip_speed_ms: float = 110.0     # hover blade tip speed (BEMT figure-of-merit)

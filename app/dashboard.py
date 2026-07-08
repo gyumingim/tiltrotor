@@ -66,6 +66,9 @@ with st.sidebar:
 
     with st.expander("5. 재료 / 프린팅 (무게 추정)"):
         use_printed = st.checkbox("3D 프린팅 질량으로 추정", value=True)
+        struct_cal = st.slider("무게 보정계수 (실측 후 조정)", 0.5, 1.5, 1.0, 0.05,
+                               help="실제 기체를 만들어 무게를 재면 여기서 보정. "
+                                    "기본 1.0은 보수적(과대) 경향 — VALIDATION.md 참고.")
         mat_density = st.number_input("재료 밀도 (kg/m³)", 500.0, 2000.0, 1240.0, 10.0,
                                       help="PLA ≈ 1240")
         n_walls = st.number_input("벽(월) 개수", 1, 8, 2)
@@ -90,6 +93,7 @@ def make_inputs() -> DesignInputs:
                               n_walls=int(n_walls), line_width_mm=line_w,
                               infill_fraction=infill),
         add_tail=add_tail, target_static_margin=target_sm,
+        structure_calibration=struct_cal,
     )
 
 
@@ -319,6 +323,18 @@ if "best" in st.session_state:
                                   "full_design.pdf", "application/pdf", use_container_width=True)
             st.caption("STEP를 Fusion에서 열면 정식 치수 도면·상세설계로 이어집니다. "
                        "필렛은 규칙 반경(기하학적)만 반영 — 공력 최적은 CFD 영역.")
+
+        st.subheader("🛩️ 실기 연결 — ArduPilot 파라미터")
+        from tiltrotor.ardupilot import build_param_file
+        st.download_button("⚙️ ArduPilot .param 다운로드 (스타터)",
+                           build_param_file(d, inp, r), "tiltrotor.param", "text/plain",
+                           use_container_width=True)
+        st.caption("Mission Planner에 불러올 시작용 파라미터(속도·프레임·틸트·배터리). "
+                   "**비행 중 튜닝 필수** — 완성된 튠 아님.")
+
+        st.info("**신뢰 지침** (검증 완료): 공력·안정성·상대비교는 신뢰 가능(에어포일 XFOIL 대비 <3%). "
+                "무게·전력 절대값은 **보수적(과대) 경향** — 실제 기체 무게를 재서 사이드바 '무게 보정계수'로 "
+                "맞추면 정확도↑. 자세한 근거는 docs/VALIDATION.md.")
 
         with st.expander("에어포일별 최적화 점수 (낮을수록 좋음)"):
             for af, score in best.history:
