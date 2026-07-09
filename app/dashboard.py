@@ -202,6 +202,32 @@ if "best" in st.session_state:
     if not r.feasible:
         st.error(f"실행 가능한 설계를 찾지 못했습니다: {r.reason}. 미션/범위를 완화해 보세요.")
     else:
+        # ---- 한눈에 보는 설계 요약 (신규 사용자용 종합 판정) ----
+        _lay0 = compute_layout(d, inp, r)
+        _sf = compute_structures(d, inp, r).safety_factor
+        checks = {
+            "비행 성립 (실속·수렴)": r.feasible,
+            "구조 안전 (3.5G, SF≥1.5)": _sf >= 1.5,
+            "무게 균형 (배터리 트림)": _lay0.balance_ok,
+            "세로 안정 (정적여유>0)": r.static_margin > 0.01,
+        }
+        allok = all(checks.values())
+        st.subheader("🧾 설계 요약" + ("  —  ✅ 전 항목 통과" if allok else "  —  ⚠️ 확인 필요"))
+        cc = st.columns(len(checks))
+        for col, (label, ok) in zip(cc, checks.items()):
+            col.metric(label, "✅" if ok else "⚠️")
+        st.markdown(
+            f"**{inp.n_rotors}로터 {inp.tilt.value} 틸트로터** · 스팬 **{d.span_m*1000:.0f}mm** · "
+            f"MTOW **{r.mtow_kg:.2f}kg** · 체공 **{inp.mission.target_endurance_min:.0f}분** · "
+            f"에어포일 **{d.airfoil}** · 안전율 **{_sf:.2f}** · 정적여유 **{r.static_margin*100:.0f}%**")
+        if not allok:
+            if not _lay0.balance_ok:
+                st.warning("⚠️ 무게 균형: 배터리를 동체 안에서 목표 CG까지 못 옮깁니다 → 적재/꼬리암 조정.")
+            if _sf < 1.5:
+                st.warning("⚠️ 구조: 안전율<1.5 → 스파 두께/재료 강화 필요.")
+        st.caption("아래에서 상세 성능·형상·도면을 보고, 맨 아래에서 STEP·프린팅 STL·ArduPilot을 받으세요.")
+        st.divider()
+
         st.subheader("📊 최적 설계 성능")
         c = st.columns(5)
         c[0].metric("MTOW", f"{r.mtow_kg:.2f} kg")
