@@ -292,18 +292,27 @@ if "best" in st.session_state:
         st.subheader("📐 Fusion용 내보내기")
         st.caption("PDF의 Cr·Ct 치수로 에어포일 .dat를 스케일→로프트하면 3D 외형 완성. "
                    "필렛·스파·마운트는 Fusion에서 추가하세요.")
+        def _safe(fn, *a, **k):
+            try:
+                return fn(*a, **k)
+            except Exception as e:  # never crash the whole app on a drawing hiccup
+                st.warning(f"생성 실패: {e}")
+                return None
+
+        dim_pdf = _safe(export.build_pdf, d, inp, r, date_str=str(date.today()))
+        part_pdf = _safe(partdrawings.build_part_drawings_pdf, d, inp, r, date_str=str(date.today()))
         dl = st.columns(2)
-        dl[0].download_button("📄 치수 PDF 다운로드",
-                              export.build_pdf(d, inp, r, date_str=str(date.today())),
-                              file_name="tiltrotor_design.pdf", mime="application/pdf",
-                              use_container_width=True)
+        if dim_pdf:
+            dl[0].download_button("📄 치수 PDF 다운로드", dim_pdf,
+                                  file_name="tiltrotor_design.pdf", mime="application/pdf",
+                                  use_container_width=True)
         dl[1].download_button(f"✈️ 에어포일 {d.airfoil}.dat", export.airfoil_dat(d),
                               file_name=f"{d.airfoil}.dat", mime="text/plain",
                               use_container_width=True)
-        st.download_button("📐 부품 제작도면 (검정 선도 4시트: 날개·붐·동체·꼬리)",
-                           partdrawings.build_part_drawings_pdf(d, inp, r, date_str=str(date.today())),
-                           file_name="part_drawings.pdf", mime="application/pdf",
-                           use_container_width=True)
+        if part_pdf:
+            st.download_button("📐 부품 제작도면 (검정 선도 4시트: 날개·붐·동체·꼬리)", part_pdf,
+                               file_name="part_drawings.pdf", mime="application/pdf",
+                               use_container_width=True)
         root_c = export.geometry_dims(d, inp)["wings"][0]["root_chord_mm"]
         st.caption(f"💡 CAD 참고 — 권장 윙루트 필렛 반경 R ≈ {0.08*root_c:.0f} mm "
                    f"(루트시위 8% 경험칙, **공력 최적값 아님** · Fusion에서 조정). "

@@ -368,6 +368,10 @@ def _build_assembly_sheet(dv, inp, res, date_str, designer):
                      ["  V-stab (span x chord)", f"{t.b_v_mm:.0f} x {t.c_v_mm:.0f} mm"],
                      ["  Tail arm", f"{t.arm_mm:.0f} mm"],
                      ["  Static margin", f"{t.static_margin*100:.1f}% MAC"]]
+    lay_rows += [["— Weight & Balance —", ""],
+                 ["  CG (actual)", f"wing LE +{lay.cg_actual_mm:.0f} mm"],
+                 ["  Battery position", f"+{lay.battery_x_mm:.0f} mm"],
+                 ["  Balance", "OK" if lay.balance_ok else "PROBLEM (CG fwd)"]]
     ax_t = fig.add_axes([0.66, 0.30, 0.30, 0.58]); ax_t.axis("off")
     ax_t.set_title("Layout (mm) — packaging/CG rules", loc="left", fontsize=10)
     t = ax_t.table(cellText=lay_rows, colLabels=["parameter", "value"],
