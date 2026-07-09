@@ -28,7 +28,7 @@ from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
 from tiltrotor.optimize import optimize  # noqa: E402
 from tiltrotor.layout import compute_layout  # noqa: E402
 from tiltrotor.structures import compute_structures  # noqa: E402
-from tiltrotor import export, verify, solid, bom  # noqa: E402
+from tiltrotor import export, verify, solid, bom, panelviz  # noqa: E402
 
 st.set_page_config(page_title="Tiltrotor Designer", page_icon="🚁", layout="wide")
 st.title("🚁 틸트로터 개념설계 최적화기")
@@ -149,6 +149,20 @@ def sizing_figure(sz) -> go.Figure:
     return fig
 
 
+def vlm_mesh_figure(mesh) -> go.Figure:
+    V = mesh["verts"]
+    fig = go.Figure(go.Mesh3d(
+        x=V[:, 0], y=V[:, 1], z=V[:, 2],
+        i=mesh["i"], j=mesh["j"], k=mesh["k"],
+        intensity=mesh["intensity"], intensitymode="cell",
+        colorscale="RdBu_r", showscale=True, flatshading=True,
+        colorbar=dict(title="ΔCp")))
+    fig.update_layout(
+        title=f"전기체 VLM 풀 메쉬 · 국부하중 (CL={mesh['CL']:.2f}, {mesh['n_panels']}패널, α={mesh['alpha_deg']:.0f}°)",
+        scene=dict(aspectmode="data"), height=520, margin=dict(l=0, r=0, t=40, b=0))
+    return fig
+
+
 # ------------------------------------------------------------------ run
 if run:
     inp = make_inputs()
@@ -206,6 +220,16 @@ if "best" in st.session_state:
         gg[1].metric("설계점 필요출력", f"{sz.installed_power_W:.0f} W")
         gg[1].caption("호버선이 순항·상승보다 위 → **호버가 출력을 결정**(VTOL 특성). "
                       "설계점(★)은 실속한계에서 가장 작은 날개.")
+
+        st.subheader("🌊 전기체 풀 메쉬 (VLM 압력/하중 분포 — CFD 아님)")
+        if st.button("풀 메쉬 해석 실행 (VLM, 공식 기반 ~1초)", use_container_width=True):
+            with st.spinner("전기체를 패널로 나눠 포텐셜류 방정식 푸는 중..."):
+                st.session_state["vlmmesh"] = panelviz.compute_vlm_mesh(d, inp)
+        if "vlmmesh" in st.session_state:
+            st.plotly_chart(vlm_mesh_figure(st.session_state["vlmmesh"]), use_container_width=True)
+            st.caption("전기체 표면을 패널로 나눠 **공식(포텐셜류)**으로 각 패널 하중을 푼 결과 — "
+                       "CFD 아님, 몇 초. 빨강=고하중, 파랑=저하중. "
+                       "**압력·하중·형상 결정에 충분**하나 점성·박리·후류는 못 봄(그건 CFD).")
 
         st.subheader("🛩️ 기체 배치 (패키징·CG 규칙)")
         lay = compute_layout(d, inp, r)
