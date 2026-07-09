@@ -55,9 +55,26 @@ def validate_dtu():
           " conventional+tail assumption -> our estimate is conservative.")
 
 
+def validate_quadplane():
+    """Vs the wind-tunnel QuadPlane (arXiv 2301.12316): NACA4415, AR 8, Re~94k."""
+    print("\n=== C. QuadPlane wing (wind-tunnel, arXiv 2301.12316) ===")
+    af = asb.Airfoil("naca4415")
+    wing = asb.Wing(name="w", symmetric=True, xsecs=[
+        asb.WingXSec(xyz_le=[0, 0, 0], chord=0.1524, airfoil=af),
+        asb.WingXSec(xyz_le=[0, 0.6096, 0], chord=0.1524, airfoil=af)])
+    ap = asb.Airplane(name="q", wings=[wing])
+    op = asb.OperatingPoint(velocity=94000 * 1.5e-5 / 0.1524, alpha=np.linspace(-2, 10, 13))
+    aero = asb.AeroBuildup(airplane=ap, op_point=op).run()
+    LD = np.array(aero["CL"]) / np.array(aero["CD"])
+    print(f"  max L/D (AR8): ours {float(np.max(LD)):.1f}  | paper picked AR8 for a "
+          "'reasonable glide ratio'")
+    print(f"  CL_max: ours {float(np.max(aero['CL'])):.2f}  | NACA4415 low-Re ~1.2-1.4")
+
+
 if __name__ == "__main__":
     if (BIN / "xfoil.exe").exists():
         validate_airfoil()
     else:
         print("(skip part A: bin/xfoil.exe missing)")
     validate_dtu()
+    validate_quadplane()
