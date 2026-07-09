@@ -520,13 +520,15 @@ def _build_struct_bom_sheet(dv, inp, res, date_str, designer):
 def build_full_design_pdf(dv: DesignInputs, inp, res, stl_bytes: bytes,
                           date_str: str | None = None,
                           designer: str = "Tiltrotor Designer") -> bytes:
-    """Complete drawing set: wing detail, GA, 3-view, structure+BOM."""
+    """Complete drawing set: wing detail, GA, black-line 3-view, structure+BOM."""
+    from .partdrawings import assembly_3view_sheet   # lazy: avoids import cycle
+    lay = compute_layout(dv, inp, res)
     buf = io.BytesIO()
     with PdfPages(buf) as pdf:
         sheets = [
             _build_figure(dv, inp, res, date_str, designer),
             _build_assembly_sheet(dv, inp, res, date_str, designer),
-            _build_threeview_sheet(dv, inp, res, date_str, designer, stl_bytes),
+            assembly_3view_sheet(dv, inp, res, lay, date_str, designer),
             _build_struct_bom_sheet(dv, inp, res, date_str, designer),
         ]
         for fig in sheets:
