@@ -347,10 +347,13 @@ if "best" in st.session_state:
             st.dataframe(df, use_container_width=True, hide_index=True)
             st.caption(f"BOM 합계 ≈ {bom.bom_total_g(brows):.0f} g  (MTOW 추정 {r.mtow_kg*1000:.0f} g)")
 
-        if st.button("🏗️ 풀 설계도 생성 (3D 솔리드 → STEP/STL + 4시트 PDF, ~5초)",
+        fuse_solid = st.checkbox("단일 워터타이트 솔리드로 융합 (완성된 메쉬, +~30초)",
+                                 value=False,
+                                 help="부품을 하나의 물샐틈없는 솔리드로 합침. 끄면 연결된 멀티바디(빠름).")
+        if st.button("🏗️ 풀 설계도 생성 (3D 솔리드 → STEP/STL + 4시트 PDF)",
                      use_container_width=True):
             with st.spinner("build123d로 3D 솔리드 생성 중..."):
-                comp = solid.build_solid(d, inp, r)
+                comp = solid.build_solid(d, inp, r, fuse=fuse_solid)
                 st.session_state["step"] = solid.export_step_bytes(comp)
                 st.session_state["stl"] = solid.export_stl_bytes(comp)
                 st.session_state["fullpdf"] = export.build_full_design_pdf(
