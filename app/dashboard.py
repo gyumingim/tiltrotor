@@ -315,7 +315,17 @@ if "best" in st.session_state:
                        "(적재↑/꼬리암 조정 필요). 현재 CG가 전방으로 치우쳐 과안정.")
         else:
             st.success("✅ 배터리 배치로 목표 CG 트림 가능 (균형 OK).")
-        st.caption("PDF 2번째 시트에 로터·붐·동체·꼬리 위치가 치수와 함께 상면도로 출력됩니다.")
+
+        from tiltrotor.propulsion import rotor_acoustics
+        ac = rotor_acoustics(d, inp)
+        st.markdown("**🔊 음향 신호 (군사 저피탐)**")
+        c = st.columns(4)
+        c[0].metric("팁 마하수", f"{ac['M_tip']:.2f}", ac["level"], delta_color="off")
+        c[1].metric("로터 RPM", f"{ac['rpm']:.0f}")
+        c[2].metric("블레이드 통과주파수", f"{ac['bpf_hz']:.0f} Hz")
+        c[3].metric("블레이드 수", f"{inp.rotor_blades}")
+        st.caption("팁 마하수가 로터 소음을 지배합니다. <0.5면 저소음(군사 유리). "
+                   "PDF 2번째 시트에 로터·붐·동체·꼬리 위치가 상면도로 출력됩니다.")
 
         st.subheader("📐 Fusion용 내보내기")
         st.caption("PDF의 Cr·Ct 치수로 에어포일 .dat를 스케일→로프트하면 3D 외형 완성. "

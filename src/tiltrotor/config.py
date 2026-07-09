@@ -105,6 +105,7 @@ class DesignInputs:
     rotor_tip_speed_ms: float = 110.0     # hover blade tip speed (BEMT figure-of-merit)
     rotor_solidity: float = 0.10          # blade area / disk area (BEMT)
     blade_cd0: float = 0.02               # blade profile drag coefficient (BEMT)
+    rotor_blades: int = 2                 # blades per rotor (acoustics / prop spec)
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
 
 

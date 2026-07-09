@@ -106,6 +106,21 @@ def _root_tip_chords(dv):
     return _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)
 
 
+def rotor_acoustics(dv, inp, a_sound_ms: float = 340.0) -> dict:
+    """Rotor noise indicators (tip Mach, RPM, blade-passing frequency).
+
+    Tip Mach dominates rotor noise: keep it low for a quiet (low acoustic
+    signature) aircraft — militarily valuable. M_tip < ~0.5 is quiet.
+    """
+    R = dv.rotor_radius_m
+    v_tip = inp.rotor_tip_speed_ms
+    m_tip = v_tip / a_sound_ms
+    rpm = v_tip / (2 * math.pi * R) * 60
+    bpf_hz = inp.rotor_blades * rpm / 60
+    level = "낮음(저소음)" if m_tip < 0.45 else "보통" if m_tip < 0.60 else "높음"
+    return {"M_tip": m_tip, "rpm": rpm, "bpf_hz": bpf_hz, "level": level}
+
+
 def rotor_mass_kg(rotor_radius_m: float, n_rotors: int) -> float:
     """Motor + ESC + prop mass per rotor, scaled from a 0.20 m reference rotor.
 
