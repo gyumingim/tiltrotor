@@ -203,13 +203,17 @@ if "best" in st.session_state:
         st.error(f"실행 가능한 설계를 찾지 못했습니다: {r.reason}. 미션/범위를 완화해 보세요.")
     else:
         # ---- 한눈에 보는 설계 요약 (신규 사용자용 종합 판정) ----
+        from tiltrotor.flight import flight_checks
         _lay0 = compute_layout(d, inp, r)
         _sf = compute_structures(d, inp, r).safety_factor
+        _fc = flight_checks(d, inp, r, _lay0)
         checks = {
             "비행 성립 (실속·수렴)": r.feasible,
-            "구조 안전 (3.5G, SF≥1.5)": _sf >= 1.5,
-            "무게 균형 (배터리 트림)": _lay0.balance_ok,
-            "세로 안정 (정적여유>0)": r.static_margin > 0.01,
+            "구조 안전 (SF≥1.5)": _sf >= 1.5,
+            "무게 균형 (트림)": _lay0.balance_ok,
+            "세로 안정 (SM>0)": r.static_margin > 0.01,
+            "호버 여유 (디스크로딩)": _fc["hover_ok"],
+            "조종면 (에일·엘리·러더)": _fc["controllable"],
         }
         allok = all(checks.values())
         st.subheader("🧾 설계 요약" + ("  —  ✅ 전 항목 통과" if allok else "  —  ⚠️ 확인 필요"))
@@ -220,11 +224,19 @@ if "best" in st.session_state:
             f"**{inp.n_rotors}로터 {inp.tilt.value} 틸트로터** · 스팬 **{d.span_m*1000:.0f}mm** · "
             f"MTOW **{r.mtow_kg:.2f}kg** · 체공 **{inp.mission.target_endurance_min:.0f}분** · "
             f"에어포일 **{d.airfoil}** · 안전율 **{_sf:.2f}** · 정적여유 **{r.static_margin*100:.0f}%**")
+        _cs, _tw = _fc["surfaces"], _fc["thrust"]
+        _el = f" · 엘리베이터 {_cs['elevator']['span_mm']:.0f}mm · 러더 {_cs['rudder']['span_mm']:.0f}mm" if "elevator" in _cs else ""
+        st.markdown(
+            f"🛫 **비행 적합성**: 에일러론 {_cs['aileron']['span_mm']:.0f}mm(25%시위){_el} · "
+            f"**모터 필요 최대추력 {_tw['req_max_thrust_per_motor_N']/9.81*1000:.0f}g/개** "
+            f"(호버 {_tw['hover_thrust_per_motor_N']/9.81*1000:.0f}g × T/W2) · 디스크로딩 {_tw['disk_loading_Nm2']:.0f} N/m²")
         if not allok:
             if not _lay0.balance_ok:
                 st.warning("⚠️ 무게 균형: 배터리를 동체 안에서 목표 CG까지 못 옮깁니다 → 적재/꼬리암 조정.")
             if _sf < 1.5:
                 st.warning("⚠️ 구조: 안전율<1.5 → 스파 두께/재료 강화 필요.")
+            if not _tw["ok"]:
+                st.warning("⚠️ 호버: 디스크로딩 과대 → 로터 크게 하거나 중량 감소 필요.")
         st.caption("아래에서 상세 성능·형상·도면을 보고, 맨 아래에서 STEP·프린팅 STL·ArduPilot을 받으세요.")
         st.divider()
 

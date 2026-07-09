@@ -54,7 +54,20 @@ def _wing_sheet(dv, inp, res, date_str, designer):
         a1 = np.degrees(np.arctan2(-sx, b2))
         _dim_angle(ax, 0, 0, 0.32 * b2, a1, 0, f"{dv.sweep_deg:.1f}deg")
         ax.plot([0, b2], [0, 0], color=RED, lw=0.4, ls=":")
-    ax.set_title("Planform - top, right half (mirror for full)", loc="left", fontsize=9)
+    # aileron: outboard 40% of half-span, hinge at 75% chord (dashed)
+    y0, y1 = 0.55 * b2, 0.95 * b2
+    def _hinge_x(y):
+        le = (y / b2) * sx
+        return -(le + 0.75 * (Cr - (Cr - Ct) * (y / b2)))
+    def _te_x(y):
+        le = (y / b2) * sx
+        return -(le + (Cr - (Cr - Ct) * (y / b2)))
+    ax.plot([y0, y1], [_hinge_x(y0), _hinge_x(y1)], color=RED, lw=0.9, ls="--")
+    ax.plot([y0, y0], [_hinge_x(y0), _te_x(y0)], color=RED, lw=0.7)
+    ax.plot([y1, y1], [_hinge_x(y1), _te_x(y1)], color=RED, lw=0.7)
+    ax.text((y0 + y1) / 2, _hinge_x((y0 + y1) / 2) - 12, "AILERON", color=RED,
+            fontsize=7, ha="center", va="top")
+    ax.set_title("Planform - top, right half (aileron dashed)", loc="left", fontsize=9)
     ax.set_aspect("equal"); ax.axis("off")
 
     ax2 = fig.add_axes([0.68, 0.52, 0.29, 0.34])
@@ -160,7 +173,11 @@ def _tail_sheet(dv, inp, res, lay, date_str, designer):
         [-hsw, 0, -hsw, -hsw - cht, -chr_, -hsw - cht, -hsw])
     _dim_h(ax, -b2, b2, 0.25 * chr_, f"span={t.b_h_mm:.0f}", tside=1)
     _dim_v(ax, 0, -chr_, -b2 - 0.12 * b2, f"Cr={chr_:.0f}", tside=-1)
-    ax.set_title("Horizontal stab - planform", loc="left", fontsize=9)
+    # elevator: hinge at 65% chord (dashed)
+    ax.plot([-b2, 0, b2], [-(hsw + 0.65 * cht), -0.65 * chr_, -(hsw + 0.65 * cht)],
+            color=RED, lw=0.9, ls="--")
+    ax.text(0, -0.83 * chr_, "ELEVATOR", color=RED, fontsize=6.5, ha="center", va="top")
+    ax.set_title("Horizontal stab - planform (elevator dashed)", loc="left", fontsize=9)
     ax.set_aspect("equal"); ax.axis("off")
 
     cvr, cvt, vsw = tap(t.c_v_mm); hv = t.b_v_mm
@@ -168,7 +185,9 @@ def _tail_sheet(dv, inp, res, lay, date_str, designer):
     _bl(ax2, [0, cvr, vsw + cvt, vsw, 0], [0, 0, hv, hv, 0])
     _dim_v(ax2, 0, hv, -0.15 * cvr, f"h={hv:.0f}", tside=-1)
     _dim_h(ax2, 0, cvr, -0.12 * hv, f"Cr={cvr:.0f}", tside=-1)
-    ax2.set_title("Vertical stab - side", loc="left", fontsize=9)
+    ax2.plot([0.60 * cvr, vsw + 0.60 * cvt], [0, hv], color=RED, lw=0.9, ls="--")  # rudder hinge
+    ax2.text(0.78 * cvr, 0.5 * hv, "RUDDER", color=RED, fontsize=6.5, rotation=90, va="center")
+    ax2.set_title("Vertical stab - side (rudder dashed)", loc="left", fontsize=9)
     ax2.set_aspect("equal"); ax2.axis("off")
 
     _table(fig, [0.06, 0.06, 0.42, 0.30],

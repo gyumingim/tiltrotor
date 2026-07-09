@@ -64,6 +64,10 @@ def build_param_file(dv: DesignVars, inp: DesignInputs, res) -> str:
         "Q_M_SPIN_MIN,0.15",
         "Q_WP_SPEED,500",
         "WP_LOITER_RAD,60",
+        "# control-surface servo outputs (adjust channels to your wiring)",
+        "SERVO7_FUNCTION,4",       # aileron
+        "SERVO8_FUNCTION,19",      # elevator
+        "SERVO9_FUNCTION,21",      # rudder
         "# --- derived ---",
         f"# stall speed ~ {v_stall:.1f} m/s, tilting motors = {n_tilt}",
         f"# reserve fraction {m.reserve_fraction*100:.0f}% -> BATT_LOW_MAH",
