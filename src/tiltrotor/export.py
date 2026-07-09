@@ -24,8 +24,10 @@ import aerosandbox as asb
 
 from .config import DesignInputs, DesignVars
 from .geometry import _trapezoid_chords
-from .layout import Layout, compute_layout
+from .layout import Layout, compute_layout, compute_tail
 from .mission import Result
+
+BLACK = "#111111"
 
 MM = 1000.0  # m -> mm
 RED = "#b91c1c"   # dimension colour (engineering red)

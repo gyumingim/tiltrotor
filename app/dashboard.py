@@ -28,7 +28,7 @@ from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
 from tiltrotor.optimize import optimize  # noqa: E402
 from tiltrotor.layout import compute_layout  # noqa: E402
 from tiltrotor.structures import compute_structures  # noqa: E402
-from tiltrotor import export, verify, solid, bom, panelviz  # noqa: E402
+from tiltrotor import export, verify, solid, bom, panelviz, partdrawings  # noqa: E402
 
 st.set_page_config(page_title="Tiltrotor Designer", page_icon="🚁", layout="wide")
 st.title("🚁 틸트로터 개념설계 최적화기")
@@ -281,6 +281,10 @@ if "best" in st.session_state:
         dl[1].download_button(f"✈️ 에어포일 {d.airfoil}.dat", export.airfoil_dat(d),
                               file_name=f"{d.airfoil}.dat", mime="text/plain",
                               use_container_width=True)
+        st.download_button("📐 부품 제작도면 (검정 선도 4시트: 날개·붐·동체·꼬리)",
+                           partdrawings.build_part_drawings_pdf(d, inp, r, date_str=str(date.today())),
+                           file_name="part_drawings.pdf", mime="application/pdf",
+                           use_container_width=True)
         root_c = export.geometry_dims(d, inp)["wings"][0]["root_chord_mm"]
         st.caption(f"💡 CAD 참고 — 권장 윙루트 필렛 반경 R ≈ {0.08*root_c:.0f} mm "
                    f"(루트시위 8% 경험칙, **공력 최적값 아님** · Fusion에서 조정). "
