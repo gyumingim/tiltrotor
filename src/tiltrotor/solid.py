@@ -48,11 +48,22 @@ def _lofted_surface(airfoil: str, c_root: float, c_tip: float, half_span: float,
     return bd.Compound([half, other])
 
 
+SPAR_TUBE_DIAMETER_MM = 8.0   # spanwise carbon-rod channel (aligns/joins printed segments)
+
+
 def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float):
     c_root, c_tip = [c * MM for c in _trapezoid_chords(area_m2, dv.span_m, dv.taper)]
     half = dv.span_m / 2 * MM
     sweep_off = half * math.tan(math.radians(dv.sweep_deg))
-    return _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
+    wing = _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
+    # spanwise spar-tube channel at 30% root chord (carbon rod threads through segments)
+    x_spar = x_le_root_mm + 0.30 * c_root
+    spar = (bd.Pos(x_spar, 0, 0) * bd.Rot(90, 0, 0)
+            * bd.Cylinder(radius=SPAR_TUBE_DIAMETER_MM / 2, height=2 * half * 1.05))
+    try:
+        return wing - spar
+    except Exception:
+        return wing
 
 
 # Streamlined fuselage stations: (x/L, width_scale, height_scale) — rounded nose,
