@@ -122,6 +122,15 @@ def test_ardupilot_param_file():
     assert "Q_ENABLE,1" in txt and "ARSPD_FBW_MIN" in txt and "BATT_CAPACITY" in txt
 
 
+def test_vlm_full_mesh():
+    """VLM produces a full-surface loading mesh (no CFD)."""
+    from tiltrotor.panelviz import compute_vlm_mesh
+    m = compute_vlm_mesh(DV, DesignInputs())
+    assert m["n_panels"] > 50
+    assert len(m["verts"]) == 4 * m["n_panels"]
+    assert m["intensity"].ptp() > 0          # real loading distribution
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
