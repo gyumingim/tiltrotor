@@ -179,6 +179,74 @@ def _tail_sheet(dv, inp, res, lay, date_str, designer):
     return fig
 
 
+def assembly_3view_sheet(dv, inp, res, lay, date_str, designer):
+    """Whole-aircraft 3-view as clean BLACK line art (replaces blue silhouette)."""
+    from .solid import _FUS_STATIONS, TAIL_TAPER
+    fig = _sheet("TILTROTOR - 3-VIEW ASSEMBLY (black line)   [mm]")
+    _, area0, _ = _wings(dv, inp.n_wings)[0]
+    Cr, Ct = [c * MM for c in _trapezoid_chords(area0, dv.span_m, dv.taper)]
+    b2 = dv.span_m / 2 * MM
+    sx = b2 * np.tan(np.radians(dv.sweep_deg))
+    L, W, H = lay.fus_len_mm, lay.fus_width_mm, lay.fus_height_mm
+    fx0 = lay.x_cg_mm - L / 2
+    fx = np.array([fx0 + f * L for f, _, _ in _FUS_STATIONS])
+    wy = np.array([ws * W / 2 for _, ws, _ in _FUS_STATIONS])
+    hz = np.array([hs * H / 2 for _, _, hs in _FUS_STATIONS])
+    xs = sorted({x for x, _ in lay.rotors_xy_mm}); by = lay.boom_y_mm; R = lay.rotor_radius_mm
+    t = lay.tail
+    if t is not None:
+        chr_ = 2 * t.c_h_mm / (1 + TAIL_TAPER); cht = TAIL_TAPER * chr_; hsw = 0.25 * (chr_ - cht)
+        tb2 = t.b_h_mm / 2; tx = lay.tail_x_ac_mm - 0.25 * chr_
+        cvr = 2 * t.c_v_mm / (1 + TAIL_TAPER); cvt = TAIL_TAPER * cvr; vsw = 0.25 * (cvr - cvt)
+        hv = t.b_v_mm; vx = lay.tail_x_ac_mm - 0.25 * cvr
+    th = np.linspace(0, 2 * np.pi, 44)
+
+    # ---- TOP: screen x = Y(lateral), y = -X(aft) ----
+    ax = fig.add_axes([0.04, 0.46, 0.56, 0.46])
+    _bl(ax, [-b2, 0, b2, b2, 0, -b2, -b2], [-sx, 0, -sx, -sx - Ct, -Cr, -sx - Ct, -sx])
+    _bl(ax, np.concatenate([wy, -wy[::-1]]), -np.concatenate([fx, fx[::-1]]))
+    for s in (1, -1):
+        _bl(ax, [s*by-11, s*by+11, s*by+11, s*by-11, s*by-11],
+            [-(xs[0]-R), -(xs[0]-R), -(xs[1]+R), -(xs[1]+R), -(xs[0]-R)], lw=0.8)
+        for x in xs:
+            _bl(ax, s*by + R*np.cos(th), -x + R*np.sin(th), lw=0.8)
+    if t is not None:
+        _bl(ax, [-tb2, 0, tb2, tb2, 0, -tb2, -tb2],
+            [-(tx+hsw), -tx, -(tx+hsw), -(tx+hsw+cht), -(tx+chr_), -(tx+hsw+cht), -(tx+hsw)], lw=1.0)
+        _bl(ax, [0, 0], [-vx, -(vx+cvr)], lw=1.2)     # V-stab edge-on
+    _dim_h(ax, -b2, b2, 0.22 * Cr, f"span={2*b2:.0f}", tside=1)
+    ax.set_title("TOP", loc="center", fontsize=10, fontweight="bold")
+    ax.set_aspect("equal"); ax.axis("off")
+
+    # ---- FRONT: screen x = Y, y = Z ----
+    ax2 = fig.add_axes([0.62, 0.60, 0.34, 0.30])
+    _bl(ax2, np.concatenate([wy, -wy[::-1]]), np.concatenate([hz, -hz[::-1]]))  # fus ellipse-ish
+    _bl(ax2, [-b2, b2], [0, 0], lw=1.2)               # wing span line
+    for s in (1, -1):
+        _bl(ax2, [s*by-R, s*by+R], [0, 0], lw=0.8)     # rotor discs edge-on
+    if t is not None:
+        _bl(ax2, [-tb2, tb2], [0, 0], lw=0.9)
+        _bl(ax2, [0, 0], [0, hv], lw=1.2)              # V-stab
+    _dim_v(ax2, -H/2, H/2 if t is None else hv, b2 + 0.12 * b2, f"H={H if t is None else hv:.0f}", tside=1)
+    ax2.set_title("FRONT", loc="center", fontsize=10, fontweight="bold")
+    ax2.set_aspect("equal"); ax2.axis("off")
+
+    # ---- SIDE: screen x = X(aft), y = Z ----
+    ax3 = fig.add_axes([0.04, 0.10, 0.56, 0.30])
+    _bl(ax3, np.concatenate([fx, fx[::-1]]), np.concatenate([hz, -hz[::-1]]))  # fus side
+    _bl(ax3, [0, Cr], [0, 0], lw=1.0)                  # wing chord edge-on
+    _bl(ax3, [xs[0]-R, xs[1]+R], [0, 0], lw=0.8)       # boom line
+    if t is not None:
+        _bl(ax3, [vx, vx+cvr, vsw+vx+cvt, vx+vsw, vx], [0, 0, hv, hv, 0], lw=1.0)  # V-stab
+        _bl(ax3, [tx, tx+chr_], [0, 0], lw=0.9)        # H-stab edge-on
+    _dim_h(ax3, 0, xs[1]+R, -H, f"length={xs[1]+R:.0f}", tside=-1)
+    ax3.set_title("SIDE", loc="center", fontsize=10, fontweight="bold")
+    ax3.set_aspect("equal"); ax3.axis("off")
+
+    _title_block(fig, dv, inp, res, date_str, designer)
+    return fig
+
+
 def build_part_drawings_pdf(dv, inp, res, date_str=None, designer="Tiltrotor Designer") -> bytes:
     """4-sheet black-line part fabrication drawings: wing, boom, fuselage, tail."""
     lay = compute_layout(dv, inp, res)
