@@ -128,7 +128,7 @@ def test_vlm_full_mesh():
     m = compute_vlm_mesh(DV, DesignInputs())
     assert m["n_panels"] > 50
     assert len(m["verts"]) == 4 * m["n_panels"]
-    assert m["intensity"].ptp() > 0          # real loading distribution
+    assert m["intensity"].max() - m["intensity"].min() > 0   # real loading distribution
 
 
 if __name__ == "__main__":
