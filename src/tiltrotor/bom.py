@@ -16,6 +16,7 @@ from .mission import Result
 # Conceptual component-mass estimates (g) for off-the-shelf electronics.
 ESC_MASS_G = 12.0
 TILT_SERVO_MASS_G = 30.0
+CONTROL_SERVO_MASS_G = 15.0   # aileron / elevator / rudder servo
 FC_MASS_G = 15.0
 GPS_MASS_G = 20.0
 RX_MASS_G = 10.0
@@ -59,6 +60,18 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
     rows.append(BomRow("Propulsion", "Tilt servo", n_tilt, TILT_SERVO_MASS_G,
                        inp.tilt.value))
 
+    # (control) servos sized by hinge-moment formula (torque spec, not a guess).
+    from .flight import control_surfaces
+    from .layout import compute_layout
+    cs = control_surfaces(dv, inp, res, compute_layout(dv, inp, res))
+    rows.append(BomRow("Control", "Aileron servo", 2, CONTROL_SERVO_MASS_G,
+                       f">={cs['aileron']['servo_kgcm']:.1f}kg-cm (wing)"))
+    if "elevator" in cs:
+        rows.append(BomRow("Control", "Elevator servo", 1, CONTROL_SERVO_MASS_G,
+                           f">={cs['elevator']['servo_kgcm']:.1f}kg-cm (tail)"))
+        rows.append(BomRow("Control", "Rudder servo", 1, CONTROL_SERVO_MASS_G,
+                           f">={cs['rudder']['servo_kgcm']:.1f}kg-cm (tail)"))
+
     # Energy: battery from sized energy + suggested cell count.
     energy_Wh = res.battery_kg * weights.BATTERY_SPECIFIC_ENERGY_WH_KG * weights.BATTERY_USABLE_FRACTION
     cap_mAh = energy_Wh / voltage * 1000
@@ -80,6 +93,11 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
                            weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2) * 1000, ""))
     fus_boom_g = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * 1000
     rows.append(BomRow("Structure", "Fuselage+booms (printed)", 1, fus_boom_g, ""))
+    # Carbon spar rod threaded through the printed wing segments (align + strength).
+    from .solid import SPAR_TUBE_DIAMETER_MM
+    spar_g = dv.span_m * 40.0   # ~40 g/m for an 8 mm carbon rod
+    rows.append(BomRow("Structure", "Carbon spar rod", 1, spar_g,
+                       f"D{SPAR_TUBE_DIAMETER_MM:.0f} x {dv.span_m*1000:.0f}mm (through wing)"))
 
     # Payload
     rows.append(BomRow("Payload", "Payload", 1, inp.mission.payload_kg * 1000, ""))
