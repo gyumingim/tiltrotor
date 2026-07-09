@@ -55,10 +55,12 @@ def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float):
     return _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
 
 
-# Streamlined fuselage stations: (x/L, width_scale, height_scale) — pointed nose,
-# full belly, tapered tail. A body of this form has ~min drag for its volume.
-_FUS_STATIONS = [(0.0, 0.12, 0.12), (0.12, 0.60, 0.66), (0.30, 0.95, 0.98),
-                 (0.55, 1.0, 1.0), (0.80, 0.68, 0.85), (1.0, 0.06, 0.12)]
+# Streamlined fuselage stations: (x/L, width_scale, height_scale) — rounded nose,
+# full belly, tapered boat-tail. Smooth 11-station profile (low drag for volume).
+_FUS_STATIONS = [(0.00, 0.06, 0.06), (0.05, 0.35, 0.40), (0.12, 0.62, 0.68),
+                 (0.22, 0.85, 0.90), (0.35, 0.97, 1.00), (0.50, 1.00, 1.00),
+                 (0.63, 0.97, 0.98), (0.75, 0.85, 0.90), (0.86, 0.62, 0.72),
+                 (0.95, 0.32, 0.42), (1.00, 0.06, 0.12)]
 
 
 def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 28) -> bd.Face:
