@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import differential_evolution
 
-from .config import Bounds, DesignInputs, DesignVars
+from .config import Bounds, DesignInputs, DesignVars, validate_inputs
 from .mission import Result, evaluate
 
 # Normalization scales (small-UAV nominal). Weights are relative, so these only
@@ -86,6 +86,9 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
 
     `progress`, if given, is called as progress(fraction, message) for the UI.
     """
+    problems = validate_inputs(inp)
+    if problems:
+        raise ValueError("입력 오류: " + " / ".join(problems))
     popsize, maxiter = BUDGETS[budget]
     bounds = _bounds_vector(inp.bounds)
     best: OptResult | None = None

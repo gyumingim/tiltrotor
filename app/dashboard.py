@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from tiltrotor.aero import cruise_polar  # noqa: E402
 from tiltrotor.config import (  # noqa: E402
     AIRFOIL_CANDIDATES, Bounds, DesignInputs, MaterialSpec, Mission,
-    ObjectiveWeights, TiltConfig,
+    ObjectiveWeights, TiltConfig, validate_inputs,
 )
 from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
 from tiltrotor.optimize import optimize  # noqa: E402
@@ -176,12 +176,21 @@ def vlm_mesh_figure(mesh, body_tris=None) -> go.Figure:
 # ------------------------------------------------------------------ run
 if run:
     inp = make_inputs()
-    bar = st.progress(0.0, text="최적화 시작...")
-    best = optimize(inp, budget=budget,
-                    progress=lambda f, m: bar.progress(f, text=m))
-    bar.empty()
-    st.session_state["best"] = best
-    st.session_state["inp"] = inp
+    problems = validate_inputs(inp)
+    if problems:
+        for pmsg in problems:
+            st.error(f"⚠️ {pmsg}")
+    else:
+        bar = st.progress(0.0, text="최적화 시작...")
+        try:
+            best = optimize(inp, budget=budget,
+                            progress=lambda f, m: bar.progress(f, text=m))
+            st.session_state["best"] = best
+            st.session_state["inp"] = inp
+        except Exception as e:
+            st.error(f"최적화 중 오류: {e}")
+        finally:
+            bar.empty()
 
 if "best" in st.session_state:
     best = st.session_state["best"]

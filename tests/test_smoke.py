@@ -149,6 +149,23 @@ def test_part_drawings_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_input_validation():
+    from tiltrotor.config import validate_inputs, Mission, Bounds
+    assert validate_inputs(DesignInputs()) == []
+    bad = validate_inputs(DesignInputs(mission=Mission(payload_kg=-1), n_rotors=5))
+    assert len(bad) >= 2
+    assert validate_inputs(DesignInputs(bounds=Bounds(span_m=(3.0, 0.8))))
+
+
+def test_optimizer_rejects_bad_input():
+    from tiltrotor.optimize import optimize
+    try:
+        optimize(DesignInputs(n_rotors=5), budget="fast")
+        assert False, "should have raised"
+    except ValueError:
+        pass
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
