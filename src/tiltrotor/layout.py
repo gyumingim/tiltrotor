@@ -93,6 +93,12 @@ class Layout:
     total_length_mm: float              # nose (front prop) to tail (rear prop/stab)
     tail: Tail | None = None            # None for tandem (rear wing is the stabiliser)
     tail_x_ac_mm: float = 0.0           # tail aerodynamic centre, aft of wing LE
+    # Weight & balance (real CG from component masses; battery placed to trim).
+    cg_target_mm: float = 0.0           # desired CG (25% MAC)
+    cg_actual_mm: float = 0.0           # achieved CG after placing the battery
+    battery_x_mm: float = 0.0           # required battery longitudinal position
+    balance_ok: bool = True             # battery fits inside the fuselage?
+    static_margin_actual: float = 0.0   # from the achieved CG (fraction of MAC)
 
 
 def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
@@ -134,9 +140,54 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
 
     total_len = aft_extent - (x_front - R)
 
+    # --- weight & balance: real CG from component masses; place battery to trim ---
+    wb = _weight_balance(dv, inp, res, mean_chord_mm, x_cg, fus_len,
+                         rotors, tail, tail_x_ac)
+
     return Layout(
         x_cg_mm=x_cg, fus_len_mm=fus_len, fus_width_mm=fus_w, fus_height_mm=fus_h,
         rotor_radius_mm=R, rotor_long_sep_mm=2 * Lx, rotor_lat_sep_mm=2 * boom_y,
         boom_len_mm=boom_len, boom_y_mm=boom_y, rotors_xy_mm=rotors,
         total_length_mm=total_len, tail=tail, tail_x_ac_mm=tail_x_ac,
+        cg_target_mm=x_cg, cg_actual_mm=wb["cg_actual"], battery_x_mm=wb["battery_x"],
+        balance_ok=wb["ok"], static_margin_actual=wb["sm_actual"],
     )
+
+
+def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
+                    x_target: float, fus_len: float, rotors, tail, tail_x_ac) -> dict:
+    """Solve for the battery position that trims CG to 25% MAC; check feasibility.
+
+    Moment balance about the wing-root LE: sum(m_i * x_i) = M_total * x_cg.
+    The battery is the movable ballast; if it must sit outside the fuselage the
+    design has a balance problem and the achieved CG (battery clamped) is reported.
+    """
+    from . import propulsion, weights
+    mat, cal = inp.material, inp.structure_calibration
+    m_wing = weights.wing_mass_kg(dv, mat) * cal
+    m_tail = (weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2) * cal) if tail else 0.0
+    m_rotor = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors)
+    m_fus = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * cal
+    m_av = weights.AVIONICS_MASS_KG
+    m_batt = max(res.battery_kg, 1e-3)
+    m_pay = inp.mission.payload_kg
+
+    x_rotor = sum(x for x, _ in rotors) / len(rotors)   # motor group centroid
+    x_wing = 0.42 * MAC                                 # wing structural CG aft of LE
+    x_fus = x_av = x_target                             # pod centred on 1/4 chord
+    x_pay = x_target - 0.30 * fus_len                   # payload forward in the pod
+    x_tail = tail_x_ac if tail else x_target
+
+    fixed_m = m_wing + m_tail + m_rotor + m_fus + m_av + m_pay
+    fixed_mx = (m_wing * x_wing + m_tail * x_tail + m_rotor * x_rotor
+                + m_fus * x_fus + m_av * x_av + m_pay * x_pay)
+    M = fixed_m + m_batt
+    x_batt = (M * x_target - fixed_mx) / m_batt         # battery x for CG=target
+
+    fx0, fx1 = x_fus - fus_len / 2, x_fus + fus_len / 2
+    ok = fx0 <= x_batt <= fx1
+    x_batt_c = min(max(x_batt, fx0), fx1)
+    cg_actual = (fixed_mx + m_batt * x_batt_c) / M
+    np_mac = (tail.np_mac if tail else X_AC_WING)
+    return {"cg_actual": cg_actual, "battery_x": x_batt_c, "ok": ok,
+            "sm_actual": np_mac - cg_actual / MAC}

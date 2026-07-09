@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import differential_evolution
 
-from .config import Bounds, DesignInputs, DesignVars
+from .config import Bounds, DesignInputs, DesignVars, validate_inputs
 from .mission import Result, evaluate
 
 # Normalization scales (small-UAV nominal). Weights are relative, so these only
@@ -51,16 +51,33 @@ def _vector_to_dv(x, airfoil: str) -> DesignVars:
     )
 
 
-def _score(res: Result, inp: DesignInputs) -> float:
+def _score(dv: DesignVars, res: Result, inp: DesignInputs) -> float:
     if not res.feasible:
         return INFEASIBLE_PENALTY
     w = inp.weights
     total_w = w.hover + w.cruise + w.weight
-    return (
+    obj = (
         w.hover * (res.hover_power_W / HOVER_P_NOM)
         + w.cruise * (res.cruise_power_W / CRUISE_P_NOM)
         + w.weight * (res.mtow_kg / MTOW_NOM)
     ) / total_w
+    return obj + _constraint_penalty(dv, inp, res)
+
+
+MIN_SAFETY_FACTOR = 1.5     # wing must survive the maneuver load with margin
+
+
+def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float:
+    """Hard-ish penalties so the optimizer avoids unsafe / unbalanced designs."""
+    from .structures import compute_structures
+    from .layout import compute_layout
+    pen = 0.0
+    sf = compute_structures(dv, inp, res).safety_factor
+    if sf < MIN_SAFETY_FACTOR:
+        pen += 5.0 * (MIN_SAFETY_FACTOR - sf)          # structural failure margin
+    if inp.enforce_balance and not compute_layout(dv, inp, res).balance_ok:
+        pen += 2.0                                     # cannot trim CG with battery
+    return pen
 
 
 def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
@@ -69,6 +86,9 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
 
     `progress`, if given, is called as progress(fraction, message) for the UI.
     """
+    problems = validate_inputs(inp)
+    if problems:
+        raise ValueError("입력 오류: " + " / ".join(problems))
     popsize, maxiter = BUDGETS[budget]
     bounds = _bounds_vector(inp.bounds)
     best: OptResult | None = None
@@ -77,7 +97,8 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
 
     for i, airfoil in enumerate(inp.airfoils):
         def objective(x):
-            return _score(evaluate(_vector_to_dv(x, airfoil), inp), inp)
+            dv = _vector_to_dv(x, airfoil)
+            return _score(dv, evaluate(dv, inp), inp)
 
         out = differential_evolution(
             objective, bounds, popsize=popsize, maxiter=maxiter,

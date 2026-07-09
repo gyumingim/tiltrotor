@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+from tiltrotor.config import DesignInputs, DesignVars, Mission, TiltConfig
 from tiltrotor.geometry import build_airplane
 from tiltrotor.layout import compute_layout
 from tiltrotor.mission import evaluate
@@ -35,6 +35,18 @@ def test_front2_costs_more_than_all4():
     f = evaluate(DV, DesignInputs(tilt=TiltConfig.FRONT2))
     assert f.cruise_power_W > a.cruise_power_W
     assert f.cruise_LD < a.cruise_LD
+
+
+def test_weight_balance():
+    """CG is computed from component masses; light payload trims to target."""
+    inp = DesignInputs()
+    lay = compute_layout(DV, inp, evaluate(DV, inp))
+    assert lay.balance_ok                              # default payload trims
+    assert abs(lay.cg_actual_mm - lay.cg_target_mm) < 1.0
+    # payload the pod can't balance -> flagged, CG drifts forward
+    heavy = DesignInputs(mission=Mission(payload_kg=5.0))
+    lh = compute_layout(DV, heavy, evaluate(DV, heavy))
+    assert (not lh.balance_ok) and lh.cg_actual_mm < lh.cg_target_mm
 
 
 def test_layout_hover_balanced():
@@ -135,6 +147,23 @@ def test_part_drawings_pdf():
     from tiltrotor.partdrawings import build_part_drawings_pdf
     pdf = build_part_drawings_pdf(DV, DesignInputs(), evaluate(DV, DesignInputs()))
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
+
+
+def test_input_validation():
+    from tiltrotor.config import validate_inputs, Mission, Bounds
+    assert validate_inputs(DesignInputs()) == []
+    bad = validate_inputs(DesignInputs(mission=Mission(payload_kg=-1), n_rotors=5))
+    assert len(bad) >= 2
+    assert validate_inputs(DesignInputs(bounds=Bounds(span_m=(3.0, 0.8))))
+
+
+def test_optimizer_rejects_bad_input():
+    from tiltrotor.optimize import optimize
+    try:
+        optimize(DesignInputs(n_rotors=5), budget="fast")
+        assert False, "should have raised"
+    except ValueError:
+        pass
 
 
 if __name__ == "__main__":

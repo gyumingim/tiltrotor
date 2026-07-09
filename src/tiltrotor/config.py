@@ -96,6 +96,7 @@ class DesignInputs:
     material: MaterialSpec = field(default_factory=MaterialSpec)
     add_tail: bool = True                 # size a conventional tail (monoplane only)
     target_static_margin: float = 0.15    # desired pitch stability margin (fraction of MAC)
+    enforce_balance: bool = True          # penalize designs the battery cannot trim
     # Calibration: scale printed structural mass to match a measured build.
     # 1.0 = raw model. Raise/lower after weighing a real airframe (see VALIDATION.md).
     structure_calibration: float = 1.0
@@ -105,6 +106,39 @@ class DesignInputs:
     rotor_solidity: float = 0.10          # blade area / disk area (BEMT)
     blade_cd0: float = 0.02               # blade profile drag coefficient (BEMT)
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
+
+
+def validate_inputs(inp: "DesignInputs") -> list[str]:
+    """Return a list of human-readable problems (empty = valid). Used by the UI
+    and the optimizer to fail clearly instead of crashing deep in the physics."""
+    p: list[str] = []
+    m = inp.mission
+    if m.payload_kg < 0:
+        p.append("적재량은 0 이상이어야 합니다.")
+    if m.cruise_speed_ms <= 3:
+        p.append("순항 속도가 너무 낮습니다 (>3 m/s).")
+    if m.target_endurance_min <= 0:
+        p.append("목표 체공은 0보다 커야 합니다.")
+    if m.altitude_m < 0 or m.altitude_m > 6000:
+        p.append("고도는 0~6000 m 범위여야 합니다.")
+    if inp.n_rotors not in (3, 4, 6):
+        p.append("로터 개수는 3, 4, 6 중 하나여야 합니다.")
+    if inp.n_wings not in (1, 2):
+        p.append("날개 개수는 1 또는 2 여야 합니다.")
+    if not (0.0 < inp.target_static_margin < 0.5):
+        p.append("목표 정적여유는 0~50% 범위여야 합니다.")
+    if inp.structure_calibration <= 0:
+        p.append("무게 보정계수는 0보다 커야 합니다.")
+    b = inp.bounds
+    for name, (lo, hi) in [("스팬", b.span_m), ("가로세로비", b.aspect_ratio),
+                           ("테이퍼", b.taper), ("로터반지름", b.rotor_radius_m)]:
+        if lo >= hi:
+            p.append(f"{name} 탐색범위 하한이 상한보다 크거나 같습니다.")
+        if lo <= 0:
+            p.append(f"{name} 하한은 0보다 커야 합니다.")
+    if not inp.airfoils:
+        p.append("에어포일 후보가 비어 있습니다.")
+    return p
 
 
 @dataclass

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 import aerosandbox as asb
 
@@ -32,6 +33,11 @@ from .mission import Result
 G = 9.81
 STRUCT_BOX_CHORD_FRAC = 0.5   # structural box spans ~50% of chord
 ELLIPTIC_CENTROID = 4 / (3 * math.pi)   # ~0.424
+
+
+@lru_cache(maxsize=32)
+def _max_thickness(airfoil: str) -> float:
+    return float(asb.Airfoil(airfoil).max_thickness())
 ELASTIC_AXIS_FRAC = 0.40      # torsion axis at ~40% chord; lift acts at 25% -> nose-up torque
 AERO_CENTER_FRAC = 0.25
 POISSON = 0.35                # PLA, for shear modulus G = E / (2(1+nu))
@@ -58,7 +64,7 @@ def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
     c_root = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0]
 
     # Section: thin-walled box using the printed shell thickness.
-    tc = float(asb.Airfoil(dv.airfoil).max_thickness())   # max thickness ratio
+    tc = _max_thickness(dv.airfoil)                        # max thickness ratio (cached)
     h = tc * c_root                       # spar height (m)
     w = STRUCT_BOX_CHORD_FRAC * c_root     # spar box width (m)
     t_w = mat.n_walls * mat.line_width_mm / 1000.0   # shell wall (m)

@@ -21,7 +21,6 @@ from .config import DesignInputs, DesignVars, TiltConfig
 from .geometry import build_airplane
 
 G = 9.81
-HOVER_DOWNLOAD_FACTOR = 1.05         # thrust must beat weight by ~5% (wake on wing)
 STOPPED_ROTOR_CDA_PER_R2 = 0.05      # per stopped rotor: CDA = factor * R^2 (folded prop)
 TAIL_CF = 0.010                      # skin-friction coeff for tail wetted-area drag
 TRANSITION_SPEED_FACTOR = 0.75       # representative mid-transition airspeed / stall speed
@@ -91,6 +90,7 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     rho = atmo.density()
     extra_CDA = _cruise_extra_CDA(dv, inp)
     rotor_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors)
+    download = propulsion.hover_download_factor(dv, inp)   # rotor wake on wing
     endurance_h = m.target_endurance_min / 60.0
     hover_h = m.hover_time_min / 60.0
 
@@ -136,7 +136,7 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
             return Result(False, mtow, 0.0, 0.0, 0.0, 0.0, cruise_CL,
                           reason="cruise stalled (required CL exceeds CLmax)")
 
-        hover_P = hover_P_of(HOVER_DOWNLOAD_FACTOR * weight_N)
+        hover_P = hover_P_of(download * weight_N)
         drag_N = q * s_ref * cruise_CD
         cruise_P = propulsion.cruise_power_W(drag_N, m.cruise_speed_ms)
 
@@ -151,7 +151,7 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
         lift_wing = 0.5 * rho * v_trans ** 2 * s_ref * TRANSITION_CLMAX_FRAC * clmax
         thrust_vert = max(weight_N - lift_wing, TRANSITION_MIN_ROTOR_FRAC * weight_N)
         # tilted rotors are less efficient in forward flight -> floor near hover power
-        trans_P = max(hover_P_of(HOVER_DOWNLOAD_FACTOR * thrust_vert),
+        trans_P = max(hover_P_of(download * thrust_vert),
                       TRANSITION_HOVER_FLOOR * hover_P)
 
         energy_Wh = (cruise_P * endurance_h + hover_P * hover_h
