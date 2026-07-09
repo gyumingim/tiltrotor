@@ -141,20 +141,12 @@ def _vertical_section(chord_mm: float, z_mm: float, x_le_mm: float) -> bd.Face:
     return bd.make_face(bd.Polyline(*pts, close=True))
 
 
-def build_solid(dv: DesignVars, inp: DesignInputs, res: Result,
-                lay: Layout | None = None, fuse: bool = False) -> bd.Compound:
-    """Assemble the full outer-mould-line solid.
-
-    fuse=False (default): fast connected multi-body (parts overlap/touch) — good
-    for CAD (separate bodies) and quick preview.
-    fuse=True: boolean-union into ONE watertight solid (~30 s) — a single complete
-    mesh, at the cost of speed.
-    """
+def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
+                lay: Layout | None = None) -> dict:
+    """Each part as its own watertight solid (for per-part 3D printing / CAD)."""
     if lay is None:
         lay = compute_layout(dv, inp, res)
-    c_root_mm = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
-    fillet_r = 0.08 * c_root_mm
-
+    fillet_r = 0.08 * _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
     parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
              "motors": _motor_cans(lay)}
     if inp.n_wings == 1:
@@ -168,7 +160,19 @@ def build_solid(dv: DesignVars, inp: DesignInputs, res: Result,
     if tail is not None:
         parts["tail_boom"] = _tail_boom(lay)
         parts["tail"] = tail
+    return parts
 
+
+def build_solid(dv: DesignVars, inp: DesignInputs, res: Result,
+                lay: Layout | None = None, fuse: bool = False) -> bd.Compound:
+    """Assemble the full outer-mould-line solid.
+
+    fuse=False (default): fast connected multi-body (parts overlap/touch) — good
+    for CAD (separate bodies) and quick preview.
+    fuse=True: boolean-union into ONE watertight solid (~30 s) — a single complete
+    mesh, at the cost of speed.
+    """
+    parts = build_parts(dv, inp, res, lay)
     comp = bd.Compound(list(parts.values()), label="tiltrotor")
     if fuse:
         import functools

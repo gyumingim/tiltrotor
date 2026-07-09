@@ -149,6 +149,17 @@ def test_part_drawings_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_printing_parts_watertight():
+    """Every printable part is a watertight solid and fits after bed-splitting."""
+    from tiltrotor import printing
+    inp = DesignInputs()
+    parts = printing.printable_parts(DV, inp, evaluate(DV, inp), bed_mm=250)
+    assert len(parts) > 5
+    assert all(s.is_valid for s in parts.values())        # watertight
+    fit = printing.print_fit_report(DV, inp, evaluate(DV, inp), bed_mm=250)
+    assert all(r["segments"] >= 1 for r in fit)
+
+
 def test_input_validation():
     from tiltrotor.config import validate_inputs, Mission, Bounds
     assert validate_inputs(DesignInputs()) == []
