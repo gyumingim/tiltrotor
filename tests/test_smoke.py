@@ -131,6 +131,12 @@ def test_vlm_full_mesh():
     assert m["intensity"].max() - m["intensity"].min() > 0   # real loading distribution
 
 
+def test_part_drawings_pdf():
+    from tiltrotor.partdrawings import build_part_drawings_pdf
+    pdf = build_part_drawings_pdf(DV, DesignInputs(), evaluate(DV, DesignInputs()))
+    assert pdf[:4] == b"%PDF" and len(pdf) > 5000
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
