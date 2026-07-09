@@ -16,6 +16,7 @@ import math
 from pathlib import Path
 
 import build123d as bd
+import numpy as np
 import aerosandbox as asb
 
 from .config import DesignInputs, DesignVars
@@ -54,15 +55,25 @@ def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float):
     return _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
 
 
-def _fuselage(lay: Layout, fillet_r_mm: float):
-    box = bd.Pos(lay.x_cg_mm, 0, 0) * bd.Box(lay.fus_len_mm, lay.fus_width_mm,
-                                             lay.fus_height_mm)
-    try:  # round the four vertical edges into a pod
-        r = min(fillet_r_mm, 0.45 * lay.fus_width_mm, 0.45 * lay.fus_height_mm)
-        box = bd.fillet(box.edges().filter_by(bd.Axis.Z), radius=r)
-    except Exception:
-        pass
-    return box
+# Streamlined fuselage stations: (x/L, width_scale, height_scale) — pointed nose,
+# full belly, tapered tail. A body of this form has ~min drag for its volume.
+_FUS_STATIONS = [(0.0, 0.12, 0.12), (0.12, 0.60, 0.66), (0.30, 0.95, 0.98),
+                 (0.55, 1.0, 1.0), (0.80, 0.68, 0.85), (1.0, 0.06, 0.12)]
+
+
+def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 28) -> bd.Face:
+    th = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    pts = [(float(x_mm), float(ry_mm * np.cos(t)), float(rz_mm * np.sin(t))) for t in th]
+    return bd.make_face(bd.Polyline(*pts, close=True))
+
+
+def _fuselage(lay: Layout, fillet_r_mm: float = 0.0):
+    """Streamlined pod: elliptical sections lofted nose->tail (not a box)."""
+    L, ry, rz = lay.fus_len_mm, lay.fus_width_mm / 2, lay.fus_height_mm / 2
+    x0 = lay.x_cg_mm - L / 2
+    faces = [_ellipse_face(x0 + f * L, max(ry * ws, 1.0), max(rz * hs, 1.0))
+             for f, ws, hs in _FUS_STATIONS]
+    return bd.loft(faces)
 
 
 def _booms(lay: Layout):

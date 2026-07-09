@@ -22,7 +22,6 @@ from .geometry import build_airplane
 
 G = 9.81
 HOVER_DOWNLOAD_FACTOR = 1.05         # thrust must beat weight by ~5% (wake on wing)
-BASE_FUSELAGE_CDA_M2 = 0.012         # flat-plate equiv. drag area, small UAV body
 STOPPED_ROTOR_CDA_PER_R2 = 0.05      # per stopped rotor: CDA = factor * R^2 (folded prop)
 TAIL_CF = 0.010                      # skin-friction coeff for tail wetted-area drag
 TRANSITION_SPEED_FACTOR = 0.75       # representative mid-transition airspeed / stall speed
@@ -54,10 +53,34 @@ def _n_stopped_rotors(inp: DesignInputs) -> int:
     return max(0, inp.n_rotors - 2)
 
 
+FUS_SKIN_CF = 0.0045   # turbulent skin-friction coefficient (small-UAV Re)
+
+
+def _fuselage_form_drag_CDA(inp: DesignInputs) -> float:
+    """Streamlined-fuselage drag area from fineness ratio (no CFD).
+
+    Sizes a pod from payload volume, then uses the Raymer form factor
+    FF = 1 + 60/f^3 + f/400 (f = length/diameter) and wetted-area skin friction:
+        CDA = Cf * FF * S_wet.
+    This rewards slender (streamlined) bodies — the reason a real optimizer
+    tapers the fuselage instead of leaving a box.
+    """
+    from .layout import (AVIONICS_VOLUME_M3, FUS_LEN_TO_H, FUS_W_TO_H,
+                         PACKING_MARGIN, PAYLOAD_DENSITY)
+    v = (inp.mission.payload_kg / PAYLOAD_DENSITY + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
+    h = (v / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)
+    L, W, H = FUS_LEN_TO_H * h, FUS_W_TO_H * h, h
+    d_eq = 0.5 * (W + H)                       # equivalent diameter
+    f = L / d_eq                               # fineness ratio
+    FF = 1 + 60 / f ** 3 + f / 400             # Raymer form factor
+    s_wet = math.pi * d_eq * L * 0.7           # streamlined-body wetted area
+    return FUS_SKIN_CF * FF * s_wet
+
+
 def _cruise_extra_CDA(dv: DesignVars, inp: DesignInputs) -> float:
     n_stopped = _n_stopped_rotors(inp)
     stopped = n_stopped * STOPPED_ROTOR_CDA_PER_R2 * dv.rotor_radius_m ** 2
-    return BASE_FUSELAGE_CDA_M2 + stopped
+    return _fuselage_form_drag_CDA(inp) + stopped
 
 
 def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
