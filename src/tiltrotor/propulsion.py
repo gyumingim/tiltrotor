@@ -60,6 +60,52 @@ def cruise_power_W(drag_N: float, speed_ms: float) -> float:
     return drag_N * speed_ms / (ETA_PROP_CRUISE * ETA_MOTOR)
 
 
+DOWNLOAD_CD = 0.5   # wing-in-downwash drag coefficient (partial, not full bluff)
+
+
+def hover_download_factor(dv, inp) -> float:
+    """Hover thrust penalty from rotor wake pressing on the wing (geometry only).
+
+    download/thrust = CD * S_overlap / S_disk_total, where S_overlap is the wing
+    planform area actually under the rotor disks (found numerically). The ratio is
+    thrust-independent (disk loading cancels). For a layout with rotors fore/aft of
+    the wing the overlap is small -> low download, which the fixed 1.05 missed.
+    """
+    import numpy as np
+    from .layout import (AVIONICS_VOLUME_M3, FUS_LEN_TO_H, FUS_W_TO_H,
+                         PACKING_MARGIN, PAYLOAD_DENSITY)
+    MAC, R, b2 = dv.mean_chord_m, dv.rotor_radius_m, dv.span_m / 2
+    Cr, Ct = _root_tip_chords(dv)
+    sx = b2 * np.tan(np.radians(dv.sweep_deg))
+    v = (inp.mission.payload_kg / PAYLOAD_DENSITY + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
+    fus_w = FUS_W_TO_H * (v / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)
+    boom_y = fus_w / 2 + R + 0.025
+    x_cg = 0.25 * MAC
+    Lx = 0.5 * MAC + R + 0.025
+    rotors = [(x_cg - Lx, boom_y), (x_cg - Lx, -boom_y),
+              (x_cg + Lx, boom_y), (x_cg + Lx, -boom_y)]
+
+    nx, ny = 80, 140
+    xs = np.linspace(x_cg - Lx - R, x_cg + Lx + R, nx)
+    ys = np.linspace(-b2, b2, ny)
+    X, Y = np.meshgrid(xs, ys)
+    le = (np.abs(Y) / b2) * sx
+    chord = Cr - (Cr - Ct) * (np.abs(Y) / b2)
+    in_wing = (X >= le) & (X <= le + chord)
+    under = np.zeros_like(X, dtype=bool)
+    for rx, ry in rotors:
+        under |= (X - rx) ** 2 + (Y - ry) ** 2 <= R ** 2
+    cell = (xs[1] - xs[0]) * (ys[1] - ys[0])
+    s_overlap = float(np.sum(in_wing & under) * cell)
+    s_disk = inp.n_rotors * math.pi * R ** 2
+    return 1.0 + DOWNLOAD_CD * s_overlap / s_disk
+
+
+def _root_tip_chords(dv):
+    from .geometry import _trapezoid_chords
+    return _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)
+
+
 def rotor_mass_kg(rotor_radius_m: float, n_rotors: int) -> float:
     """Motor + ESC + prop mass per rotor, scaled from a 0.20 m reference rotor.
 
