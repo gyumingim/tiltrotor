@@ -268,6 +268,16 @@ if "best" in st.session_state:
         else:
             st.info("탠덤(2날개) 구성: 뒷날개가 안정판 역할 → 별도 꼬리 없음. "
                     "단엽에서 꼬리 안정성을 보려면 날개 개수를 1로 두세요.")
+        st.markdown("**⚖️ 무게·균형 (Weight & Balance)**")
+        c = st.columns(3)
+        c[0].metric("실제 CG (부품질량 기준)", f"날개 LE +{lay.cg_actual_mm:.0f} mm")
+        c[1].metric("필요 배터리 위치", f"+{lay.battery_x_mm:.0f} mm")
+        c[2].metric("실제 정적여유", f"{lay.static_margin_actual*100:.1f}% MAC")
+        if not lay.balance_ok:
+            st.warning("⚠️ 균형 문제: 배터리를 동체 안에서 목표 CG까지 못 옮깁니다 "
+                       "(적재↑/꼬리암 조정 필요). 현재 CG가 전방으로 치우쳐 과안정.")
+        else:
+            st.success("✅ 배터리 배치로 목표 CG 트림 가능 (균형 OK).")
         st.caption("PDF 2번째 시트에 로터·붐·동체·꼬리 위치가 치수와 함께 상면도로 출력됩니다.")
 
         st.subheader("📐 Fusion용 내보내기")
