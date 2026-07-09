@@ -96,6 +96,7 @@ class DesignInputs:
     material: MaterialSpec = field(default_factory=MaterialSpec)
     add_tail: bool = True                 # size a conventional tail (monoplane only)
     target_static_margin: float = 0.15    # desired pitch stability margin (fraction of MAC)
+    enforce_balance: bool = True          # penalize designs the battery cannot trim
     # Calibration: scale printed structural mass to match a measured build.
     # 1.0 = raw model. Raise/lower after weighing a real airframe (see VALIDATION.md).
     structure_calibration: float = 1.0
