@@ -28,7 +28,7 @@ from tiltrotor.geometry import build_airplane, _trapezoid_chords  # noqa: E402
 from tiltrotor.optimize import optimize  # noqa: E402
 from tiltrotor.layout import compute_layout  # noqa: E402
 from tiltrotor.structures import compute_structures  # noqa: E402
-from tiltrotor import export, verify, solid, bom, panelviz, partdrawings  # noqa: E402
+from tiltrotor import export, verify, solid, bom, panelviz, partdrawings, printing  # noqa: E402
 
 st.set_page_config(page_title="Tiltrotor Designer", page_icon="🚁", layout="wide")
 st.title("🚁 틸트로터 개념설계 최적화기")
@@ -74,6 +74,8 @@ with st.sidebar:
         n_walls = st.number_input("벽(월) 개수", 1, 8, 2)
         line_w = st.number_input("라인 폭 (mm)", 0.2, 1.0, 0.4, 0.05)
         infill = st.number_input("채움 비율 (%)", 0.0, 100.0, 5.0, 1.0) / 100.0
+        bed_mm = st.number_input("프린트 베드 크기 (mm)", 100.0, 400.0, 250.0, 10.0,
+                                 help="이 크기를 넘는 부품은 STL이 자동 분할됩니다.")
 
     budget = st.select_slider("탐색 강도", ["fast", "normal", "thorough"], value="fast",
                               format_func=lambda b: {"fast": "빠름 (~1-2분)", "normal": "보통 (~3-5분)",
@@ -396,6 +398,22 @@ if "best" in st.session_state:
                                   "full_design.pdf", "application/pdf", use_container_width=True)
             st.caption("STEP를 Fusion에서 열면 정식 치수 도면·상세설계로 이어집니다. "
                        "필렛은 규칙 반경(기하학적)만 반영 — 공력 최적은 CFD 영역.")
+
+        st.subheader("🖨️ 바로 프린팅 (부품별 워터타이트 STL)")
+        st.caption(f"부품별 단일 솔리드 STL. 베드({bed_mm:.0f}mm) 넘는 부품은 자동 분할 → 접합. "
+                   "모터/프롭/전자부품은 구매품(미포함).")
+        fit = printing.print_fit_report(d, inp, r, bed_mm)
+        fitdf = pd.DataFrame([[x["part"], f"{x['L']:.0f}×{x['W']:.0f}×{x['H']:.0f}",
+                               "예" if x["fits"] else f"분할 {x['segments']}개"] for x in fit],
+                             columns=["부품", "크기(mm)", "베드에 맞음"])
+        st.dataframe(fitdf, use_container_width=True, hide_index=True)
+        if st.button("🖨️ 프린팅용 부품 STL 묶음(ZIP) 생성 (~10초)", use_container_width=True):
+            with st.spinner("부품별 워터타이트 STL 분할·생성 중..."):
+                st.session_state["printzip"] = printing.export_parts_zip(d, inp, r, bed_mm)
+        if "printzip" in st.session_state:
+            st.download_button("⬇️ 프린팅 STL 묶음 다운로드 (.zip)", st.session_state["printzip"],
+                               "tiltrotor_print_parts.zip", "application/zip",
+                               use_container_width=True)
 
         st.subheader("🛩️ 실기 연결 — ArduPilot 파라미터")
         from tiltrotor.ardupilot import build_param_file
