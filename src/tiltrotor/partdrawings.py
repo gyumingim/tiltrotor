@@ -211,6 +211,7 @@ def assembly_3view_sheet(dv, inp, res, lay, date_str, designer):
         for x in xs:
             _bl(ax, s*by + R*np.cos(th), -x + R*np.sin(th), lw=0.8)
     if t is not None:
+        _bl(ax, [0, 0], [-(fx0 + L - 30), -tx], lw=0.9)   # tail boom (connects to fuselage)
         _bl(ax, [-tb2, 0, tb2, tb2, 0, -tb2, -tb2],
             [-(tx+hsw), -tx, -(tx+hsw), -(tx+hsw+cht), -(tx+chr_), -(tx+hsw+cht), -(tx+hsw)], lw=1.0)
         _bl(ax, [0, 0], [-vx, -(vx+cvr)], lw=1.2)     # V-stab edge-on
@@ -235,7 +236,9 @@ def assembly_3view_sheet(dv, inp, res, lay, date_str, designer):
     ax3 = fig.add_axes([0.04, 0.10, 0.56, 0.30])
     _bl(ax3, np.concatenate([fx, fx[::-1]]), np.concatenate([hz, -hz[::-1]]))  # fus side
     _bl(ax3, [0, Cr], [0, 0], lw=1.0)                  # wing chord edge-on
-    _bl(ax3, [xs[0]-R, xs[1]+R], [0, 0], lw=0.8)       # boom line
+    _bl(ax3, [xs[0]-R, xs[1]+R], [0, 0], lw=0.8)       # motor boom line
+    if t is not None:
+        _bl(ax3, [fx0 + L - 30, tx], [0, 0], lw=0.9)   # tail boom
     if t is not None:
         _bl(ax3, [vx, vx+cvr, vsw+vx+cvt, vx+vsw, vx], [0, 0, hv, hv, 0], lw=1.0)  # V-stab
         _bl(ax3, [tx, tx+chr_], [0, 0], lw=0.9)        # H-stab edge-on

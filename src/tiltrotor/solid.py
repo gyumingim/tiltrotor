@@ -93,6 +93,16 @@ def _motor_cans(lay: Layout):
     return bd.Compound(cans)
 
 
+def _tail_boom(lay: Layout):
+    """Slender boom connecting the fuselage rear to the tail (so it's not floating)."""
+    if lay.tail is None:
+        return None
+    x_start = lay.x_cg_mm + lay.fus_len_mm / 2 - 30   # overlap into fuselage
+    x_end = lay.tail_x_ac_mm + 10
+    length = x_end - x_start
+    return bd.Pos(x_start + length / 2, 0, 0) * bd.Box(length, 16, 16)
+
+
 TAIL_TAPER = 0.6   # tapered stabilisers look/perform better than a plain rectangle
 
 
@@ -130,8 +140,14 @@ def _vertical_section(chord_mm: float, z_mm: float, x_le_mm: float) -> bd.Face:
 
 
 def build_solid(dv: DesignVars, inp: DesignInputs, res: Result,
-                lay: Layout | None = None) -> bd.Compound:
-    """Assemble the full multi-body outer-mould-line solid."""
+                lay: Layout | None = None, fuse: bool = False) -> bd.Compound:
+    """Assemble the full outer-mould-line solid.
+
+    fuse=False (default): fast connected multi-body (parts overlap/touch) — good
+    for CAD (separate bodies) and quick preview.
+    fuse=True: boolean-union into ONE watertight solid (~30 s) — a single complete
+    mesh, at the cost of speed.
+    """
     if lay is None:
         lay = compute_layout(dv, inp, res)
     c_root_mm = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
@@ -148,10 +164,18 @@ def build_solid(dv: DesignVars, inp: DesignInputs, res: Result,
         parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r)
     tail = _tail(dv, inp, lay)
     if tail is not None:
+        parts["tail_boom"] = _tail_boom(lay)
         parts["tail"] = tail
 
-    solids = list(parts.values())
-    return bd.Compound(solids, label="tiltrotor")
+    comp = bd.Compound(list(parts.values()), label="tiltrotor")
+    if fuse:
+        import functools
+        import operator
+        try:
+            return functools.reduce(operator.add, comp.solids())
+        except Exception:
+            return comp     # fall back to connected multi-body
+    return comp
 
 
 def export_step_bytes(compound: bd.Compound) -> bytes:
