@@ -149,17 +149,27 @@ def sizing_figure(sz) -> go.Figure:
     return fig
 
 
-def vlm_mesh_figure(mesh) -> go.Figure:
-    V = mesh["verts"]
-    fig = go.Figure(go.Mesh3d(
+def vlm_mesh_figure(mesh, body_tris=None) -> go.Figure:
+    fig = go.Figure()
+    if body_tris is not None:                      # full aircraft body (grey)
+        bt = body_tris / 1000.0                    # mm -> m to match VLM frame
+        bv = bt.reshape(-1, 3)
+        nb = len(bt)
+        fig.add_trace(go.Mesh3d(
+            x=bv[:, 0], y=bv[:, 1], z=bv[:, 2],
+            i=3 * np.arange(nb), j=3 * np.arange(nb) + 1, k=3 * np.arange(nb) + 2,
+            color="lightgrey", opacity=0.35, hoverinfo="skip", showscale=False,
+            flatshading=True, name="body"))
+    V = mesh["verts"]                              # lifting surfaces, loaded
+    fig.add_trace(go.Mesh3d(
         x=V[:, 0], y=V[:, 1], z=V[:, 2],
         i=mesh["i"], j=mesh["j"], k=mesh["k"],
         intensity=mesh["intensity"], intensitymode="cell",
         colorscale="RdBu_r", showscale=True, flatshading=True,
-        colorbar=dict(title="ΔCp")))
+        colorbar=dict(title="ΔCp"), name="loading"))
     fig.update_layout(
-        title=f"전기체 VLM 풀 메쉬 · 국부하중 (CL={mesh['CL']:.2f}, {mesh['n_panels']}패널, α={mesh['alpha_deg']:.0f}°)",
-        scene=dict(aspectmode="data"), height=520, margin=dict(l=0, r=0, t=40, b=0))
+        title=f"전기체 풀 메쉬 · 날개/꼬리 국부하중 + 동체 (CL={mesh['CL']:.2f}, {mesh['n_panels']}패널)",
+        scene=dict(aspectmode="data"), height=560, margin=dict(l=0, r=0, t=40, b=0))
     return fig
 
 
@@ -222,14 +232,18 @@ if "best" in st.session_state:
                       "설계점(★)은 실속한계에서 가장 작은 날개.")
 
         st.subheader("🌊 전기체 풀 메쉬 (VLM 압력/하중 분포 — CFD 아님)")
-        if st.button("풀 메쉬 해석 실행 (VLM, 공식 기반 ~1초)", use_container_width=True):
+        if st.button("풀 메쉬 해석 실행 (VLM 하중 + 전체 몸체, ~3초)", use_container_width=True):
             with st.spinner("전기체를 패널로 나눠 포텐셜류 방정식 푸는 중..."):
                 st.session_state["vlmmesh"] = panelviz.compute_vlm_mesh(d, inp)
+                comp = solid.build_solid(d, inp, r)
+                st.session_state["bodytris"] = export._stl_triangles(solid.export_stl_bytes(comp))
         if "vlmmesh" in st.session_state:
-            st.plotly_chart(vlm_mesh_figure(st.session_state["vlmmesh"]), use_container_width=True)
-            st.caption("전기체 표면을 패널로 나눠 **공식(포텐셜류)**으로 각 패널 하중을 푼 결과 — "
-                       "CFD 아님, 몇 초. 빨강=고하중, 파랑=저하중. "
-                       "**압력·하중·형상 결정에 충분**하나 점성·박리·후류는 못 봄(그건 CFD).")
+            st.plotly_chart(vlm_mesh_figure(st.session_state["vlmmesh"],
+                                            st.session_state.get("bodytris")),
+                            use_container_width=True)
+            st.caption("**회색 = 전체 몸체(STL 형상), 색칠 = 날개/꼬리 국부하중(VLM).** "
+                       "빨강=고하중, 파랑=저하중. VLM은 양력면만 하중 계산(동체는 하중 없음). "
+                       "**공식(포텐셜류) 기반, CFD 아님.** 점성·박리·후류는 못 봄(그건 CFD).")
 
         st.subheader("🛩️ 기체 배치 (패키징·CG 규칙)")
         lay = compute_layout(d, inp, r)
