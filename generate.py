@@ -112,6 +112,14 @@ def main():
                   f"[cross-check; 3D uses catalogue {dv.airfoil}]")
             except Exception as e:
                 w(f"  airfoil shape-opt: skipped ({type(e).__name__})")
+            try:                                   # 2nd independent 3D method (V&V)
+                from tiltrotor import machupx_analysis as mxa
+                mm = mxa.machupx_cruise(dv, inp, r)
+                w(f"  wing aero cross-check: nonlinear-LL (MachUpX) L/D {mm['wing_LD_machupx']:.0f} "
+                  f"vs VLM+buildup {mm['wing_LD_asb']:.0f} [wing-only; aircraft L/D {r.cruise_LD:.0f} "
+                  f"after fuselage/tail/margin]")
+            except Exception as e:
+                w(f"  wing aero cross-check: skipped ({type(e).__name__})")
         if modes.get("available"):
             sp, dr = modes["short_period"], modes["dutch_roll"]
             w("6-DOF DYNAMIC MODES (AVL derivatives):")

@@ -262,6 +262,16 @@ def test_analysis_report_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_machupx_cruise():
+    """MachUpX nonlinear lifting-line brackets the VLM+buildup wing L/D."""
+    from tiltrotor.machupx_analysis import machupx_cruise
+    inp = DesignInputs()
+    m = machupx_cruise(DV, inp, evaluate(DV, inp))
+    assert m["wing_LD_machupx"] > 0 and m["wing_LD_asb"] > 0
+    assert 5 < m["wing_LD_machupx"] < 60             # sane wing L/D
+    assert 0.5 < m["wing_LD_ratio"] < 2.0            # two 3-D methods same ballpark
+
+
 def test_pareto_front():
     """Multi-objective sweep returns a valid non-dominated set."""
     from tiltrotor.pareto import pareto_front, _dominates
