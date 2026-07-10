@@ -102,6 +102,21 @@ def _aileron_boxes(dv: DesignVars):
     return boxes
 
 
+def _tail_control_boxes(lay: Layout):
+    """Cutting boxes for elevator (aft 35% H-stab) and rudder (aft 40% V-stab)."""
+    t = lay.tail
+    chr_ = 2 * t.c_h_mm / (1 + TAIL_TAPER)
+    cvr = 2 * t.c_v_mm / (1 + TAIL_TAPER)
+    x_ac = lay.tail_x_ac_mm
+    # elevator: horizontal, aft 35% of H-stab chord, full H-stab span
+    e_hinge = (x_ac - 0.25 * chr_) + 0.65 * chr_
+    e_box = bd.Pos(e_hinge + 0.5 * chr_, 0, 0) * bd.Box(chr_ + 20, t.b_h_mm + 20, 40)
+    # rudder: vertical, aft 40% of V-stab chord, full V-stab height
+    r_hinge = (x_ac - 0.25 * cvr) + 0.60 * cvr
+    r_box = bd.Pos(r_hinge + 0.5 * cvr, 0, t.b_v_mm / 2) * bd.Box(cvr + 20, 40, t.b_v_mm + 20)
+    return e_box, r_box
+
+
 def _fuselage(lay: Layout, fillet_r_mm: float = 0.0):
     """Streamlined pod: elliptical sections lofted nose->tail (not a box)."""
     L, ry, rz = lay.fus_len_mm, lay.fus_width_mm / 2, lay.fus_height_mm / 2
@@ -199,7 +214,13 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     tail = _tail(dv, inp, lay)
     if tail is not None:
         parts["tail_boom"] = _tail_boom(lay)
-        parts["tail"] = tail
+        e_box, r_box = _tail_control_boxes(lay)         # cut elevator + rudder
+        try:
+            parts["elevator"] = tail & e_box
+            parts["rudder"] = tail & r_box
+            parts["tail"] = tail - e_box - r_box
+        except Exception:
+            parts["tail"] = tail
     return parts
 
 
