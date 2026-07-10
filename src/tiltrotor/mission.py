@@ -66,7 +66,8 @@ def _fuselage_form_drag_CDA(inp: DesignInputs) -> float:
     """
     from .layout import (AVIONICS_VOLUME_M3, FUS_LEN_TO_H, FUS_W_TO_H,
                          PACKING_MARGIN, PAYLOAD_DENSITY)
-    v = (inp.mission.payload_kg / PAYLOAD_DENSITY + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
+    v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
+    v = (v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
     h = (v / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)
     L, W, H = FUS_LEN_TO_H * h, FUS_W_TO_H * h, h
     d_eq = 0.5 * (W + H)                       # equivalent diameter
@@ -76,10 +77,29 @@ def _fuselage_form_drag_CDA(inp: DesignInputs) -> float:
     return FUS_SKIN_CF * FF * s_wet
 
 
+SLUNG_PAYLOAD_CD = 0.9        # bluff hanging body (box/pod); fair it to lower this
+
+
+def _slung_payload_CDA(inp: DesignInputs) -> float:
+    """Drag area of an externally slung payload (0 if carried inside).
+
+    The mass gives a volume (payload density); a compact body's frontal area is
+    ~volume^(2/3); a hanging bluff body has Cd~0.9. This is an ESTIMATE that scales
+    with payload size — refine with the real payload's frontal area if known. It is
+    large (often ~the whole airframe's parasitic drag), which is the real penalty of
+    carrying a load in the airstream instead of inside a streamlined pod."""
+    if not inp.mission.payload_external:
+        return 0.0
+    from .layout import PAYLOAD_DENSITY
+    vol = inp.mission.payload_kg / PAYLOAD_DENSITY
+    frontal_area = vol ** (2 / 3)
+    return SLUNG_PAYLOAD_CD * frontal_area
+
+
 def _cruise_extra_CDA(dv: DesignVars, inp: DesignInputs) -> float:
     n_stopped = _n_stopped_rotors(inp)
     stopped = n_stopped * STOPPED_ROTOR_CDA_PER_R2 * dv.rotor_radius_m ** 2
-    return _fuselage_form_drag_CDA(inp) + stopped
+    return _fuselage_form_drag_CDA(inp) + stopped + _slung_payload_CDA(inp)
 
 
 def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,

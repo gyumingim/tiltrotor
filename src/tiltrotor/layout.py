@@ -53,7 +53,8 @@ FUS_LEN_TO_H = _optimal_fuselage_L_to_H()   # ~7.7 (fineness ~6.7)
 X_AC_WING = 0.25       # wing aerodynamic centre, fraction of MAC
 TAIL_ARM_FACTOR = 3.0  # tail moment arm L = factor * MAC
 TAIL_EFF = 0.9         # tail dynamic-pressure efficiency (eta_t)
-V_TAIL_VOLUME = 0.035  # vertical-tail volume coefficient (typical 0.02-0.04)
+V_TAIL_VOLUME = 0.04   # vertical-tail volume coefficient (central in the 0.03-0.08
+                       # range for this class; a touch more yaw-stability margin)
 AR_HTAIL = 4.0
 AR_VTAIL = 1.5
 
@@ -125,7 +126,8 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
 
     # --- fuselage box from internal volume ---
     energy_Wh = res.battery_kg * BATTERY_SPECIFIC_ENERGY_WH_KG * BATTERY_USABLE_FRACTION
-    v_payload = inp.mission.payload_kg / PAYLOAD_DENSITY
+    # externally slung payload does not take up internal pod volume
+    v_payload = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
     v_batt = res.battery_kg / BATTERY_DENSITY
     v_int = (v_payload + v_batt + AVIONICS_VOLUME_M3) * PACKING_MARGIN  # m^3
     h = (v_int / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)               # m
@@ -196,7 +198,8 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     x_wing = 0.42 * MAC                                 # wing structural CG aft of LE
     x_fus = x_av = x_target                             # pod centred on 1/4 chord
     # heavy payload sits near the CG (standard W&B practice); the battery trims.
-    x_pay = x_target - 0.08 * fus_len
+    # a slung load is hung directly at the CG so it doesn't upset pitch trim.
+    x_pay = x_target if inp.mission.payload_external else x_target - 0.08 * fus_len
     x_tail = tail_x_ac if tail else x_target
 
     fixed_m = m_wing + m_tail + m_rotor + m_fus + m_av + m_pay

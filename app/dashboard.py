@@ -49,6 +49,10 @@ with st.sidebar:
 
     st.header("2. 미션")
     payload = st.number_input("적재량 (kg)", 0.0, 100.0, 2.0, 0.5)
+    payload_ext = st.checkbox("적재를 외부(기체 밑)에 매달기", value=False,
+                              help="켜면 몸통을 적재물 부피만큼 키우지 않습니다(더 작아짐). "
+                                   "대신 매단 짐의 공기저항이 추가됩니다(순항 항력↑). "
+                                   "무게는 어느 쪽이든 그대로 반영됩니다.")
     cruise_v = st.number_input("순항 속도 (m/s)", 8.0, 80.0, 20.0, 1.0)
     altitude = st.number_input("고도 (m)", 0.0, 5000.0, 0.0, 100.0)
     endurance = st.number_input("목표 체공 (분)", 5.0, 300.0, 30.0, 5.0)
@@ -89,9 +93,9 @@ with st.sidebar:
 def make_inputs() -> DesignInputs:
     return DesignInputs(
         tilt=tilt, n_rotors=n_rotors, n_wings=n_wings,
-        mission=Mission(payload_kg=payload, cruise_speed_ms=cruise_v,
-                        altitude_m=altitude, target_endurance_min=endurance,
-                        hover_time_min=hover_t),
+        mission=Mission(payload_kg=payload, payload_external=payload_ext,
+                        cruise_speed_ms=cruise_v, altitude_m=altitude,
+                        target_endurance_min=endurance, hover_time_min=hover_t),
         weights=ObjectiveWeights(hover=w_hover, cruise=w_cruise, weight=w_weight),
         bounds=Bounds(span_m=span_rng, aspect_ratio=ar_rng, rotor_radius_m=r_rng),
         material=MaterialSpec(use_printed=use_printed, density_kg_m3=mat_density,

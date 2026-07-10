@@ -29,6 +29,9 @@ class TiltConfig(str, Enum):
 class Mission:
     """What the aircraft has to do. Drives sizing and the objective."""
     payload_kg: float = 2.0
+    # False = carried inside the fuselage (sizes the pod). True = slung externally
+    # under the belly: the pod is NOT enlarged for it, but it adds hanging-load drag.
+    payload_external: bool = False
     cruise_speed_ms: float = 20.0
     altitude_m: float = 0.0          # ISA sea level by default
     target_endurance_min: float = 30.0
