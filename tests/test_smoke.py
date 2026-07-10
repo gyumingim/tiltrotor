@@ -262,6 +262,17 @@ def test_analysis_report_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_loadcase_table():
+    """Load-case envelope: three certification cases, higher +g -> lower SF."""
+    from tiltrotor.loadcases import margin_of_safety_table
+    inp = DesignInputs()
+    t = margin_of_safety_table(DV, inp, evaluate(DV, inp))
+    assert len(t["rows"]) == 3
+    assert all(row.safety_factor_limit > 0 for row in t["rows"])
+    by_n = sorted(t["rows"], key=lambda r_: r_.load_factor)
+    assert by_n[0].safety_factor_limit > by_n[-1].safety_factor_limit   # lower g -> more SF
+
+
 def test_aeroelasticity():
     """Aeroelastic clearance: divergence above cruise, modes physical, flutter found."""
     from tiltrotor.aeroelasticity import aeroelastic_summary
