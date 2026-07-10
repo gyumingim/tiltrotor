@@ -372,9 +372,10 @@ if "best" in st.session_state:
         if not verify.binaries_available():
             st.warning("bin/xfoil.exe, bin/avl.exe 가 없습니다. "
                        "`python tools/download_solvers.py` 실행 후 이용하세요.")
-        elif st.button("XFOIL + AVL 로 재검증 실행 (~5초)", use_container_width=True):
-            with st.spinner("실제 XFOIL(2D 점성) + AVL(3D VLM) 구동 중..."):
+        elif st.button("XFOIL + AVL 로 재검증 실행 (조종효과 포함, ~8초)", use_container_width=True):
+            with st.spinner("실제 XFOIL(2D 점성) + AVL(3D VLM, 조종면 편향) 구동 중..."):
                 st.session_state["verify"] = verify.verify(d, inp, r)
+                st.session_state["control_eff"] = verify.control_effectiveness(d, inp)
         if st.session_state.get("verify", {}).get("available"):
             v = st.session_state["verify"]
             import pandas as pd
@@ -402,6 +403,17 @@ if "best" in st.session_state:
                 ]
                 st.table(pd.DataFrame(srows, columns=["모드", "안정미분", "판정"]))
                 st.caption("나선 불안정은 흔하며 FC가 잡아줍니다. 장주기(phugoid)는 원래 약하게 감쇠됩니다.")
+
+            ce = st.session_state.get("control_eff")
+            if ce and ce.get("available"):
+                st.markdown("**조종면 효과 (AVL 편향 해석)**")
+                ok = lambda b: "✅ 유효" if b else "⚠️ 부족"
+                crows = [
+                    ["엘리베이터 (피치)", f"Cm_δe={ce['Cm_de']:.4f}/deg", ok(ce["elevator_ok"])],
+                    ["러더 (요)", f"Cn_δr={ce['Cn_dr']:.5f}/deg", ok(ce["rudder_ok"])],
+                ]
+                st.table(pd.DataFrame(crows, columns=["조종면", "조종미분(AVL 실측)", "판정"]))
+                st.caption("조종면을 10° 편향시켜 실제 AVL로 모멘트 변화를 측정 → 실제 기수를 드는지 검증.")
 
         st.subheader("📦 풀 설계도 (3D 솔리드 + 구조 + BOM)")
         s = compute_structures(d, inp, r)
