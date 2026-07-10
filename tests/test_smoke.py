@@ -262,6 +262,16 @@ def test_analysis_report_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_electrical_spec():
+    """Wiring sized from currents: main lead thicker than motor lead, ESC has headroom."""
+    from tiltrotor.electrical import electrical_spec
+    inp = DesignInputs()
+    e = electrical_spec(DV, inp, evaluate(DV, inp))
+    assert e["peak_current_A"] > e["hover_current_A"]
+    assert e["main_lead_AWG"] <= e["motor_lead_AWG"]     # lower AWG = thicker = main carries more
+    assert e["esc_rating_A"] > e["per_motor_peak_A"]
+
+
 def test_failure_modes():
     """Single-motor-out survivability: N-1 rotors can lift, OEI cruise has margin."""
     from tiltrotor.failure_modes import motor_out_analysis

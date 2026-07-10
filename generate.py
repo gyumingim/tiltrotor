@@ -108,6 +108,11 @@ def main():
         w(f"  failure: 1-motor-out hover margin {fmo['hover_motor_out_margin']:.2f} "
           f"(recovery: {fmo['hover_recovery']}), OEI cruise {fmo['oei_cruise_margin']:.0f}x, "
           f"survivable={fmo['single_motor_survivable']}")
+        from tiltrotor.electrical import electrical_spec
+        es = electrical_spec(dv, inp, r)
+        w(f"  electrical: {es['cells_S']}S {es['pack_voltage_V']:.0f}V, peak {es['peak_current_A']:.0f}A "
+          f"-> main {es['main_lead_AWG']}AWG/{es['main_connector']}, motor {es['motor_lead_AWG']}AWG, "
+          f"ESC>={es['esc_rating_A']}A, fuse {es['fuse_A']}A")
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")
