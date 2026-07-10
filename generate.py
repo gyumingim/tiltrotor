@@ -101,6 +101,16 @@ def main():
         gs = gust.gust_summary(dv, inp, r)
         w(f"  gust: 9m/s vertical gust -> n={gs['pratt_n']:.1f}g (1-cosine sim {gs['sim_n']:.1f}g), "
           f"structure survives up to {gs['max_survivable_gust_ms']:.0f}m/s")
+        if BUDGET != "fast":                       # adjoint section opt (~30s); skip in fast
+            try:
+                from tiltrotor import optimize_airfoil as oaf
+                ao = oaf.optimize_airfoil(dv, inp, r, model_size="medium")
+                w(f"  airfoil shape-opt (adjoint): section CD {ao['cd_baseline']:.4f}->"
+                  f"{ao['cd_optimized']:.4f} (-{ao['drag_reduction_pct']:.0f}%), "
+                  f"L/D {ao['ld_baseline']:.0f}->{ao['ld_optimized']:.0f} "
+                  f"[cross-check; 3D uses catalogue {dv.airfoil}]")
+            except Exception as e:
+                w(f"  airfoil shape-opt: skipped ({type(e).__name__})")
         if modes.get("available"):
             sp, dr = modes["short_period"], modes["dutch_roll"]
             w("6-DOF DYNAMIC MODES (AVL derivatives):")

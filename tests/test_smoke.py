@@ -243,6 +243,17 @@ def test_gust_response():
     assert hi > lo                                    # stronger gust -> higher load
 
 
+def test_optimize_airfoil_reduces_drag():
+    """Adjoint shape-opt (NeuralFoil): optimized section is no worse, respects t/c floor."""
+    from tiltrotor.optimize_airfoil import optimize_airfoil
+    inp = DesignInputs()
+    r = evaluate(DV, inp)
+    o = optimize_airfoil(DV, inp, r, model_size="xsmall")
+    assert o["cd_optimized"] <= o["cd_baseline"] * 1.001    # gradient search never worsens
+    assert o["thickness_optimized"] >= 0.10 - 2e-3          # structural thickness floor held
+    assert o["ld_optimized"] >= o["ld_baseline"] * 0.999
+
+
 def test_external_payload_shrinks_pod_adds_drag():
     """External slung payload: pod not enlarged for it, but hanging drag lowers L/D."""
     from tiltrotor.config import Mission
