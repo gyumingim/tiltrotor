@@ -115,9 +115,9 @@ class DesignInputs:
     battery_c_rating: float = 25.0        # available continuous C-rating of the pack
     battery_peak_factor: float = 1.5     # takeoff/gust burst current vs steady hover
     landing_gear: bool = False            # off by default (make your own gear)
-    # Pre-cut the spanwise carbon-spar channel in the wing. Default ON, but BLIND:
-    # the channel stops short of the wingtips so the carbon rod is fully enclosed
-    # (nothing shows on the outside). Turn OFF to export a plain solid wing instead.
+    # Pre-cut the spanwise carbon-spar channel in the wing. Default ON and BLIND:
+    # the channel stops short of the tips so the carbon rod is fully hidden (nothing
+    # shows on the outside). Booms are done the same way. Turn OFF for a solid wing.
     wing_spar_channel: bool = True
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
 

@@ -180,10 +180,11 @@ def _booms(lay: Layout):
     solids = []
     for s in (1, -1):
         body = bd.Box(lay.boom_len_mm, outer, outer)
+        # BLIND channel: capped ~15 mm each end so the carbon tube never shows outside
         channel = (bd.Rot(0, 90, 0)
-                   * bd.Cylinder(radius=od / 2 + 0.2, height=lay.boom_len_mm * 1.02))
+                   * bd.Cylinder(radius=od / 2 + 0.2, height=max(lay.boom_len_mm - 30, 10)))
         try:
-            boom = body - channel                 # hollow sleeve (carbon hidden inside)
+            boom = body - channel                 # hidden carbon channel (both ends closed)
         except Exception:
             boom = body
         solids.append(bd.Pos(x_center, s * lay.boom_y_mm, 0) * boom)
@@ -312,8 +313,9 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     if lay is None:
         lay = compute_layout(dv, inp, res)
     fillet_r = 0.08 * _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
+    # motor cans/mounts are NOT modelled — you fit your own motor mount.
     parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
-             "motors": _motor_cans(lay), "rotors": _rotors(lay, inp.rotor_blades)}
+             "rotors": _rotors(lay, inp.rotor_blades)}
     if getattr(inp, "landing_gear", True):
         gm, gl = _landing_gear(lay)
         parts["gear_mount"], parts["gear_leg"] = gm, gl
