@@ -1,0 +1,106 @@
+"""One-shot output generator — no web app needed.
+
+Runs the optimizer and writes every deliverable to ./outputs/ :
+  tiltrotor.step        multi-body STEP (each part a separate body for Fusion)
+  tiltrotor.stl         fused STL for slicing / CFD
+  design_full.pdf       wing detail + GA + solid-projected 3-view + struct/BOM
+  part_drawings.pdf     4 fabrication sheets (wing/boom/fuselage/tail)
+  BOM.csv               bill of materials
+  ardupilot.param       ArduPilot QuadPlane parameter file
+  SUMMARY.txt           key numbers + full flight-worthiness / dynamics report
+
+Usage:  python generate.py [fast|normal|thorough]   (default: fast)
+"""
+import sys
+import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+import warnings
+warnings.filterwarnings("ignore")
+
+from tiltrotor.config import DesignInputs
+from tiltrotor.optimize import optimize
+from tiltrotor import solid, export, bom, ardupilot, flight, flightdynamics
+from tiltrotor.partdrawings import build_part_drawings_pdf
+from tiltrotor.layout import compute_layout
+
+BUDGET = sys.argv[1] if len(sys.argv) > 1 else "fast"
+OUT = Path(__file__).resolve().parent / "outputs"
+OUT.mkdir(exist_ok=True)
+DATE = "2026-07-10"
+
+
+def main():
+    inp = DesignInputs()
+    print(f"[1/6] optimizing ({BUDGET}) ...", flush=True)
+    best = optimize(inp, budget=BUDGET)
+    dv, r = best.design, best.result
+    lay = compute_layout(dv, inp, r)
+    print(f"      span={dv.span_m:.2f}m AR={dv.aspect_ratio:.1f} taper={dv.taper:.2f} "
+          f"rotorR={dv.rotor_radius_m:.3f}m airfoil={dv.airfoil} MTOW={r.mtow_kg:.2f}kg", flush=True)
+
+    print("[2/6] building solid + STEP + STL ...", flush=True)
+    comp = solid.build_solid(dv, inp, r, lay)
+    (OUT / "tiltrotor.step").write_bytes(solid.export_step_bytes(comp))
+    stl = solid.export_stl_bytes(comp)
+    (OUT / "tiltrotor.stl").write_bytes(stl)
+
+    print("[3/6] drawings (full design PDF + part sheets) ...", flush=True)
+    (OUT / "design_full.pdf").write_bytes(
+        export.build_full_design_pdf(dv, inp, r, stl, DATE, "generate.py"))
+    (OUT / "part_drawings.pdf").write_bytes(
+        build_part_drawings_pdf(dv, inp, r, DATE, "generate.py"))
+
+    print("[4/6] BOM ...", flush=True)
+    rows = bom.compute_bom(dv, inp, r)
+    total_g = bom.bom_total_g(rows)
+    with open(OUT / "BOM.csv", "w", encoding="utf-8") as f:
+        f.write("category,item,qty,unit_mass_g,row_mass_g,spec\n")
+        for b in rows:
+            f.write(f"{b.category},{b.item},{b.qty},{b.unit_mass_g:.0f},"
+                    f"{b.qty*b.unit_mass_g:.0f},{b.spec}\n")
+        f.write(f"TOTAL,,,,{total_g:.0f},\n")
+
+    print("[5/6] ArduPilot params ...", flush=True)
+    (OUT / "ardupilot.param").write_text(ardupilot.build_param_file(dv, inp, r), encoding="utf-8")
+
+    print("[6/7] flight-worthiness + dynamics summary ...", flush=True)
+    fc = flight.flight_checks(dv, inp, r, lay)
+    tc, bp = fc["transition"], fc["battery_power"]
+    modes = flightdynamics.flight_modes(dv, inp, r)
+    with open(OUT / "SUMMARY.txt", "w", encoding="utf-8") as f:
+        w = lambda s: f.write(s + "\n")
+        w(f"TILTROTOR — generated {datetime.date.fromisoformat(DATE)} (budget={BUDGET})")
+        w("=" * 60)
+        w(f"span {dv.span_m*1000:.0f}mm | AR {dv.aspect_ratio:.1f} | taper {dv.taper:.2f} | "
+          f"sweep {dv.sweep_deg:.1f} | twist {dv.twist_deg:.1f} | airfoil {dv.airfoil}")
+        w(f"rotor R {dv.rotor_radius_m*1000:.0f}mm x{inp.n_rotors} | MTOW {r.mtow_kg:.2f}kg | "
+          f"battery {r.battery_kg:.2f}kg")
+        w(f"cruise L/D {r.cruise_LD:.1f} | hover {r.hover_power_W:.0f}W | cruise {r.cruise_power_W:.0f}W")
+        w(f"fuselage {lay.fus_len_mm:.0f}x{lay.fus_width_mm:.0f}x{lay.fus_height_mm:.0f}mm | "
+          f"static margin {r.static_margin*100:.0f}%")
+        w("-" * 60)
+        w("FLIGHT-WORTHINESS (all folded into the optimizer):")
+        w(f"  feasible={r.feasible}  hover_ok={fc['hover_ok']}  controllable={fc['controllable']}")
+        w(f"  battery: {bp['pack_voltage_V']:.0f}V {bp['capacity_Ah']:.1f}Ah, need >={bp['req_C_peak']:.0f}C  ok={bp['ok']}")
+        w(f"  transition: v_stall {tc['v_stall_ms']:.1f}m/s, thrust margin {tc['min_thrust_margin']:.1f}, "
+          f"corridor={tc['corridor_exists']}")
+        if modes.get("available"):
+            sp, dr = modes["short_period"], modes["dutch_roll"]
+            w("6-DOF DYNAMIC MODES (AVL derivatives):")
+            w(f"  short-period w={sp['omega_rad_s']:.1f} z={sp['zeta']:.2f} | "
+              f"dutch-roll w={dr['omega_rad_s']:.1f} z={dr['zeta']:.2f} | flyable={modes['flyable']}")
+        else:
+            w("6-DOF modes: skipped (no XFOIL/AVL binaries)")
+    print("[7/7] standalone 3D viewer (viewer.html) ...", flush=True)
+    import build_viewer
+    build_viewer.main()
+
+    print(f"\nDONE -> {OUT}", flush=True)
+    for p in sorted(OUT.iterdir()):
+        print(f"  {p.name:20s} {p.stat().st_size/1024:8.1f} KB", flush=True)
+
+
+if __name__ == "__main__":
+    main()
