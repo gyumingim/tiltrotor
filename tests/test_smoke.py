@@ -262,6 +262,16 @@ def test_analysis_report_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_failure_modes():
+    """Single-motor-out survivability: N-1 rotors can lift, OEI cruise has margin."""
+    from tiltrotor.failure_modes import motor_out_analysis
+    inp = DesignInputs()
+    m = motor_out_analysis(DV, inp, evaluate(DV, inp))
+    assert m["hover_motor_out_margin"] > 1.0             # 3 rotors lift the weight
+    assert m["oei_cruise_margin"] > 1.0                  # remaining thrust > drag
+    assert isinstance(m["single_motor_survivable"], bool)
+
+
 def test_substantiation():
     """Design substantiation aggregates all disciplines into a verdict + PDF."""
     from tiltrotor.substantiation import build_substantiation, write_substantiation_pdf

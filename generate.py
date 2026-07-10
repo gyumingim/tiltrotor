@@ -103,6 +103,11 @@ def main():
           f"flutter {ae['flutter']['V_flutter_ms']:.0f}m/s (need >{ae['V_required_ms']:.0f}), "
           f"bending {ae['frequencies']['f_bending_Hz']:.0f}Hz/torsion {ae['frequencies']['f_torsion_Hz']:.0f}Hz, "
           f"clear={ae['clear']}")
+        from tiltrotor import failure_modes
+        fmo = failure_modes.motor_out_analysis(dv, inp, r)
+        w(f"  failure: 1-motor-out hover margin {fmo['hover_motor_out_margin']:.2f} "
+          f"(recovery: {fmo['hover_recovery']}), OEI cruise {fmo['oei_cruise_margin']:.0f}x, "
+          f"survivable={fmo['single_motor_survivable']}")
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")

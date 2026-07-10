@@ -26,7 +26,7 @@ def _verdict(ok: bool) -> str:
 
 def build_substantiation(dv, inp, res) -> dict:
     """Aggregate all disciplines into the substantiation data structure."""
-    from . import flight, loadcases, aeroelasticity, gust
+    from . import flight, loadcases, aeroelasticity, gust, failure_modes
     from .layout import compute_layout
 
     m = inp.mission
@@ -35,6 +35,7 @@ def build_substantiation(dv, inp, res) -> dict:
     lc = loadcases.margin_of_safety_table(dv, inp, res)
     ae = aeroelasticity.aeroelastic_summary(dv, inp, res)
     gs = gust.gust_summary(dv, inp, res)
+    fm = failure_modes.motor_out_analysis(dv, inp, res)
 
     # 6-DOF dynamic modes (needs AVL) — optional
     modes = {"available": False}
@@ -58,6 +59,7 @@ def build_substantiation(dv, inp, res) -> dict:
         ("Divergence", f"V > {ae['V_required_ms']:.0f} m/s", f"{ae['divergence']['V_divergence_ms']:.0f} m/s", "closed-form torsion", ae["divergence_ok"]),
         ("Flutter", f"V > {ae['V_required_ms']:.0f} m/s", f"{ae['flutter']['V_flutter_ms']:.0f} m/s", "typical-section p-method", ae["flutter_ok"]),
         ("Gust load", "n <= 3.5 g @ 9 m/s", f"{gs['pratt_n']:.1f} g (max gust {gs['max_survivable_gust_ms']:.0f} m/s)", "Pratt + 1-cosine", gs["pratt_n"] <= 3.5),
+        ("Single-motor-out", "survivable", f"hover margin {fm['hover_motor_out_margin']:.2f}, OEI cruise {fm['oei_cruise_margin']:.0f}x", "N-1 thrust + recovery", fm["single_motor_survivable"]),
     ]
     if modes.get("available"):
         req.append(("Dynamic modes", "flyable", _verdict(modes["flyable"]), "AVL derivatives", modes["flyable"]))
