@@ -101,7 +101,7 @@ cfd/                 SU2 실측 RANS 로컬 구동(메시생성·러너·결과)
 app/dashboard.py     Streamlit 웹 UI
 validation/          실제 데이터 대조 (validate.py)
 docs/                로드맵·CFD 조사·유사프로젝트·개선점·검증
-tests/test_smoke.py  회귀 테스트 (43종)
+tests/test_smoke.py  회귀 테스트 (42종)
 ```
 
 ---
@@ -128,6 +128,6 @@ tests/test_smoke.py  회귀 테스트 (43종)
 ## 테스트
 
 ```bash
-.venv/Scripts/python.exe tests/test_smoke.py     # 43종
+.venv/Scripts/python.exe tests/test_smoke.py     # 42종
 .venv/Scripts/python.exe validation/validate.py  # 실데이터 대조
 ```
