@@ -49,7 +49,7 @@ def _optimal_fuselage_L_to_H(w_to_h: float = FUS_W_TO_H, struct_weight: float = 
     return best_f * (w_to_h + 1) / 2     # L/H from the optimal fineness L/D_eq
 
 
-FUS_LEN_TO_H = _optimal_fuselage_L_to_H()   # ~7.7 (fineness ~6.7)
+FUS_LEN_TO_H = _optimal_fuselage_L_to_H()   # ~6.74 (= optimal fineness, since W/H=1)
 
 # Tail sizing (conceptual, tail-volume method). H-tail is sized to hit the
 # target static margin; V-tail uses a standard volume coefficient.
