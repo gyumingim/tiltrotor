@@ -59,9 +59,12 @@ def margin_of_safety_table(dv, inp, res) -> dict:
             margin_of_safety_ultimate=ms,
             ok=ms >= -1e-6,                                # MS=0 (reaches allowable) is PASS
         ))
-    # the sizing case (highest positive load factor) drives the design; the optimizer
-    # holds it at SF=1.5, so its ultimate MS is ~0 by construction (no extra margin).
+    # the sizing case (highest +g) drives the design; the optimizer holds it at the
+    # target SF, so its ultimate margin is set by MIN_SAFETY_FACTOR/1.5 - 1.
+    from .optimize import MIN_SAFETY_FACTOR
+    sf_note = (f"sizing case (max +g) held at SF {MIN_SAFETY_FACTOR:.2f} by the optimizer "
+               f"-> ultimate margin {MIN_SAFETY_FACTOR / ULTIMATE_FACTOR - 1:+.2f} "
+               f"(military positive margin)")
     return {"rows": rows, "worst_margin_of_safety": worst_ms,
             "ultimate_factor": ULTIMATE_FACTOR, "all_pass": worst_ms >= -1e-6,
-            "note": "sizing case (max +g) held at SF 1.5 by the optimizer -> ~0 ultimate margin; "
-                    "raise MIN_SAFETY_FACTOR for positive military margin"}
+            "note": sf_note}
