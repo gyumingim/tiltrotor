@@ -9,6 +9,7 @@ Runs the optimizer and writes every deliverable to ./outputs/ :
   ardupilot.param       ArduPilot QuadPlane parameter file
   SUMMARY.txt           key numbers + full flight-worthiness / dynamics report
   analysis_report.pdf   flight-dynamics charts (transition trajectory + gust response)
+  substantiation.pdf    requirements-compliance + margins + verification-status (V&V)
 
 Usage:  python generate.py [fast|normal|thorough]   (default: fast)
 """
@@ -137,6 +138,10 @@ def main():
     print("[+] flight-dynamics analysis charts (analysis_report.pdf) ...", flush=True)
     from tiltrotor import analysis_report
     (OUT / "analysis_report.pdf").write_bytes(analysis_report.build_analysis_pdf(dv, inp, r))
+
+    print("[+] design substantiation report (substantiation.pdf) ...", flush=True)
+    from tiltrotor import substantiation
+    (OUT / "substantiation.pdf").write_bytes(substantiation.write_substantiation_pdf(dv, inp, r))
 
     if BUDGET == "thorough":                       # Pareto sweep is expensive
         print("[+] multi-objective Pareto front (pareto.csv) ...", flush=True)

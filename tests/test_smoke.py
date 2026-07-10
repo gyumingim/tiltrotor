@@ -262,6 +262,18 @@ def test_analysis_report_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_substantiation():
+    """Design substantiation aggregates all disciplines into a verdict + PDF."""
+    from tiltrotor.substantiation import build_substantiation, write_substantiation_pdf
+    inp = DesignInputs()
+    r = evaluate(DV, inp)
+    data = build_substantiation(DV, inp, r)
+    assert len(data["requirements"]) >= 10 and "verdict_go" in data
+    assert len(data["verification"]) >= 6
+    pdf = write_substantiation_pdf(DV, inp, r)
+    assert pdf[:4] == b"%PDF" and len(pdf) > 10000
+
+
 def test_loadcase_table():
     """Load-case envelope: three certification cases, higher +g -> lower SF."""
     from tiltrotor.loadcases import margin_of_safety_table
