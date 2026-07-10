@@ -32,7 +32,10 @@ CLEARANCE_MM = 25.0            # prop-tip to structure clearance
 # FF = 1 + 60/f³ + f/400. Adding a structure-weight term (∝ wetted area ∝ f^(1/3))
 # and minimizing gives f ≈ 6.7 (drag+structure balance; real fuselages are 5-7),
 # i.e. L/H = f·(W/H + 1)/2. This replaces the old stubby f≈2.6 (63% more drag).
-FUS_W_TO_H = 1.3
+# width:height = 1.0 (circular). For a given cross-sectional area a circle has the
+# minimum perimeter -> minimum wetted area -> minimum skin-friction drag, and it makes
+# the Haack-profile fuselage a true body of revolution.
+FUS_W_TO_H = 1.0
 
 
 def _optimal_fuselage_L_to_H(w_to_h: float = FUS_W_TO_H, struct_weight: float = 0.5) -> float:

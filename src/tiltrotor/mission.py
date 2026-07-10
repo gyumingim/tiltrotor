@@ -21,12 +21,8 @@ from .config import DesignInputs, DesignVars, TiltConfig
 from .geometry import build_airplane
 
 G = 9.81
-STOPPED_ROTOR_CDA_PER_R2 = 0.05      # per stopped rotor: CDA = factor * R^2 (folded prop)
+STOPPED_BLADE_CD = 0.15              # feathered/folded blade drag coeff (drag = Cd*sigma*A_disk)
 TAIL_CF = 0.010                      # skin-friction coeff for tail wetted-area drag
-TRANSITION_SPEED_FACTOR = 0.75       # representative mid-transition airspeed / stall speed
-TRANSITION_CLMAX_FRAC = 0.9          # usable CL during transition (fraction of CLmax)
-TRANSITION_MIN_ROTOR_FRAC = 0.3      # rotors always carry >= this fraction of weight
-TRANSITION_HOVER_FLOOR = 0.8         # transition power >= this * hover (edgewise rotor losses)
 MIN_CLIMB_HEIGHT_M = 50.0            # climb at least to a safe altitude
 
 
@@ -97,8 +93,10 @@ def _slung_payload_CDA(inp: DesignInputs) -> float:
 
 
 def _cruise_extra_CDA(dv: DesignVars, inp: DesignInputs) -> float:
+    # stopped-rotor drag from blade-area theory: CDA = Cd * solidity * disk area
     n_stopped = _n_stopped_rotors(inp)
-    stopped = n_stopped * STOPPED_ROTOR_CDA_PER_R2 * dv.rotor_radius_m ** 2
+    disk = math.pi * dv.rotor_radius_m ** 2
+    stopped = n_stopped * STOPPED_BLADE_CD * inp.rotor_solidity * disk
     return _fuselage_form_drag_CDA(inp) + stopped + _slung_payload_CDA(inp)
 
 
@@ -164,15 +162,23 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
         climb_P = cruise_P + weight_N * m.climb_rate_ms / (
             propulsion.ETA_PROP_CRUISE * propulsion.ETA_MOTOR)
 
-        # (2) transition: rotors carry weight not yet supported by the wing at
-        # V = 1.3*Vstall; the residual vertical thrust sets the (usually peak) power.
+        # (2) transition: sweep the hover->cruise tilt corridor. At each airspeed the
+        # rotors must supply the thrust VECTOR T = hypot(W - L_wing, D) the wing can't
+        # yet carry; the momentum power follows from that thrust. The worst point sets
+        # the segment power. No hand-tuned factors -- clmax is the wing's, the drag
+        # polar CD0 is backed out of the converged cruise point, e is the Oswald value.
         v_stall = math.sqrt(2 * weight_N / (rho * s_ref * clmax))
-        v_trans = TRANSITION_SPEED_FACTOR * v_stall
-        lift_wing = 0.5 * rho * v_trans ** 2 * s_ref * TRANSITION_CLMAX_FRAC * clmax
-        thrust_vert = max(weight_N - lift_wing, TRANSITION_MIN_ROTOR_FRAC * weight_N)
-        # tilted rotors are less efficient in forward flight -> floor near hover power
-        trans_P = max(hover_P_of(download * thrust_vert),
-                      TRANSITION_HOVER_FLOOR * hover_P)
+        e_osw = 0.8
+        cd0 = max(cruise_CD - cruise_CL ** 2 / (math.pi * e_osw * dv.aspect_ratio), 0.01)
+        trans_P = 0.0
+        for k in range(1, 13):
+            V = v_stall * k / 12.0
+            q_t = 0.5 * rho * V * V
+            lift_wing = min(q_t * s_ref * clmax, weight_N)
+            CL = lift_wing / (q_t * s_ref)
+            drag = q_t * s_ref * (cd0 + CL ** 2 / (math.pi * e_osw * dv.aspect_ratio))
+            thrust = math.hypot(weight_N - lift_wing, drag)
+            trans_P = max(trans_P, hover_P_of(download * thrust))
 
         energy_Wh = (cruise_P * endurance_h + hover_P * hover_h
                      + trans_P * trans_h + climb_P * climb_h)

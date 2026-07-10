@@ -90,7 +90,6 @@ def battery_power_check(inp, res) -> dict:
 
 
 TRANSITION_CLMAX = 1.2         # 3-D wing max lift coefficient during transition
-TRANSITION_CD0 = 0.035        # parasite drag coefficient in the messy transition config
 TRANSITION_E = 0.8            # Oswald efficiency
 
 
@@ -115,6 +114,9 @@ def transition_corridor(dv, inp, res, n: int = 25) -> dict:
     P_hover = res.hover_power_W
     P_avail = P_hover * TW_CONTROL_TARGET ** 1.5        # momentum power to make T_max
     v_top = max(v_cruise, v_stall) * 1.05
+    # parasite drag CD0 backed out of the converged cruise point (not hand-tuned)
+    cruise_CD = res.cruise_CL / res.cruise_LD if res.cruise_LD > 0 else 0.05
+    cd0 = max(cruise_CD - res.cruise_CL ** 2 / (math.pi * TRANSITION_E * AR), 0.01)
 
     speeds, thrust, tilt, power = [], [], [], []
     corridor, min_tm, min_pm = True, 1e9, 1e9
@@ -123,7 +125,7 @@ def transition_corridor(dv, inp, res, n: int = 25) -> dict:
         q = 0.5 * rho * V * V
         L = min(q * S * TRANSITION_CLMAX, W)           # wing lift, capped at weight
         CL = L / (q * S) if q > 0 else 0.0
-        CD = TRANSITION_CD0 + CL * CL / (math.pi * TRANSITION_E * AR)
+        CD = cd0 + CL * CL / (math.pi * TRANSITION_E * AR)
         D = q * S * CD
         T_vert = max(0.0, W - L)
         T_req = math.hypot(T_vert, D)

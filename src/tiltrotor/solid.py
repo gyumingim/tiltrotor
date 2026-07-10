@@ -300,7 +300,8 @@ def _tail_boom(lay: Layout):
         return bd.Pos(x_start + length / 2, 0, 0) * tube
 
 
-TAIL_TAPER = 0.6   # tapered stabilisers look/perform better than a plain rectangle
+TAIL_TAPER = 0.6   # stabiliser taper ratio (typical 0.4-0.7: lower root bending +
+                   # elliptic-ish loading, while staying above tip-stall-prone low taper)
 
 
 def _taper_chords(mean_chord: float, taper: float = TAIL_TAPER):
