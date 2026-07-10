@@ -262,6 +262,16 @@ def test_analysis_report_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_mission_capability():
+    """Running the ISR payload cuts endurance; battery must grow to hold it."""
+    from tiltrotor.mission_capability import mission_capability
+    inp = DesignInputs()
+    c = mission_capability(DV, inp, evaluate(DV, inp), payload_power_W=40)
+    assert c["endurance_with_payload_min"] < c["endurance_flight_only_min"]
+    assert c["endurance_penalty_pct"] > 0
+    assert c["battery_growth_to_hold_endurance"] > 1.0
+
+
 def test_electrical_spec():
     """Wiring sized from currents: main lead thicker than motor lead, ESC has headroom."""
     from tiltrotor.electrical import electrical_spec

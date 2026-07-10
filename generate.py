@@ -113,6 +113,11 @@ def main():
         w(f"  electrical: {es['cells_S']}S {es['pack_voltage_V']:.0f}V, peak {es['peak_current_A']:.0f}A "
           f"-> main {es['main_lead_AWG']}AWG/{es['main_connector']}, motor {es['motor_lead_AWG']}AWG, "
           f"ESC>={es['esc_rating_A']}A, fuse {es['fuse_A']}A")
+        from tiltrotor.mission_capability import mission_capability
+        mc = mission_capability(dv, inp, r)
+        w(f"  mission: loiter {mc['endurance_with_payload_min']:.0f}min w/ {mc['payload_power_W']:.0f}W ISR "
+          f"payload (-{mc['endurance_penalty_pct']:.0f}% vs flight-only "
+          f"{mc['endurance_flight_only_min']:.0f}min), still-air range {mc['still_air_range_km']:.0f}km")
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")
