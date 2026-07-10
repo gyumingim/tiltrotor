@@ -19,6 +19,31 @@
 
 ## 했던 일 (완료)
 
+### 자율 개선 세션 (2026-07-10 밤) — CFD 브리지 + 6대 고충실도 기능
+사용자 승인("B, C ㄱㄱ" + 야간 자율개선). 각 기능: 모듈→테스트→커밋, 검증수치 기록.
+- [x] **B. CFD 브리지**(`cfd.py`): `calibrate_drag_margin`으로 CFD 측정 CD로 drag_margin(1.35 추정)
+      앵커링→전 하류값 CFD기반. `write_cfd_recipe`로 우리 STL의 SimScale/OpenFOAM 실행절차+유동조건
+      자동기입. 세션내 CFD=XFOIL(2D). 검증: CFD CD=0.045→margin 1.339(현 1.35 근접, 추정 타당).
+- [x] **C1. 비선형 전이 시뮬**(`flight.simulate_transition`): 목표가속 지령→고도유지가 수직추력 고정,
+      틸트 phi=atan2(D+ma, W−L)·추력이 물리서 유도(날개 인수시 자연히 90°, 특이점無), 추력 T_max 상한.
+      검증: 9.9s에 날개지지, 틸트 11.5°→90°, 추력 47→13N, 670W피크, 1.15Wh.
+- [x] **C2. FEM 구조**(`fem.py`): 2절점 Hermite 큐빅 Euler-Bernoulli 캔틸레버, 스팬방향 EI 테이퍼 반영.
+      검증: 루트모멘트 FEM/해석=1.002(정역학·타원중심0.424 확증), 팁처짐비 1.00, 요소 8→64 수렴.
+- [x] **C3. 반경적분 BEMT + 실프롭 DB**(`bemt.py`): Leishman 폐형식 인플로우+Prandtl 팁손실.
+      이상 Betz블레이드 vs 선형 FM격차. 검증: 이상 FM 0.555>선형 0.509(+9.1%,40W절감), APC/T-Motor
+      프롭5종 FM 0.59~0.73. 우리 momentum FM 0.443은 보수적(안전).
+- [x] **C4. 돌풍 응답**(`gust.py`): Pratt 이산돌풍(FAR23, Kg·질량비)+1-cosine 플런지 시간적분 크로스체크.
+      검증: 9m/s→n=2.73g(3.5g한계내), 시간시뮬 2.95g(8%일치), **구조가 견디는 최대돌풍 13.0m/s**.
+- [x] **C5. 에어포일 형상 최적화**(`optimize_airfoil.py`): Kulfan(CST) 파라미터+NeuralFoil, asb.Opti
+      역모드 autodiff(adjoint)로 설계 CL·Re서 CD 최소화(두께하한 구속). 검증: 섹션 CD 0.0187→0.0132
+      (−29%), L/D 62→88. 크로스체크(3D는 카탈로그 유지).
+- [x] **C6. 다목적 파레토**(`pareto.py`): 가중치 심플렉스 스윕→검증된 DE 재사용→호버·순항·MTOW
+      비지배집합. 각 점이 비행가능 설계. generate thorough서 pareto.csv 출력.
+- [x] **web-free 산출**(`generate.py`): `python generate.py`로 STEP/STL/PDF2종/BOM/param/SUMMARY/viewer.html
+      일괄생성(트리거 불필요). SUMMARY에 B+C1~C6 결과 전부 기입.
+- [x] **오프라인 3D 뷰어**(`build_viewer.py`): STL→자기완결 WebGL2 viewer.html(더블클릭 회전/줌/이동).
+- 테스트 28→34종. B+C1~C6 각 모듈 테스트 추가.
+
 ### 최근 세션 (2026-07-10) — 검증·형상·아키텍처 강화
 - [x] **전이 코리도**(flight.transition_corridor): 속도별 추력벡터 T=hypot(W−L,D) 스윕으로
       나셀 틸트 스케줄·전이완료속도·추력/전력 여유 산출 (ArduPilot Q_TILT용). go/no-go+그래프

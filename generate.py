@@ -118,6 +118,16 @@ def main():
               f"dutch-roll w={dr['omega_rad_s']:.1f} z={dr['zeta']:.2f} | flyable={modes['flyable']}")
         else:
             w("6-DOF modes: skipped (no XFOIL/AVL binaries)")
+    if BUDGET == "thorough":                       # Pareto sweep is expensive
+        print("[+] multi-objective Pareto front (pareto.csv) ...", flush=True)
+        try:
+            from tiltrotor import pareto
+            pf = pareto.pareto_front(inp, n=3, budget="fast", airfoils=[dv.airfoil])
+            pareto.write_pareto_csv(pf, OUT / "pareto.csv")
+            print(f"      {pf['n_pareto']} non-dominated designs of {pf['n_evaluated']}", flush=True)
+        except Exception as e:
+            print(f"      Pareto skipped ({type(e).__name__}: {e})", flush=True)
+
     print("[7/7] standalone 3D viewer (viewer.html) ...", flush=True)
     import build_viewer
     build_viewer.main()

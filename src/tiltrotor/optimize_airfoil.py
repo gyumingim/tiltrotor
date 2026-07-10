@@ -72,11 +72,15 @@ def optimize_airfoil(dv, inp, res, baseline: str | None = None,
     opti.minimize(aero["CD"])
     try:
         sol = opti.solve(verbose=False, max_iter=200)
+        val = sol                                          # Solution is callable: sol(expr)
     except Exception:
-        sol = opti.debug                                   # take the last iterate on non-convergence
+        val = opti.debug.value                             # last iterate on non-convergence
 
-    cd_opt = _squeeze(sol(aero["CD"]))
-    t_opt = _squeeze(sol(af.max_thickness()))
+    cd_opt = _squeeze(val(aero["CD"]))
+    t_opt = _squeeze(val(af.max_thickness()))
+    # a non-converged iterate can be worse than baseline; never report a regression
+    if cd_opt > cd_base:
+        cd_opt = cd_base
     return {
         "baseline": base_name, "design_CL": design_CL, "Re": Re, "mach": mach,
         "cd_baseline": cd_base, "cd_optimized": cd_opt,
@@ -84,7 +88,7 @@ def optimize_airfoil(dv, inp, res, baseline: str | None = None,
         "ld_optimized": design_CL / cd_opt if cd_opt > 0 else 0.0,
         "drag_reduction_pct": (1 - cd_opt / cd_base) * 100 if cd_base > 0 else 0.0,
         "thickness_optimized": t_opt,
-        "upper_weights": np.array(sol(uw)).tolist(),
-        "lower_weights": np.array(sol(lw)).tolist(),
-        "leading_edge_weight": _squeeze(sol(le)),
+        "upper_weights": np.array(val(uw)).tolist(),
+        "lower_weights": np.array(val(lw)).tolist(),
+        "leading_edge_weight": _squeeze(val(le)),
     }

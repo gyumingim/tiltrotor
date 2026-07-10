@@ -254,6 +254,19 @@ def test_optimize_airfoil_reduces_drag():
     assert o["ld_optimized"] >= o["ld_baseline"] * 0.999
 
 
+def test_pareto_front():
+    """Multi-objective sweep returns a valid non-dominated set."""
+    from tiltrotor.pareto import pareto_front, _dominates
+    inp = DesignInputs()
+    res = pareto_front(inp, n=2, budget="fast", airfoils=["clarky"])
+    assert 1 <= res["n_pareto"] <= res["n_evaluated"]
+    objs = [(p.hover_power_W, p.cruise_power_W, p.mtow_kg) for p in res["front"]]
+    for i in range(len(objs)):                            # front is mutually non-dominated
+        for j in range(len(objs)):
+            if i != j:
+                assert not _dominates(objs[i], objs[j])
+
+
 def test_external_payload_shrinks_pod_adds_drag():
     """External slung payload: pod not enlarged for it, but hanging drag lowers L/D."""
     from tiltrotor.config import Mission
