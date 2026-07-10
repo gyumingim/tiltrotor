@@ -43,8 +43,8 @@ def motor_out_analysis(dv, inp, res) -> dict:
     oei_cruise_margin = t_oei_cruise / drag if drag > 0 else 0.0
     oei_ok = oei_cruise_margin >= 1.0
 
-    # --- battery reserve after the design mission ---
-    reserve_frac = getattr(inp, "battery_reserve_frac", 0.20)
+    # --- battery reserve after the design mission (the fraction sized to stay unused) ---
+    reserve_frac = inp.mission.reserve_fraction
 
     return {
         "n_rotors": n, "n_cruise_rotors": n_cruise,
