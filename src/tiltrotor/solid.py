@@ -190,6 +190,41 @@ def _booms(lay: Layout):
     return bd.Compound(solids)
 
 
+LEG_LEN_MM = 175.0            # carbon landing-leg length (ground clearance)
+LEG_OD_MM = 10.0             # carbon leg tube outer diameter
+LEG_WALL_MM = 2.5            # printed socket wall around the leg
+FOOT_R_MM = 10.0
+
+
+def _landing_gear(lay: Layout):
+    """4 fixed carbon legs (bought) + printed sockets & feet.
+
+    A leg drops straight down from each boom corner (wide, stable stance that also
+    keeps the props well clear of the ground). Each printed socket has a channel to
+    insert & fix the carbon leg; feet are printed caps. Returns (printed, carbon)."""
+    z_top = -(BOOM_CARBON_OD_MM / 2 + BOOM_WALL_MM)      # boom underside (~-12.5)
+    down = (0, 0, -1)
+    legs, mounts = [], []
+    for (x, y) in lay.rotors_xy_mm:
+        legs.append(bd.Solid.make_cylinder(
+            LEG_OD_MM / 2, LEG_LEN_MM, bd.Plane(origin=(x, y, z_top), z_dir=down)))
+        # socket sleeve straddling the boom underside, bored for the leg
+        sleeve = bd.Solid.make_cylinder(
+            LEG_OD_MM / 2 + LEG_WALL_MM, 60, bd.Plane(origin=(x, y, z_top + 20), z_dir=down))
+        chan = bd.Solid.make_cylinder(
+            LEG_OD_MM / 2 + 0.3, 80, bd.Plane(origin=(x, y, z_top + 25), z_dir=down))
+        try:
+            sleeve = sleeve - chan
+        except Exception:
+            pass
+        mounts.append(sleeve)
+        # printed foot cap at the leg end
+        z_foot = z_top - LEG_LEN_MM
+        mounts.append(bd.Solid.make_cylinder(
+            FOOT_R_MM, 12, bd.Plane(origin=(x, y, z_foot - 6), z_dir=(0, 0, 1))))
+    return bd.Compound(mounts), bd.Compound(legs)
+
+
 def _motor_cans(lay: Layout):
     cans = []
     for (x, y) in lay.rotors_xy_mm:
@@ -279,6 +314,9 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     fillet_r = 0.08 * _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
     parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
              "motors": _motor_cans(lay), "rotors": _rotors(lay, inp.rotor_blades)}
+    if getattr(inp, "landing_gear", True):
+        gm, gl = _landing_gear(lay)
+        parts["gear_mount"], parts["gear_leg"] = gm, gl
     sc = inp.wing_spar_channel
     if inp.n_wings == 1:
         wing = _wing(dv, dv.wing_area_m2, 0.0, spar_channel=sc)
