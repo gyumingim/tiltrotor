@@ -254,6 +254,14 @@ def test_optimize_airfoil_reduces_drag():
     assert o["ld_optimized"] >= o["ld_baseline"] * 0.999
 
 
+def test_analysis_report_pdf():
+    """Flight-dynamics analysis charts render to a valid PDF."""
+    from tiltrotor.analysis_report import build_analysis_pdf
+    inp = DesignInputs()
+    pdf = build_analysis_pdf(DV, inp, evaluate(DV, inp))
+    assert pdf[:4] == b"%PDF" and len(pdf) > 5000
+
+
 def test_pareto_front():
     """Multi-objective sweep returns a valid non-dominated set."""
     from tiltrotor.pareto import pareto_front, _dominates

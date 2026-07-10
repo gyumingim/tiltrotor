@@ -8,6 +8,7 @@ Runs the optimizer and writes every deliverable to ./outputs/ :
   BOM.csv               bill of materials
   ardupilot.param       ArduPilot QuadPlane parameter file
   SUMMARY.txt           key numbers + full flight-worthiness / dynamics report
+  analysis_report.pdf   flight-dynamics charts (transition trajectory + gust response)
 
 Usage:  python generate.py [fast|normal|thorough]   (default: fast)
 """
@@ -118,6 +119,11 @@ def main():
               f"dutch-roll w={dr['omega_rad_s']:.1f} z={dr['zeta']:.2f} | flyable={modes['flyable']}")
         else:
             w("6-DOF modes: skipped (no XFOIL/AVL binaries)")
+
+    print("[+] flight-dynamics analysis charts (analysis_report.pdf) ...", flush=True)
+    from tiltrotor import analysis_report
+    (OUT / "analysis_report.pdf").write_bytes(analysis_report.build_analysis_pdf(dv, inp, r))
+
     if BUDGET == "thorough":                       # Pareto sweep is expensive
         print("[+] multi-objective Pareto front (pareto.csv) ...", flush=True)
         try:
