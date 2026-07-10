@@ -20,6 +20,17 @@ python -m venv .venv
 
 ## 실행
 
+### ① 원커맨드 산출 (웹 불필요, 권장)
+```bash
+.venv/Scripts/python.exe generate.py [fast|normal|thorough]
+```
+최적화부터 산출물까지 `outputs/`에 한 번에 생성 — 트리거 클릭 불필요:
+`tiltrotor.step` · `tiltrotor.stl` · `design_full.pdf` · `part_drawings.pdf` · `BOM.csv` ·
+`ardupilot.param` · `SUMMARY.txt`(전 비행적합성·B+C1~C6 분석) · `viewer.html`(오프라인 3D 뷰어) ·
+`pareto.csv`(thorough).
+더블클릭 → `outputs/viewer.html`이 브라우저에서 3D로 열립니다(회전/줌/이동, 완전 오프라인).
+
+### ② 웹 대시보드 (대화형)
 ```bash
 .venv/Scripts/python.exe -m streamlit run app/dashboard.py
 ```
@@ -31,38 +42,53 @@ python -m venv .venv
 
 | 영역 | 내용 |
 |---|---|
-| **최적화** | differential_evolution로 스팬·AR·테이퍼·후퇴·비틀림·로터·에어포일 탐색 (다목적 가중합) |
+| **최적화** | differential_evolution로 스팬·AR·테이퍼·후퇴·비틀림·로터·에어포일 탐색 (다목적 가중합) + **비행적합성 페널티**(구조SF·CG·호버여유·전류·천이 코리도)를 목적함수에 접어 최적=비행가능 |
+| **다목적** | **파레토 프론트**(pareto.py) — 호버전력·순항전력·MTOW 비지배집합, 각 점이 비행가능 설계 |
 | **미션** | 호버·**천이(transition)**·순항·**상승**·배터리 예비 전 구간 |
+| **천이(정밀)** | **비선형 전이 시뮬**(simulate_transition) — 틸트각 vs 시간 궤적 적분(가속 지령→틸트/추력 물리유도), 전이시간·에너지·추력한계 |
 | **사이징** | **제약 다이어그램**(W/S vs P/W) — 설계 출발점 |
 | **공력** | VLM + NeuralFoil(항력마진 보정), 항력 극선 |
-| **추진** | **BEMT** 기반 Figure of Merit, 호버/순항 전력 |
-| **구조** | 스파 빔모델 — 굽힘·**비틀림**·안전율·처짐 |
+| **에어포일 형상opt** | **adjoint**(CasADi 역모드)+NeuralFoil로 Kulfan(CST) 형상을 설계 CL·Re서 CD 최소화(크로스체크) |
+| **추진** | 모멘텀+FM 호버, **반경적분 BEMT**(bemt.py: Prandtl 팁손실, 이상 Betz vs 선형 블레이드, 실프롭 DB) |
+| **구조** | 스파 빔모델(굽힘·**비틀림**·안전율·처짐) + **FEM 크로스체크**(fem.py: 테이퍼 EI Euler-Bernoulli) |
+| **돌풍** | **Pratt 이산돌풍**(FAR-23)+**1-cosine 시간응답**(gust.py) — 하중배수·견디는 최대돌풍 |
 | **안정성** | 꼬리 자동 사이징(목표 정적여유) + **동적 안정성**(AVL: 피치/요/롤/나선/phugoid) |
 | **배치** | 동체·붐·로터·꼬리 위치(패키징·CG 규칙) |
-| **3D/도면** | build123d 솔리드 → **STEP/STL**, 4시트 치수 PDF(날개·GA·3면도·구조/BOM) |
+| **3D/도면** | build123d 솔리드 → **STEP/STL** + **오프라인 3D 뷰어**(viewer.html), 4시트 치수 PDF(날개·GA·3면도·구조/BOM) |
 | **BOM** | 부품표 + 모터 **KV/프롭** 매칭 |
 | **실기 연결** | **ArduPilot .param** 스타터 파일 |
-| **검증** | 실제 XFOIL·AVL 고충실도 재검증 |
+| **검증/CFD** | 실제 XFOIL·AVL 고충실도 재검증 + **CFD 브리지**(cfd.py: STL로 SimScale/OpenFOAM 실행 레시피 + drag_margin 캘리브레이션) |
 
 ## 구조
 
 ```
+generate.py          원커맨드 산출 (웹 불필요) → outputs/
+build_viewer.py      STL → 오프라인 WebGL2 3D 뷰어(viewer.html)
 src/tiltrotor/
   config, geometry, aero, propulsion, weights   # 물리 모델
-  mission        호버·천이·순항·상승·예비 통합 평가
-  sizing         제약 다이어그램
-  layout         배치(동체·붐·로터·꼬리·CG)
-  structures     빔모델(굽힘·비틀림)
-  optimize       differential_evolution
-  solid          build123d 3D 솔리드 → STEP/STL
-  export         치수 PDF(4시트)
-  bom            부품표 + 모터/프롭 매칭
-  ardupilot      ArduPilot 파라미터
-  verify         실제 XFOIL/AVL 재검증 + 동적 안정성
+  mission          호버·천이·순항·상승·예비 통합 평가
+  sizing           제약 다이어그램
+  layout           배치(동체·붐·로터·꼬리·CG)
+  structures       빔모델(굽힘·비틀림)
+  fem              FEM 크로스체크(테이퍼 EI Euler-Bernoulli)
+  optimize         differential_evolution (+비행적합성 페널티)
+  optimize_adjoint 순항항력 adjoint 크로스체크
+  optimize_airfoil 에어포일 형상 최적화(Kulfan+NeuralFoil, adjoint)
+  pareto           다목적 파레토 프론트
+  flight           비행적합성(호버·전류·조종면·전이코리도·비선형 전이시뮬)
+  flightdynamics   6-DOF 관성텐서 + 비행모드
+  bemt             반경적분 BEMT + 실프롭 DB
+  gust             돌풍 응답(Pratt + 1-cosine 시간응답)
+  cfd              CFD 브리지(레시피 + drag_margin 캘리브레이션)
+  solid            build123d 3D 솔리드 → STEP/STL
+  export           치수 PDF(4시트)
+  bom              부품표 + 모터/프롭 매칭
+  ardupilot        ArduPilot 파라미터
+  verify           실제 XFOIL/AVL 재검증 + 동적 안정성
 app/dashboard.py     Streamlit 웹 UI
 validation/          실제 데이터 대조 (validate.py)
 docs/                로드맵·CFD 조사·유사프로젝트·개선점·검증
-tests/test_smoke.py  회귀 테스트
+tests/test_smoke.py  회귀 테스트 (35종)
 ```
 
 ---
@@ -81,13 +107,14 @@ tests/test_smoke.py  회귀 테스트
 
 ## 범위 밖 (설계 판단)
 
-- **필렛/접합부 공력 최적화** = 3D RANS CFD → 별도 프로젝트([docs/CFD_SHAPE_OPTIMIZATION.md](docs/CFD_SHAPE_OPTIMIZATION.md))
-- **구조 3D FEM** = 지금은 빔모델(1차 사이징). 정밀화는 CalculiX/FreeCAD FEM
-- **향후 과제**: 연성 공력-구조 최적화, 완전 BEMT 블레이드 설계, 플라잉윙 config, 무게모델 실측 캘리브레이션
+- **필렛/접합부 공력 최적화** = 3D RANS CFD → STL로 SimScale/OpenFOAM 실행 레시피 제공(`cfd/README.md`),
+  결과를 `cfd.calibrate_drag_margin`으로 되먹여 앵커링. 필렛 자체 형상opt는 여전히 3D CFD 영역
+- **구조 3D FEM** = 빔모델 + 1D FEM 크로스체크(`fem.py`)로 검증. 3D 솔리드 FEM(CalculiX/FreeCAD)은 후속
+- **향후 과제**: 연성 공력-구조 최적화, 플라잉윙 config, 무게모델 실측 캘리브레이션
 
 ## 테스트
 
 ```bash
-.venv/Scripts/python.exe tests/test_smoke.py     # 13종
+.venv/Scripts/python.exe tests/test_smoke.py     # 35종
 .venv/Scripts/python.exe validation/validate.py  # 실데이터 대조
 ```
