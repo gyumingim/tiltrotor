@@ -62,9 +62,11 @@ def hover_thrust_check(dv, inp, res) -> dict:
         "req_max_thrust_per_motor_N": req_thrust_per_motor,
         "peak_disk_loading_Nm2": peak_disk_loading,
         "tw_target": TW_CONTROL_TARGET,
-        # feasible only if the PEAK thrust (2x hover for control) is achievable, i.e.
-        # its disk loading stays within the practical small-rotor limit.
-        "ok": peak_disk_loading < MAX_DISK_LOADING,
+        # Feasibility gates on HOVER disk loading (rotor practicality at its operating
+        # point). MAX_DISK_LOADING is a hover-calibrated limit, so applying it to the
+        # 2x peak would be ~2x too strict. peak_disk_loading and req_max_thrust are
+        # informational — what motor to buy for the 2x control margin.
+        "ok": disk_loading < MAX_DISK_LOADING,
     }
 
 

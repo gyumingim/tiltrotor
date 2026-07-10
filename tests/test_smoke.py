@@ -213,12 +213,13 @@ def test_layout_rotor_count_matches():
     assert len(lay.rotors_xy_mm) == inp.n_rotors == 4
 
 
-def test_hover_peak_thrust_checked():
-    """hover_thrust_check must gate on the PEAK (T/W-target) disk loading, not hover."""
-    from tiltrotor.flight import hover_thrust_check
+def test_hover_thrust_check_reports_peak():
+    """Reports the peak (T/W-margin) thrust for motor selection, but gates on hover."""
+    from tiltrotor.flight import hover_thrust_check, MAX_DISK_LOADING
     tw = hover_thrust_check(DV, DesignInputs(), evaluate(DV, DesignInputs()))
-    assert tw["peak_disk_loading_Nm2"] > tw["disk_loading_Nm2"]   # peak = 2x hover
-    assert tw["ok"] == (tw["peak_disk_loading_Nm2"] < 250)
+    assert tw["peak_disk_loading_Nm2"] > tw["disk_loading_Nm2"]        # peak = 2x hover
+    assert tw["req_max_thrust_per_motor_N"] > tw["hover_thrust_per_motor_N"]
+    assert tw["ok"] == (tw["disk_loading_Nm2"] < MAX_DISK_LOADING)     # gate = hover
 
 
 def test_input_validation():

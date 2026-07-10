@@ -89,8 +89,9 @@ def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
     EI = E * I + CARBON_E_GPA * 1e9 * I_spar
     sigma = M_root * E * (h / 2) / EI                # PLA extreme-fibre stress (Pa)
     sigma_c = M_root * (CARBON_E_GPA * 1e9) * (d_spar / 2) / EI
-    sf = min((mat.yield_strength_MPa * 1e6 * FDM_STRENGTH_KNOCKDOWN) / sigma,
-             (CARBON_STRENGTH_MPA * 1e6) / sigma_c)
+    eps = 1.0   # Pa, avoids div-by-zero at zero load (SF -> large, i.e. unloaded)
+    sf = min((mat.yield_strength_MPa * 1e6 * FDM_STRENGTH_KNOCKDOWN) / max(sigma, eps),
+             (CARBON_STRENGTH_MPA * 1e6) / max(sigma_c, eps))
     deflection = L_half * half ** 3 / (8 * EI)       # tip deflection with composite EI (m)
 
     # --- Torsion (thin-walled closed box, Bredt's formula) ---
