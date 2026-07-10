@@ -118,6 +118,10 @@ def main():
         w(f"  mission: loiter {mc['endurance_with_payload_min']:.0f}min w/ {mc['payload_power_W']:.0f}W ISR "
           f"payload (-{mc['endurance_penalty_pct']:.0f}% vs flight-only "
           f"{mc['endurance_flight_only_min']:.0f}min), still-air range {mc['still_air_range_km']:.0f}km")
+        from tiltrotor.weight_statement import weight_statement
+        ws = weight_statement(dv, inp, r)
+        w(f"  weight: empty {ws['empty_weight_fraction']*100:.0f}% / battery {ws['battery_fraction']*100:.0f}% / "
+          f"payload {ws['payload_fraction']*100:.0f}% (BOM vs MTOW {ws['bom_vs_mtow_error_pct']:+.0f}%)")
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")

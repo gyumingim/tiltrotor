@@ -262,6 +262,16 @@ def test_analysis_report_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_weight_statement():
+    """Group weight statement: fractions sum to 1, BOM roughly matches MTOW."""
+    from tiltrotor.weight_statement import weight_statement
+    inp = DesignInputs()
+    w = weight_statement(DV, inp, evaluate(DV, inp))
+    assert abs(w["bom_vs_mtow_error_pct"]) < 15
+    assert 0 < w["empty_weight_fraction"] < 1
+    assert abs(sum(w["group_fraction"].values()) - 1.0) < 1e-6
+
+
 def test_mission_capability():
     """Running the ISR payload cuts endurance; battery must grow to hold it."""
     from tiltrotor.mission_capability import mission_capability
