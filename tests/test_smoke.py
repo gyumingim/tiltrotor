@@ -203,6 +203,20 @@ def test_simulate_transition():
     assert s["speed_ms"][-1] >= s["v_stall_ms"] * 0.99      # ends wing-borne
 
 
+def test_fem_beam_matches_analytical():
+    """FEM cross-check: statically-determinate root moment matches, and it converges."""
+    from tiltrotor.fem import fem_beam
+    inp = DesignInputs()
+    r = evaluate(DV, inp)
+    f = fem_beam(DV, inp, r)
+    assert abs(f.moment_ratio - 1.0) < 0.03          # statics: must match closed form
+    assert 0.7 < f.tip_ratio < 1.5                   # deflection in a sane band
+    coarse = fem_beam(DV, inp, r, n_elem=8)
+    fine = fem_beam(DV, inp, r, n_elem=48)
+    assert abs(fine.root_bending_moment_Nm - coarse.root_bending_moment_Nm) \
+        / fine.root_bending_moment_Nm < 0.02          # mesh-converged
+
+
 def test_external_payload_shrinks_pod_adds_drag():
     """External slung payload: pod not enlarged for it, but hanging drag lowers L/D."""
     from tiltrotor.config import Mission

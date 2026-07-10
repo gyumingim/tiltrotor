@@ -21,7 +21,7 @@ warnings.filterwarnings("ignore")
 
 from tiltrotor.config import DesignInputs
 from tiltrotor.optimize import optimize
-from tiltrotor import solid, export, bom, ardupilot, flight, flightdynamics
+from tiltrotor import solid, export, bom, ardupilot, flight, flightdynamics, fem, structures
 from tiltrotor.partdrawings import build_part_drawings_pdf
 from tiltrotor.layout import compute_layout
 
@@ -90,6 +90,11 @@ def main():
         w(f"  transition sim (nonlinear): {sim['transition_time_s']:.1f}s to wing-borne, "
           f"tilt {sim['tilt_deg'][0]:.0f}->{sim['tilt_deg'][-1]:.0f}deg, peak {sim['peak_power_W']:.0f}W, "
           f"{sim['energy_Wh']:.2f}Wh, thrust-limited={sim['thrust_limited']}, completed={sim['completed']}")
+        st = structures.compute_structures(dv, inp, r)
+        fm = fem.fem_beam(dv, inp, r)
+        w(f"  structure: SF {st.safety_factor:.2f} (FEM {fm.safety_factor:.2f}), "
+          f"tip defl {st.tip_deflection_mm:.0f}mm (FEM {fm.tip_deflection_mm:.0f}mm), "
+          f"FEM/analytical root-moment {fm.moment_ratio:.2f}")
         if modes.get("available"):
             sp, dr = modes["short_period"], modes["dutch_roll"]
             w("6-DOF DYNAMIC MODES (AVL derivatives):")
