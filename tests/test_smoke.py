@@ -217,6 +217,18 @@ def test_fem_beam_matches_analytical():
         / fine.root_bending_moment_Nm < 0.02          # mesh-converged
 
 
+def test_bemt_ideal_beats_linear():
+    """Radially-integrated BEMT: the ideal Betz blade beats a naive linear blade."""
+    from tiltrotor.bemt import ideal_vs_linear_blade, prop_bemt, PROP_DB
+    inp = DesignInputs()
+    r = evaluate(DV, inp)
+    c = ideal_vs_linear_blade(DV, inp, r)
+    assert c["ideal_FM"] > c["linear_FM"]            # minimum-induced-power blade wins
+    assert 0.3 < c["ideal_FM"] < 0.85                # physical hover FM range
+    d = prop_bemt(PROP_DB[1], 6500)                  # catalogue prop cross-check
+    assert 0.3 < d["FM"] < 0.85 and d["thrust_N"] > 0
+
+
 def test_external_payload_shrinks_pod_adds_drag():
     """External slung payload: pod not enlarged for it, but hanging drag lowers L/D."""
     from tiltrotor.config import Mission
