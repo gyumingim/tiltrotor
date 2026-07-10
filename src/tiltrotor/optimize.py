@@ -70,7 +70,8 @@ def _score(dv: DesignVars, res: Result, inp: DesignInputs) -> float:
     return obj + _constraint_penalty(dv, inp, res)
 
 
-MIN_SAFETY_FACTOR = 1.5     # wing must survive the maneuver load with margin
+MIN_SAFETY_FACTOR = 1.6     # wing survives maneuver with POSITIVE ultimate margin
+# (1.5 = bare ultimate factor -> zero margin; 1.6 gives ~+7% for a military airframe)
 
 
 def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float:

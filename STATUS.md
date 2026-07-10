@@ -19,6 +19,25 @@
 
 ## 했던 일 (완료)
 
+### 자율 세션 (2026-07-10~11) — 실측 CFD 통합 + 군용급 완성도
+목표: "단 한 번의 출력으로 실제 군용급 틸트로터"(사용자 북극성). 8시간 자율.
+- [x] **SU2 실측 RANS 로컬 구동**(bin/su2, gitignore): NACA0012 NASA표준 CL 1.083(<1% 검증),
+      sd7037 Re15만 SU2-SA CD 0.0257 vs XFOIL 0.0137(양력4%일치, 완전난류라 CD과대=정직).
+      gmsh 경계층 메시 파이프라인(cfd/gen_airfoil_mesh.py, run_airfoil_su2.py, CFD_RESULTS.md).
+- [x] **로컬 3D CFD 한계 정직 규명**: OML watertight 지오메트리(oml.step, SimScale준비완료)는 되나
+      gmsh 3D BL 미지원+볼륨메셔 크래시 -> 로컬 3D RANS 비현실적, 생산은 SimScale 경로.
+- [x] **MachUpX 비선형 양력선**(machupx_analysis): 2번째 독립 3D 방법(V&V). 날개 L/D를 VLM과
+      브래킷(27 vs 23) -> 전기체 13.8의 절반이 비날개 항력임 규명.
+- [x] **공탄성 클리어런스**(aeroelasticity): 비틀림발산·굽힘/비틀림 고유진동·전형단면 플러터(p-법,
+      부호검증). 군용 필수 물리갭. sd7037: 발산134/플러터66m/s(FAR23.629 클리어). 설계원칙:
+      날개 CG를 탄성축 앞에(카본스파 도움).
+- [x] **구조 하중케이스 엔벨로프**(loadcases): +3.5g·돌풍·-1.5g별 극한(1.5×) MS표+PASS/FAIL.
+- [x] **V&V 설계입증 리포트**(substantiation.pdf): 요구컴플라이언스+MS표+검증상태(신뢰 vs 추정)
+      매트릭스+GO/NO-GO. 군용급 캡스톤. 구조 극한여유0을 NO-GO로 포착.
+- [x] **구조 여유 군용급화**: MIN_SAFETY_FACTOR 1.5->1.6 (극한여유 0->+7%). 결과: MTOW 무변화
+      (4.08kg), 입증 판정 **GO**. generate에 substantiation.pdf 추가.
+- 테스트 36->41종.
+
 ### 자율 개선 세션 (2026-07-10 밤) — CFD 브리지 + 6대 고충실도 기능
 사용자 승인("B, C ㄱㄱ" + 야간 자율개선). 각 기능: 모듈→테스트→커밋, 검증수치 기록.
 - [x] **B. CFD 브리지**(`cfd.py`): `calibrate_drag_margin`으로 CFD 측정 CD로 drag_margin(1.35 추정)
