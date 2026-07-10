@@ -72,21 +72,18 @@ def hover_download_factor(dv, inp) -> float:
     the wing the overlap is small -> low download, which the fixed 1.05 missed.
     """
     import numpy as np
-    from .layout import (AVIONICS_VOLUME_M3, FUS_LEN_TO_H, FUS_W_TO_H,
-                         PACKING_MARGIN, PAYLOAD_DENSITY)
+    from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
+                         fuselage_dims_m, rotor_positions_m)
     MAC, R, b2 = dv.mean_chord_m, dv.rotor_radius_m, dv.span_m / 2
     Cr, Ct = _root_tip_chords(dv)
     sx = b2 * np.tan(np.radians(dv.sweep_deg))
     v = (inp.mission.payload_kg / PAYLOAD_DENSITY + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
-    fus_w = FUS_W_TO_H * (v / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)
-    boom_y = fus_w / 2 + R + 0.025
-    x_cg = 0.25 * MAC
-    Lx = 0.5 * MAC + R + 0.025
-    rotors = [(x_cg - Lx, boom_y), (x_cg - Lx, -boom_y),
-              (x_cg + Lx, boom_y), (x_cg + Lx, -boom_y)]
+    _, fus_w, _ = fuselage_dims_m(v)                     # shared fuselage sizing
+    rotors = rotor_positions_m(dv, fus_w)                # shared quad layout (no 4-hardcode)
+    xr = [x for x, _ in rotors]
 
     nx, ny = 80, 140
-    xs = np.linspace(x_cg - Lx - R, x_cg + Lx + R, nx)
+    xs = np.linspace(min(xr) - R, max(xr) + R, nx)
     ys = np.linspace(-b2, b2, ny)
     X, Y = np.meshgrid(xs, ys)
     le = (np.abs(Y) / b2) * sx

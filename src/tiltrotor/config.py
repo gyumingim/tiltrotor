@@ -140,8 +140,10 @@ def validate_inputs(inp: "DesignInputs") -> list[str]:
         p.append("목표 체공은 0보다 커야 합니다.")
     if m.altitude_m < 0 or m.altitude_m > 6000:
         p.append("고도는 0~6000 m 범위여야 합니다.")
-    if inp.n_rotors not in (3, 4, 6):
-        p.append("로터 개수는 3, 4, 6 중 하나여야 합니다.")
+    if inp.n_rotors != 4:
+        # The whole layout (2 boom rails, 4 hub positions), tilt configs (ALL4/FRONT2)
+        # and download model are built for a quad. Other counts are not implemented.
+        p.append("로터 개수는 현재 4만 지원합니다 (쿼드 틸트로터).")
     if inp.n_wings not in (1, 2):
         p.append("날개 개수는 1 또는 2 여야 합니다.")
     if not (0.0 < inp.target_static_margin < 0.5):

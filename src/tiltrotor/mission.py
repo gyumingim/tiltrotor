@@ -60,12 +60,11 @@ def _fuselage_form_drag_CDA(inp: DesignInputs) -> float:
     This rewards slender (streamlined) bodies — the reason a real optimizer
     tapers the fuselage instead of leaving a box.
     """
-    from .layout import (AVIONICS_VOLUME_M3, FUS_LEN_TO_H, FUS_W_TO_H,
-                         PACKING_MARGIN, PAYLOAD_DENSITY)
+    from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
+                         fuselage_dims_m)
     v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
     v = (v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
-    h = (v / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)
-    L, W, H = FUS_LEN_TO_H * h, FUS_W_TO_H * h, h
+    L, W, H = fuselage_dims_m(v)                    # shared volume->box sizing
     d_eq = 0.5 * (W + H)                       # equivalent diameter
     f = L / d_eq                               # fineness ratio
     FF = 1 + 60 / f ** 3 + f / 400             # Raymer form factor

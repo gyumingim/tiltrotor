@@ -123,34 +123,45 @@ class Layout:
     static_margin_actual: float = 0.0   # from the achieved CG (fraction of MAC)
 
 
+def fuselage_dims_m(internal_volume_m3: float):
+    """(L, W, H) in metres for a required internal volume, from the shared fineness
+    (FUS_LEN_TO_H) and cross-section aspect (FUS_W_TO_H). Single source for the
+    volume->box sizing (layout, fuselage-drag estimate, and hover download)."""
+    h = (internal_volume_m3 / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)
+    return FUS_LEN_TO_H * h, FUS_W_TO_H * h, h
+
+
+def rotor_positions_m(dv: DesignVars, fus_width_m: float) -> list:
+    """4 rotor hub (x, y) in metres: longitudinally symmetric about the CG (25% MAC),
+    clear of the wing fore/aft and of the fuselage side. Single source for the quad
+    layout (used by compute_layout AND the hover-download overlap)."""
+    clr = CLEARANCE_MM / MM
+    MAC, R = dv.mean_chord_m, dv.rotor_radius_m
+    x_cg = X_AC_WING * MAC
+    lx = 0.5 * MAC + R + clr
+    by = fus_width_m / 2 + R + clr
+    return [(x_cg - lx, by), (x_cg - lx, -by), (x_cg + lx, by), (x_cg + lx, -by)]
+
+
 def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     mean_chord_mm = dv.mean_chord_m * MM
     R = dv.rotor_radius_m * MM
 
-    # --- fuselage box from internal volume ---
+    # --- fuselage box from internal volume (shared sizing helper) ---
     energy_Wh = res.battery_kg * BATTERY_SPECIFIC_ENERGY_WH_KG * BATTERY_USABLE_FRACTION
     # externally slung payload does not take up internal pod volume
     v_payload = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
     v_batt = res.battery_kg / BATTERY_DENSITY
     v_int = (v_payload + v_batt + AVIONICS_VOLUME_M3) * PACKING_MARGIN  # m^3
-    h = (v_int / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)               # m
-    fus_h, fus_w, fus_len = h * MM, FUS_W_TO_H * h * MM, FUS_LEN_TO_H * h * MM
+    L_m, W_m, H_m = fuselage_dims_m(v_int)
+    fus_h, fus_w, fus_len = H_m * MM, W_m * MM, L_m * MM
 
-    # --- CG at 25% mean chord (aft of wing-root LE) ---
-    x_cg = 0.25 * mean_chord_mm
-
-    # --- rotor longitudinal positions: symmetric about CG, clear of the wing ---
-    Lx = 0.5 * mean_chord_mm + R + CLEARANCE_MM
-    x_front = x_cg - Lx
-    x_rear = x_cg + Lx
-
-    # --- rotor lateral position: clear of the fuselage side ---
-    boom_y = fus_w / 2 + R + CLEARANCE_MM
-
-    rotors = [(x_front, +boom_y), (x_front, -boom_y),
-              (x_rear, +boom_y), (x_rear, -boom_y)]
-    # boom ends just past the hubs to carry the nacelles (not a full rotor radius,
-    # which left a large bare overhang); the disks sweep beyond it as on real UAVs.
+    # --- CG at 25% mean chord; rotors from the shared quad-layout helper ---
+    x_cg = X_AC_WING * mean_chord_mm
+    rotors = [(x * MM, y * MM) for x, y in rotor_positions_m(dv, W_m)]
+    x_front, x_rear = rotors[0][0], rotors[2][0]
+    boom_y = rotors[0][1]
+    # boom ends just past the hubs to carry the nacelles (disks sweep beyond it).
     boom_len = (x_rear - x_front) + 4 * CLEARANCE_MM
 
     # --- tail (monoplane only; tandem's rear wing is the stabiliser) ---
@@ -171,7 +182,7 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
 
     return Layout(
         x_cg_mm=x_cg, fus_len_mm=fus_len, fus_width_mm=fus_w, fus_height_mm=fus_h,
-        rotor_radius_mm=R, rotor_long_sep_mm=2 * Lx, rotor_lat_sep_mm=2 * boom_y,
+        rotor_radius_mm=R, rotor_long_sep_mm=x_rear - x_front, rotor_lat_sep_mm=2 * boom_y,
         boom_len_mm=boom_len, boom_y_mm=boom_y, rotors_xy_mm=rotors,
         total_length_mm=total_len, tail=tail, tail_x_ac_mm=tail_x_ac,
         cg_target_mm=x_cg, cg_actual_mm=wb["cg_actual"], battery_x_mm=wb["battery_x"],

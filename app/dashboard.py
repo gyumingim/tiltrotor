@@ -39,7 +39,8 @@ with st.sidebar:
     st.header("1. 형상 구성 (고정)")
     tilt = st.radio("틸트 구성", list(TiltConfig),
                     format_func=lambda t: {"all4": "4개 전부 틸트", "front2": "앞 2개만 틸트"}[t.value])
-    n_rotors = st.selectbox("로터 개수", [4, 6], index=0)
+    n_rotors = 4   # quad tiltrotor: layout/tilt/download are all built for 4
+    st.caption("로터 개수: 4 (쿼드 고정)")
     n_wings = st.selectbox("날개 개수", [1, 2], index=0,
                            format_func=lambda n: {1: "1 (단엽)", 2: "2 (직렬 탠덤)"}[n])
     add_tail = st.checkbox("꼬리(안정판) 자동 추가", value=True,
