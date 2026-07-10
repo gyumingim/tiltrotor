@@ -511,6 +511,47 @@ if "best" in st.session_state:
                                 f"엘리베이터 **{ce['elevator_trim_deg']:.1f}°** 로 기수 수평 유지 — {tk}")
                 st.caption("조종면 10° 편향으로 AVL 모멘트변화 측정(조종효과) + 순항 Cm=0 만드는 트림각 계산.")
 
+        st.subheader("🪶 6-DOF 비행 동역학 (순항 모드 — 실제로 어떻게 나는가)")
+        if st.button("비행 모드 해석 (관성추정 + AVL 안정미분, ~8초)", use_container_width=True):
+            with st.spinner("관성텐서 추정 + AVL로 종/횡 동역학 모드 계산 중..."):
+                from tiltrotor.flightdynamics import flight_modes
+                st.session_state["modes"] = flight_modes(d, inp, r)
+        if "modes" in st.session_state:
+            md = st.session_state["modes"]
+            if not md.get("available"):
+                st.info("XFOIL/AVL 바이너리가 없어 모드 해석을 건너뜁니다.")
+            else:
+                def _v(mo, stable_key="stable"):
+                    return "✅ 안정" if mo.get(stable_key) else "⚠️ 불안정"
+                sp, ph, dr = md["short_period"], md["phugoid"], md["dutch_roll"]
+                rows = [
+                    ["단주기(pitch 빠른)", f"{sp['omega_rad_s']:.1f} rad/s", f"{sp['zeta']:.2f}", _v(sp)],
+                    ["푸고이드(속도/고도 느린)", f"{ph['omega_rad_s']:.2f} rad/s", f"{ph['zeta']:.3f}", _v(ph)],
+                    ["더치롤(요-롤)", f"{dr['omega_rad_s']:.1f} rad/s", f"{dr['zeta']:.2f}", _v(dr)],
+                    ["롤 수렴", f"τ={md['roll']['tau_s']:.2f}s", "—", _v(md["roll"])],
+                    ["스파이럴", f"τ={md['spiral']['tau_s']:.0f}s", "—", _v(md["spiral"])],
+                ]
+                st.table(pd.DataFrame(rows, columns=["모드", "주파수", "감쇠비 ζ", "판정"]))
+                I = md["inertia"]
+                st.markdown(f"관성 Ixx={I['Ixx']:.2f}·Iyy={I['Iyy']:.2f}·Izz={I['Izz']:.2f} kg·m² · "
+                            f"**동적 비행: {'✅ 가능' if md['flyable'] else '⚠️ 확인'}**")
+                st.caption("정적안정 너머 '어떻게 나느냐'. 실제 AVL 미분+추정 관성으로 표준 모드근사"
+                           "(Nelson/Etkin). 스파이럴은 완만 불안정도 통상 허용. 순항모드 한정(전이 별도).")
+
+        st.subheader("🎯 Adjoint 날개 정밀화 (자동미분 = CFD 최적화의 그 기법)")
+        if st.button("Adjoint 최적화 실행 (정확한 그래디언트, ~1초)", use_container_width=True):
+            from tiltrotor.optimize_adjoint import adjoint_wing_optimize
+            st.session_state["adj"] = adjoint_wing_optimize(d, inp, r)
+        if "adj" in st.session_state:
+            a = st.session_state["adj"]
+            cc = st.columns(3)
+            cc[0].metric("가로세로비 AR", f"{a['AR_opt']:.1f}", f"{a['AR_opt']-a['AR_baseline']:+.1f}")
+            cc[1].metric("테이퍼", f"{a['taper_opt']:.2f}", f"{a['taper_opt']-a['taper_baseline']:+.2f}")
+            cc[2].metric("순항항력", f"{a['drag_opt_N']:.2f} N", f"-{a['drag_reduction_pct']:.1f}%")
+            st.caption(f"**{a['iterations']}회 반복**만에 수렴 — {a['method']}. "
+                       "테이퍼 0.35≈타원하중 정설, AR은 순항항력만 보면 상한(전체최적기는 호버·구조까지 균형). "
+                       "이게 CFD 형상최적화(SU2/OpenFOAM adjoint)를 며칠로 줄이는 바로 그 기법입니다.")
+
         st.subheader("📦 풀 설계도 (3D 솔리드 + 구조 + BOM)")
         s = compute_structures(d, inp, r)
         c = st.columns(4)

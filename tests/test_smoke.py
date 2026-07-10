@@ -223,6 +223,15 @@ def test_hover_thrust_check_reports_peak():
     assert tw["ok"] == (tw["disk_loading_Nm2"] < MAX_DISK_LOADING)     # gate = hover
 
 
+def test_adjoint_wing_optimize():
+    """Adjoint (exact-gradient) wing refinement converges fast to a no-worse drag."""
+    from tiltrotor.optimize_adjoint import adjoint_wing_optimize
+    a = adjoint_wing_optimize(DV, DesignInputs(), evaluate(DV, DesignInputs()))
+    assert 0.25 <= a["taper_opt"] <= 1.0
+    assert a["drag_opt_N"] <= a["drag_baseline_N"] + 1e-9   # optimum never worse
+    assert a["iterations"] < 100                            # adjoint = few iterations
+
+
 def test_flight_dynamics_modes():
     """6-DOF modal analysis: sane inertia + physically-ordered modes (if AVL exists)."""
     from tiltrotor import flightdynamics as fd
