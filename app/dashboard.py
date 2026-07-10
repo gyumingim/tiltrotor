@@ -179,6 +179,30 @@ def solid_figure(tris) -> go.Figure:
     return fig
 
 
+def transition_figure(tr) -> go.Figure:
+    """Nacelle tilt schedule + thrust demand across the hover<->cruise transition."""
+    V = tr["speeds"]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=V, y=tr["tilt_deg"], mode="lines+markers", name="나셀 틸트각 (°)",
+                             line=dict(color="#2563eb", width=3), yaxis="y1"))
+    tw = [t / tr["T_max_N"] for t in tr["thrust_req_N"]]
+    fig.add_trace(go.Scatter(x=V, y=tw, mode="lines", name="필요추력 / 최대추력",
+                             line=dict(color="#dc2626", width=2, dash="dot"), yaxis="y2"))
+    fig.add_vline(x=tr["v_stall_ms"], line=dict(color="#059669", dash="dash"),
+                  annotation_text=f"전이완료 {tr['v_stall_ms']:.1f} m/s")
+    fig.add_vline(x=tr["v_cruise_ms"], line=dict(color="#6b7280", dash="dot"),
+                  annotation_text=f"순항 {tr['v_cruise_ms']:.0f}")
+    fig.update_layout(
+        title=f"전이 코리도 — 틸트 스케줄 ({'성립' if tr['corridor_exists'] else '불성립'}, "
+              f"추력여유 {tr['min_thrust_margin']:.1f})",
+        xaxis_title="대기속도 V [m/s]",
+        yaxis=dict(title="나셀 틸트각 [°] (0=호버, 90=순항)", range=[0, 95]),
+        yaxis2=dict(title="필요추력/최대추력", overlaying="y", side="right", range=[0, 1.1]),
+        height=380, margin=dict(l=0, r=0, t=40, b=0),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0))
+    return fig
+
+
 def vlm_mesh_figure(mesh, body_tris=None) -> go.Figure:
     fig = go.Figure()
     if body_tris is not None:                      # full aircraft body (grey)
@@ -242,6 +266,8 @@ if "best" in st.session_state:
             "세로 안정 (SM>0)": r.static_margin > 0.01,
             "호버 여유 (디스크로딩)": _fc["hover_ok"],
             "조종면 (에일·엘리·러더)": _fc["controllable"],
+            "전이 코리도 (호버↔순항)": _fc["transition_ok"],
+            "배터리 전류 (C-rate)": _fc["battery_power_ok"],
         }
         allok = all(checks.values())
         st.subheader("🧾 설계 요약" + ("  —  ✅ 전 항목 통과" if allok else "  —  ⚠️ 확인 필요"))
@@ -258,6 +284,13 @@ if "best" in st.session_state:
             f"🛫 **비행 적합성**: 에일러론 {_cs['aileron']['span_mm']:.0f}mm(25%시위){_el} · "
             f"**모터 필요 최대추력 {_tw['req_max_thrust_per_motor_N']/9.81*1000:.0f}g/개** "
             f"(호버 {_tw['hover_thrust_per_motor_N']/9.81*1000:.0f}g × T/W2) · 디스크로딩 {_tw['disk_loading_Nm2']:.0f} N/m²")
+        _bp, _tr = _fc["battery_power"], _fc["transition"]
+        st.markdown(
+            f"🔋 **배터리 전류**: {inp.battery_cells_S}S {_bp['pack_voltage_V']:.0f}V · "
+            f"{_bp['capacity_Ah']:.1f}Ah · 호버 {_bp['hover_current_A']:.0f}A / 피크 {_bp['peak_current_A']:.0f}A · "
+            f"**필요 ≥{_bp['req_C_peak']:.0f}C** (가정 {_bp['available_C']:.0f}C {'✅' if _bp['ok'] else '⚠️ 더 높은 C 필요'}) &nbsp;|&nbsp; "
+            f"🔄 **전이**: 완료속도 **{_tr['v_stall_ms']:.1f} m/s** · 추력여유 {_tr['min_thrust_margin']:.1f} · "
+            f"전력여유 {_tr['min_power_margin']:.1f} {'✅ 코리도 성립' if _tr['corridor_exists'] else '⚠️ 코리도 없음'}")
         if not allok:
             if not _lay0.balance_ok:
                 st.warning("⚠️ 무게 균형: 배터리를 동체 안에서 목표 CG까지 못 옮깁니다 → 적재/꼬리암 조정.")
@@ -265,6 +298,11 @@ if "best" in st.session_state:
                 st.warning("⚠️ 구조: 안전율<1.5 → 스파 두께/재료 강화 필요.")
             if not _tw["ok"]:
                 st.warning("⚠️ 호버: 디스크로딩 과대 → 로터 크게 하거나 중량 감소 필요.")
+            if not _fc["battery_power_ok"]:
+                st.warning(f"⚠️ 배터리 전류: 이륙 피크에 ≥{_bp['req_C_peak']:.0f}C 필요한데 팩이 {_bp['available_C']:.0f}C "
+                           "→ 더 높은 C-rating 팩, 셀수(S)↑, 또는 용량↑ 필요.")
+            if not _fc["transition_ok"]:
+                st.warning("⚠️ 전이: 호버↔순항 코리도 없음 → 로터 추력/전력 여유↑ 또는 날개 CLmax↑(면적↑) 필요.")
         st.caption("아래에서 상세 성능·형상·도면을 보고, 맨 아래에서 STEP·프린팅 STL·ArduPilot을 받으세요.")
         st.divider()
 
@@ -307,6 +345,17 @@ if "best" in st.session_state:
         gg[1].metric("설계점 필요출력", f"{sz.installed_power_W:.0f} W")
         gg[1].caption("호버선이 순항·상승보다 위 → **호버가 출력을 결정**(VTOL 특성). "
                       "설계점(★)은 실속한계에서 가장 작은 날개.")
+
+        st.subheader("🔄 전이 코리도 (호버↔순항 — 틸트로터 핵심)")
+        _tr = _fc["transition"]
+        tg = st.columns([3, 2])
+        tg[0].plotly_chart(transition_figure(_tr), use_container_width=True)
+        tg[1].metric("전이 완료 속도", f"{_tr['v_stall_ms']:.1f} m/s")
+        tg[1].metric("최소 추력 여유", f"{_tr['min_thrust_margin']:.2f}")
+        tg[1].metric("최소 전력 여유", f"{_tr['min_power_margin']:.2f}")
+        tg[1].caption("파란선 = **나셀 틸트각 스케줄**(ArduPilot Q_TILT에 사용). "
+                      "각 속도서 날개가 못 든 무게를 로터가 채움 → 틸트각이 나옴. "
+                      "빨간선(필요/최대추력)이 1 아래면 코리도 성립.")
 
         st.subheader("🛩️ 3D 형상 미리보기 (실제 솔리드 — 로터·꼬리 포함)")
         if st.button("3D 형상 생성 (불투명 솔리드, ~3초)", use_container_width=True):

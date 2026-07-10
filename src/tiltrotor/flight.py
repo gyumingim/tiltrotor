@@ -64,13 +64,98 @@ def hover_thrust_check(dv, inp, res) -> dict:
     }
 
 
+def battery_power_check(inp, res) -> dict:
+    """Can the energy-sized pack deliver the hover/takeoff CURRENT, not just energy?
+
+    VTOL draws a large burst at takeoff/hover. A pack sized only for endurance can
+    still be current-limited: continuous current = capacity(Ah) x C-rating must cover
+    the hover draw (and a takeoff/gust burst). Reports the pack current, the C-rating
+    the design actually needs, and whether the assumed pack covers it."""
+    from .weights import BATTERY_SPECIFIC_ENERGY_WH_KG, BATTERY_USABLE_FRACTION
+    v_pack = inp.battery_cells_S * 3.7                       # LiPo nominal
+    energy_Wh = res.battery_kg * BATTERY_SPECIFIC_ENERGY_WH_KG * BATTERY_USABLE_FRACTION
+    cap_Ah = energy_Wh / v_pack
+    i_hover = res.hover_power_W / v_pack
+    i_peak = i_hover * inp.battery_peak_factor
+    req_c_hover = i_hover / cap_Ah if cap_Ah > 0 else float("inf")
+    req_c_peak = i_peak / cap_Ah if cap_Ah > 0 else float("inf")
+    return {
+        "pack_voltage_V": v_pack, "capacity_Ah": cap_Ah,
+        "hover_current_A": i_hover, "peak_current_A": i_peak,
+        "req_C_hover": req_c_hover, "req_C_peak": req_c_peak,
+        "available_C": inp.battery_c_rating,
+        "cont_capability_A": cap_Ah * inp.battery_c_rating,
+        "ok": inp.battery_c_rating >= req_c_peak,            # pack covers the burst
+    }
+
+
+TRANSITION_CLMAX = 1.2         # 3-D wing max lift coefficient during transition
+TRANSITION_CD0 = 0.035        # parasite drag coefficient in the messy transition config
+TRANSITION_E = 0.8            # Oswald efficiency
+
+
+def transition_corridor(dv, inp, res, n: int = 25) -> dict:
+    """Hover<->cruise transition feasibility for a tiltrotor (the defining VTOL check).
+
+    Sweeps airspeed 0..cruise. At each speed the wing carries what it can (up to
+    CLmax); the rotors must supply the vertical deficit (W - L_wing) AND enough
+    forward thrust to overcome drag. The rotor thrust vector is
+    T = hypot(W - L_wing, D) at nacelle tilt phi = atan2(D, W - L_wing), so the
+    tilt SCHEDULE (phi vs speed) falls straight out. A corridor exists if, at every
+    speed, that thrust and its power stay within the installed limits (T/W target
+    and the matching momentum power). v_stall is the speed where the wing alone
+    holds the weight (tilt reaches 90deg / rotors fully forward)."""
+    import aerosandbox as asb
+    rho = asb.Atmosphere(altitude=inp.mission.altitude_m).density()
+    W = res.mtow_kg * G
+    S, AR = dv.wing_area_m2, dv.aspect_ratio
+    v_cruise = inp.mission.cruise_speed_ms
+    v_stall = math.sqrt(2 * W / (rho * S * TRANSITION_CLMAX))
+    T_max = TW_CONTROL_TARGET * W                       # installed thrust (T/W target)
+    P_hover = res.hover_power_W
+    P_avail = P_hover * TW_CONTROL_TARGET ** 1.5        # momentum power to make T_max
+    v_top = max(v_cruise, v_stall) * 1.05
+
+    speeds, thrust, tilt, power = [], [], [], []
+    corridor, min_tm, min_pm = True, 1e9, 1e9
+    for i in range(n):
+        V = v_top * i / (n - 1)
+        q = 0.5 * rho * V * V
+        L = min(q * S * TRANSITION_CLMAX, W)           # wing lift, capped at weight
+        CL = L / (q * S) if q > 0 else 0.0
+        CD = TRANSITION_CD0 + CL * CL / (math.pi * TRANSITION_E * AR)
+        D = q * S * CD
+        T_vert = max(0.0, W - L)
+        T_req = math.hypot(T_vert, D)
+        phi = math.degrees(math.atan2(D, T_vert)) if T_vert > 1e-6 else 90.0
+        P_req = P_hover * (T_req / W) ** 1.5 if W > 0 else 0.0
+        if T_req > T_max * 1.001 or P_req > P_avail * 1.001:
+            corridor = False
+        min_tm = min(min_tm, T_max / T_req if T_req > 0 else 1e9)
+        min_pm = min(min_pm, P_avail / P_req if P_req > 0 else 1e9)
+        speeds.append(V); thrust.append(T_req); tilt.append(phi); power.append(P_req)
+    return {
+        "v_stall_ms": v_stall, "v_cruise_ms": v_cruise,
+        "T_max_N": T_max, "P_avail_W": P_avail,
+        "corridor_exists": corridor,
+        "min_thrust_margin": min_tm, "min_power_margin": min_pm,
+        "speeds": speeds, "thrust_req_N": thrust, "tilt_deg": tilt, "power_req_W": power,
+    }
+
+
 def flight_checks(dv, inp, res, lay) -> dict:
     """Roll everything into a go/no-go flight-worthiness summary."""
     tw = hover_thrust_check(dv, inp, res)
     cs = control_surfaces(dv, inp, res, lay)
+    batt = battery_power_check(inp, res)
+    trans = transition_corridor(dv, inp, res)
     return {
         "thrust": tw,
         "surfaces": cs,
+        "battery_power": batt,
+        "transition": trans,
         "controllable": bool(cs),                     # has control surfaces
         "hover_ok": tw["ok"],
+        "battery_power_ok": batt["ok"],
+        "transition_ok": trans["corridor_exists"],
     }

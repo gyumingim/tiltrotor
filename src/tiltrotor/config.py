@@ -109,6 +109,11 @@ class DesignInputs:
     rotor_solidity: float = 0.10          # blade area / disk area (BEMT)
     blade_cd0: float = 0.02               # blade profile drag coefficient (BEMT)
     rotor_blades: int = 2                 # blades per rotor (acoustics / prop spec)
+    # Battery pack electrical spec (for the discharge-current / C-rate check — a
+    # VTOL pack must deliver the hover/takeoff *current*, not just store the energy).
+    battery_cells_S: int = 6              # LiPo cells in series (pack voltage = 3.7*S)
+    battery_c_rating: float = 25.0        # available continuous C-rating of the pack
+    battery_peak_factor: float = 1.5     # takeoff/gust burst current vs steady hover
     # Pre-cut the spanwise carbon-spar channel in the wing STL. Turn OFF to export a
     # solid wing and drill the channel yourself after printing (carbon rod still in BOM).
     wing_spar_channel: bool = True

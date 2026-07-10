@@ -169,6 +169,35 @@ def test_printing_parts_watertight():
     assert all(r["segments"] >= 1 for r in fit)
 
 
+def test_battery_power_check():
+    """Battery must be checked for discharge CURRENT (C-rate), not just energy."""
+    from tiltrotor.flight import battery_power_check
+    inp = DesignInputs()
+    b = battery_power_check(inp, evaluate(DV, inp))
+    assert b["hover_current_A"] > 0 and b["capacity_Ah"] > 0
+    assert b["req_C_peak"] > b["req_C_hover"] > 0     # peak needs more C than steady hover
+    assert b["ok"] == (b["available_C"] >= b["req_C_peak"])
+
+
+def test_transition_corridor():
+    """Tiltrotor must have a feasible hover<->cruise transition with a tilt schedule."""
+    from tiltrotor.flight import transition_corridor
+    inp = DesignInputs()
+    t = transition_corridor(DV, inp, evaluate(DV, inp))
+    assert t["corridor_exists"]
+    assert 0 < t["v_stall_ms"] < t["v_cruise_ms"] * 2
+    assert t["tilt_deg"][0] < 5 and t["tilt_deg"][-1] > 80   # hover(0deg) -> cruise(90deg)
+    assert t["min_thrust_margin"] >= 1.0
+
+
+def test_external_payload_shrinks_pod_adds_drag():
+    """External slung payload: pod not enlarged for it, but hanging drag lowers L/D."""
+    from tiltrotor.config import Mission
+    inside = evaluate(DV, DesignInputs(mission=Mission(payload_kg=2.0, payload_external=False)))
+    slung = evaluate(DV, DesignInputs(mission=Mission(payload_kg=2.0, payload_external=True)))
+    assert slung.cruise_LD < inside.cruise_LD          # slung load adds parasitic drag
+
+
 def test_input_validation():
     from tiltrotor.config import validate_inputs, Mission, Bounds
     assert validate_inputs(DesignInputs()) == []
