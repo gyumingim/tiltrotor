@@ -76,22 +76,93 @@ def build_substantiation(dv, inp, res) -> dict:
         ("Transition", "nonlinear time-marched trajectory", "physics-derived tilt schedule"),
     ]
 
+    from . import weight_statement as ws_mod, mission_capability as mc_mod
+    ws = ws_mod.weight_statement(dv, inp, res)
+    mc = mc_mod.mission_capability(dv, inp, res)
+
     all_pass = all(r[4] for r in req)
     return {"design": {
                 "span_mm": dv.span_m * 1000, "AR": dv.aspect_ratio, "airfoil": dv.airfoil,
                 "mtow_kg": res.mtow_kg, "cruise_LD": res.cruise_LD,
                 "hover_W": res.hover_power_W, "cruise_W": res.cruise_power_W},
             "requirements": req, "loadcases": lc, "aeroelastic": ae,
-            "verification": verif, "verdict_go": all_pass}
+            "verification": verif, "weight": ws, "mission": mc, "verdict_go": all_pass}
 
 
 def write_substantiation_pdf(dv, inp, res) -> bytes:
-    fig = _build_fig(build_substantiation(dv, inp, res))
+    data = build_substantiation(dv, inp, res)
     buf = io.BytesIO()
     with PdfPages(buf) as pdf:
-        pdf.savefig(fig)
-    plt.close(fig)
+        for fig in (_build_fig(data), _build_fig2(data)):
+            pdf.savefig(fig)
+            plt.close(fig)
     return buf.getvalue()
+
+
+def _build_fig2(data: dict):
+    """Page 2 — group weight statement, aeroelastic modes, mission capability."""
+    ws, mc, ae = data["weight"], data["mission"], data["aeroelastic"]
+    fig = plt.figure(figsize=(8.3, 11.7))
+    fig.text(0.5, 0.955, "DESIGN SUBSTANTIATION — mass, modes, mission", ha="center",
+             fontsize=13, weight="bold")
+
+    # ---- 4. group weight statement ----
+    ax = fig.add_axes([0.05, 0.60, 0.90, 0.30]); ax.axis("off")
+    ax.set_title("4. GROUP WEIGHT STATEMENT", loc="left", fontsize=11, weight="bold")
+    wrows = [[g, f"{m:.0f}", f"{data['weight']['group_fraction'][g] * 100:.0f}%"]
+             for g, m in ws["groups_g"].items()]
+    wrows.append(["— empty weight (airframe+systems)", f"{ws['empty_weight_g']:.0f}",
+                  f"{ws['empty_weight_fraction'] * 100:.0f}%"])
+    t = ax.table(cellText=wrows, colLabels=["Group", "mass [g]", "fraction"],
+                 colWidths=[0.55, 0.22, 0.22], loc="upper center", cellLoc="left")
+    t.auto_set_font_size(False); t.set_fontsize(8); t.scale(1, 1.4)
+    for (r_i, c_i), cell in t.get_celld().items():
+        if r_i == 0:
+            cell.set_facecolor("#37474f"); cell.set_text_props(color="white", weight="bold")
+        elif r_i == len(wrows):
+            cell.set_text_props(weight="bold")
+    ax.text(0.0, -0.06, f"BOM total vs MTOW: {ws['bom_vs_mtow_error_pct']:+.1f}% "
+            f"(mass-model self-consistency)", transform=ax.transAxes, fontsize=7.5,
+            style="italic", color="#555")
+
+    # ---- 5. aeroelastic modes ----
+    ax2 = fig.add_axes([0.05, 0.40, 0.90, 0.14]); ax2.axis("off")
+    ax2.set_title("5. AEROELASTIC MODES & SPEEDS", loc="left", fontsize=11, weight="bold")
+    f = ae["frequencies"]
+    arows = [
+        ["Wing bending (1st)", f"{f['f_bending_Hz']:.0f} Hz", "—"],
+        ["Wing torsion (1st)", f"{f['f_torsion_Hz']:.0f} Hz", "—"],
+        ["Torsional divergence", f"{ae['divergence']['V_divergence_ms']:.0f} m/s", _verdict(ae["divergence_ok"])],
+        ["Flutter (typ. section)", f"{ae['flutter']['V_flutter_ms']:.0f} m/s", _verdict(ae["flutter_ok"])],
+    ]
+    t2 = ax2.table(cellText=arows, colLabels=["Mode / speed", "value", f"vs {ae['V_required_ms']:.0f} m/s req"],
+                   colWidths=[0.45, 0.30, 0.25], loc="upper center", cellLoc="left")
+    t2.auto_set_font_size(False); t2.set_fontsize(8); t2.scale(1, 1.4)
+    for (r_i, c_i), cell in t2.get_celld().items():
+        if r_i == 0:
+            cell.set_facecolor("#37474f"); cell.set_text_props(color="white", weight="bold")
+
+    # ---- 6. mission capability ----
+    ax3 = fig.add_axes([0.05, 0.20, 0.90, 0.14]); ax3.axis("off")
+    ax3.set_title("6. MISSION CAPABILITY  (ISR payload running)", loc="left", fontsize=11, weight="bold")
+    mrows = [
+        [f"Loiter endurance w/ {mc['payload_power_W']:.0f} W payload", f"{mc['endurance_with_payload_min']:.0f} min"],
+        ["Flight-only endurance", f"{mc['endurance_flight_only_min']:.0f} min"],
+        ["Endurance penalty (payload)", f"-{mc['endurance_penalty_pct']:.0f}%"],
+        ["Still-air range", f"{mc['still_air_range_km']:.0f} km"],
+        ["Battery to hold endurance w/ payload", f"x{mc['battery_growth_to_hold_endurance']:.2f}"],
+    ]
+    t3 = ax3.table(cellText=mrows, colLabels=["Metric", "value"],
+                   colWidths=[0.62, 0.38], loc="upper center", cellLoc="left")
+    t3.auto_set_font_size(False); t3.set_fontsize(8); t3.scale(1, 1.4)
+    for (r_i, c_i), cell in t3.get_celld().items():
+        if r_i == 0:
+            cell.set_facecolor("#37474f"); cell.set_text_props(color="white", weight="bold")
+
+    fig.text(0.05, 0.06, "Low-fidelity conceptual design. Trust relative trends and the verified "
+             "disciplines (page 1, section 3); treat absolute weight/power as conservative.",
+             fontsize=7.5, style="italic", color="#555", wrap=True)
+    return fig
 
 
 def _build_fig(data: dict):
