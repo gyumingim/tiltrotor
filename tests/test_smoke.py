@@ -229,6 +229,20 @@ def test_bemt_ideal_beats_linear():
     assert 0.3 < d["FM"] < 0.85 and d["thrust_N"] > 0
 
 
+def test_gust_response():
+    """Pratt discrete gust and the 1-cosine time sim agree; load factor is monotonic."""
+    from tiltrotor.gust import gust_summary, pratt_gust_load
+    inp = DesignInputs()
+    r = evaluate(DV, inp)
+    g = gust_summary(DV, inp, r, U_de_ms=9.0)
+    assert g["pratt_n"] > 1.0                         # gust adds load
+    assert 0.8 < g["agree_ratio"] < 1.3              # two methods agree
+    assert g["max_survivable_gust_ms"] > 0
+    lo = pratt_gust_load(DV, inp, r, U_de_ms=5)["n_total"]
+    hi = pratt_gust_load(DV, inp, r, U_de_ms=12)["n_total"]
+    assert hi > lo                                    # stronger gust -> higher load
+
+
 def test_external_payload_shrinks_pod_adds_drag():
     """External slung payload: pod not enlarged for it, but hanging drag lowers L/D."""
     from tiltrotor.config import Mission

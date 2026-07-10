@@ -21,7 +21,7 @@ warnings.filterwarnings("ignore")
 
 from tiltrotor.config import DesignInputs
 from tiltrotor.optimize import optimize
-from tiltrotor import solid, export, bom, ardupilot, flight, flightdynamics, fem, structures, bemt
+from tiltrotor import solid, export, bom, ardupilot, flight, flightdynamics, fem, structures, bemt, gust
 from tiltrotor.partdrawings import build_part_drawings_pdf
 from tiltrotor.layout import compute_layout
 
@@ -98,6 +98,9 @@ def main():
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")
+        gs = gust.gust_summary(dv, inp, r)
+        w(f"  gust: 9m/s vertical gust -> n={gs['pratt_n']:.1f}g (1-cosine sim {gs['sim_n']:.1f}g), "
+          f"structure survives up to {gs['max_survivable_gust_ms']:.0f}m/s")
         if modes.get("available"):
             sp, dr = modes["short_period"], modes["dutch_roll"]
             w("6-DOF DYNAMIC MODES (AVL derivatives):")
