@@ -76,7 +76,7 @@ _FUS_STATIONS = [(0.00, 0.06, 0.06), (0.05, 0.35, 0.40), (0.12, 0.62, 0.68),
                  (0.95, 0.32, 0.42), (1.00, 0.06, 0.12)]
 
 
-def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 28) -> bd.Face:
+def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 64) -> bd.Face:
     th = np.linspace(0, 2 * np.pi, n, endpoint=False)
     pts = [(float(x_mm), float(ry_mm * np.cos(t)), float(rz_mm * np.sin(t))) for t in th]
     return bd.make_face(bd.Polyline(*pts, close=True))
@@ -117,6 +117,38 @@ def _tail_control_boxes(lay: Layout):
     r_hinge = (x_ac - 0.25 * cvr) + 0.60 * cvr
     r_box = bd.Pos(r_hinge + 0.5 * cvr, 0, t.b_v_mm / 2) * bd.Box(cvr + 20, 40, t.b_v_mm + 20)
     return e_box, r_box
+
+
+WING_FAIRING_FRAC = 0.06     # fillet size as a fraction of root chord (Hoerner 4-8%)
+
+
+def _wing_root_fairings(dv: DesignVars, lay: Layout):
+    """Wing-root fairings that blend the wing into the fuselage side (the fillet).
+
+    A true concave fillet on lofted polyline surfaces is not robust in OCC, so this
+    uses the equivalent wing-root FAIRING: an enlarged airfoil section at the
+    fuselage flank (chord & thickness +2*frac, extended fore/aft) lofted out to the
+    normal wing section a short span outboard. Same interference-drag intent
+    (a smooth, large-angle junction); geometry only — no drag number is claimed."""
+    Cr, Ct = [c * MM for c in _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)]
+    b2 = dv.span_m / 2 * MM
+    tan_sweep = math.tan(math.radians(dv.sweep_deg))
+    ff = WING_FAIRING_FRAC
+    y_in = max(lay.fus_width_mm / 2 - 4.0, 1.0)      # start just inside the fuselage flank
+    y_out = lay.fus_width_mm / 2 + 0.6 * Cr          # blend back to the wing outboard
+    out = []
+    for s in (1, -1):
+        c_in = Cr * (1 + 2 * ff)                      # enlarged (fore+aft+thicker) root
+        x_in = (y_in / b2) * b2 * tan_sweep - ff * Cr
+        c_out = Cr - (Cr - Ct) * (y_out / b2)         # normal local wing section
+        x_out = (y_out / b2) * b2 * tan_sweep
+        f_in = _section_face(dv.airfoil, c_in, s * y_in, x_in)
+        f_out = _section_face(dv.airfoil, c_out, s * y_out, x_out)
+        try:
+            out.append(bd.loft([f_in, f_out]))
+        except Exception:
+            pass
+    return bd.Compound(out) if out else None
 
 
 def _fuselage(lay: Layout, fillet_r_mm: float = 0.0):
@@ -237,6 +269,9 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
             parts["wing"] = wing - boxes[0] - boxes[1]
         except Exception:
             parts["wing"] = wing                      # keep wing whole if the cut fails
+        fair = _wing_root_fairings(dv, lay)           # blend wing into fuselage (fillet)
+        if fair is not None:
+            parts["fairing"] = fair
     else:
         half_area = dv.wing_area_m2 / 2
         c_r = _trapezoid_chords(half_area, dv.span_m, dv.taper)[0] * MM
@@ -284,9 +319,13 @@ def export_step_bytes(compound: bd.Compound) -> bytes:
     return data
 
 
-def export_stl_bytes(compound: bd.Compound) -> bytes:
+def export_stl_bytes(compound: bd.Compound, tolerance: float = 0.02,
+                     angular_tolerance: float = 0.05) -> bytes:
+    """Finer default tessellation (0.02 mm / 0.05 rad) so curved surfaces come out
+    smooth rather than coarsely faceted."""
     tmp = Path(__file__).with_name("_tmp_export.stl")
-    bd.export_stl(compound, str(tmp))
+    bd.export_stl(compound, str(tmp), tolerance=tolerance,
+                  angular_tolerance=angular_tolerance)
     data = tmp.read_bytes()
     tmp.unlink(missing_ok=True)
     return data
