@@ -19,7 +19,7 @@ import build123d as bd
 import numpy as np
 import aerosandbox as asb
 
-from .config import DesignInputs, DesignVars
+from .config import CARBON_SPAR_DIAMETER_MM, DesignInputs, DesignVars
 from .geometry import _trapezoid_chords
 from .layout import Layout, compute_layout, compute_tail
 from .mission import Result
@@ -48,7 +48,7 @@ def _lofted_surface(airfoil: str, c_root: float, c_tip: float, half_span: float,
     return bd.Compound([half, other])
 
 
-SPAR_TUBE_DIAMETER_MM = 8.0   # spanwise carbon-rod channel (aligns/joins printed segments)
+SPAR_TUBE_DIAMETER_MM = CARBON_SPAR_DIAMETER_MM   # single source in config
 SPAR_TIP_INSET_MM = 25.0      # channel stops this far from each tip (carbon stays hidden)
 
 

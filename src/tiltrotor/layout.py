@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .config import DesignInputs, DesignVars
+from .config import X_AC_MAC_FRAC, DesignInputs, DesignVars
 from .mission import Result
 from .weights import BATTERY_SPECIFIC_ENERGY_WH_KG, BATTERY_USABLE_FRACTION
 
@@ -53,7 +53,7 @@ FUS_LEN_TO_H = _optimal_fuselage_L_to_H()   # ~7.7 (fineness ~6.7)
 
 # Tail sizing (conceptual, tail-volume method). H-tail is sized to hit the
 # target static margin; V-tail uses a standard volume coefficient.
-X_AC_WING = 0.25       # wing aerodynamic centre, fraction of MAC
+X_AC_WING = X_AC_MAC_FRAC   # single source in config; used as the CG target too
 TAIL_ARM_FACTOR = 3.0  # tail moment arm L = factor * MAC
 TAIL_EFF = 0.9         # tail dynamic-pressure efficiency (eta_t)
 V_TAIL_VOLUME = 0.04   # vertical-tail volume coefficient (central in the 0.03-0.08
