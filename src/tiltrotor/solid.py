@@ -71,12 +71,37 @@ def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float, spar_channel: boo
         return wing
 
 
-# Streamlined fuselage stations: (x/L, width_scale, height_scale) — rounded nose,
-# full belly, tapered boat-tail. Smooth 11-station profile (low drag for volume).
-_FUS_STATIONS = [(0.00, 0.06, 0.06), (0.05, 0.35, 0.40), (0.12, 0.62, 0.68),
-                 (0.22, 0.85, 0.90), (0.35, 0.97, 1.00), (0.50, 1.00, 1.00),
-                 (0.63, 0.97, 0.98), (0.75, 0.85, 0.90), (0.86, 0.62, 0.72),
-                 (0.95, 0.32, 0.42), (1.00, 0.06, 0.12)]
+# Fuselage profile from a VERIFIED body-of-revolution formula (not hand-tuned):
+# the Haack series r/R = sqrt(theta - sin(2 theta)/2 + C sin^3 theta)/sqrt(pi),
+# theta = arccos(1 - 2u).  C = 1/3 (LV-Haack) = minimum drag for a given VOLUME —
+# the right objective for a pod that must hold payload+battery. Applied as a
+# Haack nose (front FUS_NOSE_FRAC) + cylindrical mid + Haack boat-tail closing to
+# FUS_BASE_SCALE at the rear (where the tapered tail cone emerges).
+FUS_NOSE_FRAC = 0.30
+FUS_TAIL_FRAC = 0.55
+FUS_BASE_SCALE = 0.10
+
+
+def _haack(u: float, C: float = 1.0 / 3.0) -> float:
+    """Haack-series radius r/R at u in [0,1] (tip u=0 -> base r=R at u=1)."""
+    th = math.acos(max(-1.0, min(1.0, 1.0 - 2.0 * u)))
+    return math.sqrt(max(0.0, th - math.sin(2 * th) / 2.0
+                         + C * math.sin(th) ** 3)) / math.sqrt(math.pi)
+
+
+def _fus_scale(xi: float) -> float:
+    """Cross-section scale (0..1) along the fuselage fraction xi (0 nose, 1 tail)."""
+    if xi <= FUS_NOSE_FRAC:
+        return _haack(xi / FUS_NOSE_FRAC)
+    if xi >= FUS_TAIL_FRAC:
+        return FUS_BASE_SCALE + (1.0 - FUS_BASE_SCALE) * _haack((1.0 - xi) / (1.0 - FUS_TAIL_FRAC))
+    return 1.0
+
+
+# (x/L, width_scale, height_scale) sampled from the Haack formula (body of revolution:
+# width and height share the profile; the W/H ellipse ratio is applied in _fuselage).
+_FUS_STATIONS = [(round(i / 24, 4), _fus_scale(i / 24), _fus_scale(i / 24))
+                 for i in range(25)]
 
 
 def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 64) -> bd.Face:
