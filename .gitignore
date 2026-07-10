@@ -10,4 +10,6 @@ bin/
 
 # generated deliverables (run: python generate.py)
 outputs/
-cfd/
+# CFD: keep the scripts + results doc, ignore heavy meshes/solutions + generated recipe
+cfd/su2_cases/
+cfd/README.md
