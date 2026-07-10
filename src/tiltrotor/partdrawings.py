@@ -198,72 +198,117 @@ def _tail_sheet(dv, inp, res, lay, date_str, designer):
     return fig
 
 
-def assembly_3view_sheet(dv, inp, res, lay, date_str, designer):
-    """Whole-aircraft 3-view as clean BLACK line art (replaces blue silhouette)."""
-    from .solid import _FUS_STATIONS, TAIL_TAPER
-    fig = _sheet("TILTROTOR - 3-VIEW ASSEMBLY (black line)   [mm]")
-    _, area0, _ = _wings(dv, inp.n_wings)[0]
-    Cr, Ct = [c * MM for c in _trapezoid_chords(area0, dv.span_m, dv.taper)]
+def _solid_hulls(part, ix, iy):
+    """Per-solid convex-hull outline of a part in the (ix,iy) projection plane.
+
+    Uses the REAL solid's vertices (build123d), so every line is a true outline
+    of the 3D model — the drawing cannot silently disagree with the CAD/STL. All
+    the aircraft's bodies are convex (fuselage, wing, blades, stabs), so the hull
+    equals the exact silhouette; the aileron/elevator/rudder are separate solids
+    and draw as their own outlines."""
+    from scipy.spatial import ConvexHull
+    out = []
+    for s in part.solids():
+        vv = np.array([(v.X, v.Y, v.Z) for v in s.vertices()])
+        if len(vv) < 3:
+            continue
+        p = vv[:, [ix, iy]]
+        if np.ptp(p[:, 0]) < 1e-6 or np.ptp(p[:, 1]) < 1e-6:
+            continue
+        try:
+            poly = p[ConvexHull(p).vertices]
+            out.append(np.vstack([poly, poly[:1]]))
+        except Exception:
+            pass
+    return out
+
+
+_CTRL_PARTS = {"aileron_R", "aileron_L", "elevator", "rudder"}
+_LW_BY_PART = {"wing": 1.5, "fuselage": 1.5, "tail": 1.4, "wing_front": 1.5,
+               "wing_rear": 1.5, "booms": 1.0, "tail_boom": 1.0}
+
+
+def assembly_3view_sheet(dv, inp, res, lay, date_str, designer, parts=None):
+    """Whole-aircraft 3-view PROJECTED FROM THE ACTUAL SOLID + exact dimension table.
+
+    Each line is a convex-hull outline of a real 3D body (not an independent
+    sketch), so the drawing is guaranteed to match the STEP/STL model. Control
+    surfaces are drawn in red. A numeric table gives every key dimension for
+    re-drawing in Fusion."""
+    from . import solid as _solid
+    fig = _sheet("TILTROTOR - 3-VIEW (projected from actual solid; "
+                 "black=structure, red=control surfaces)   [mm]")
+    if parts is None:
+        parts = _solid.build_parts(dv, inp, res, lay)
+
+    def draw(ax, ix, iy):
+        for nm, p in parts.items():
+            col = RED if nm in _CTRL_PARTS else BLACK
+            lw = _LW_BY_PART.get(nm, 0.9)
+            for poly in _solid_hulls(p, ix, iy):
+                ax.plot(poly[:, 0], poly[:, 1], "-", color=col, lw=lw,
+                        solid_capstyle="round")
+
+    Cr, Ct = [c * MM for c in _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)]
     b2 = dv.span_m / 2 * MM
-    sx = b2 * np.tan(np.radians(dv.sweep_deg))
+    b = dv.span_m * MM
     L, W, H = lay.fus_len_mm, lay.fus_width_mm, lay.fus_height_mm
-    fx0 = lay.x_cg_mm - L / 2
-    fx = np.array([fx0 + f * L for f, _, _ in _FUS_STATIONS])
-    wy = np.array([ws * W / 2 for _, ws, _ in _FUS_STATIONS])
-    hz = np.array([hs * H / 2 for _, _, hs in _FUS_STATIONS])
-    xs = sorted({x for x, _ in lay.rotors_xy_mm}); by = lay.boom_y_mm; R = lay.rotor_radius_mm
+    xs = sorted({x for x, _ in lay.rotors_xy_mm})
+    by, R = lay.boom_y_mm, lay.rotor_radius_mm
     t = lay.tail
-    if t is not None:
-        chr_ = 2 * t.c_h_mm / (1 + TAIL_TAPER); cht = TAIL_TAPER * chr_; hsw = 0.25 * (chr_ - cht)
-        tb2 = t.b_h_mm / 2; tx = lay.tail_x_ac_mm - 0.25 * chr_
-        cvr = 2 * t.c_v_mm / (1 + TAIL_TAPER); cvt = TAIL_TAPER * cvr; vsw = 0.25 * (cvr - cvt)
-        hv = t.b_v_mm; vx = lay.tail_x_ac_mm - 0.25 * cvr
-    th = np.linspace(0, 2 * np.pi, 44)
+    hv = t.b_v_mm if t else 0.0
+    bh = t.b_h_mm if t else 0.0
+    x_nose = xs[0] - R
+    x_tail = lay.x_cg_mm + lay.total_length_mm / 2
+    Ltot = lay.total_length_mm
+    th = np.linspace(0, 2 * np.pi, 60)
 
-    # ---- TOP: screen x = Y(lateral), y = -X(aft) ----
-    ax = fig.add_axes([0.04, 0.46, 0.56, 0.46])
-    _bl(ax, [-b2, 0, b2, b2, 0, -b2, -b2], [-sx, 0, -sx, -sx - Ct, -Cr, -sx - Ct, -sx])
-    _bl(ax, np.concatenate([wy, -wy[::-1]]), -np.concatenate([fx, fx[::-1]]))
-    for s in (1, -1):
-        _bl(ax, [s*by-11, s*by+11, s*by+11, s*by-11, s*by-11],
-            [-(xs[0]-R), -(xs[0]-R), -(xs[1]+R), -(xs[1]+R), -(xs[0]-R)], lw=0.8)
-        for x in xs:
-            _bl(ax, s*by + R*np.cos(th), -x + R*np.sin(th), lw=0.8)
-    if t is not None:
-        _bl(ax, [0, 0], [-(fx0 + L - 30), -tx], lw=0.9)   # tail boom (connects to fuselage)
-        _bl(ax, [-tb2, 0, tb2, tb2, 0, -tb2, -tb2],
-            [-(tx+hsw), -tx, -(tx+hsw), -(tx+hsw+cht), -(tx+chr_), -(tx+hsw+cht), -(tx+hsw)], lw=1.0)
-        _bl(ax, [0, 0], [-vx, -(vx+cvr)], lw=1.2)     # V-stab edge-on
-    _dim_h(ax, -b2, b2, 0.22 * Cr, f"span={2*b2:.0f}", tside=1)
-    ax.set_title("TOP", loc="center", fontsize=10, fontweight="bold")
-    ax.set_aspect("equal"); ax.axis("off")
+    # ---- TOP (screen x = X aft, y = Y span); nose at left ----
+    axT = fig.add_axes([0.03, 0.45, 0.60, 0.47])
+    for x in xs:                                   # faint rotor-disc swept-area refs
+        for s in (1, -1):
+            axT.plot(x + R * np.cos(th), s * by + R * np.sin(th),
+                     color="0.65", lw=0.5, ls=":")
+    draw(axT, 0, 1)
+    _dim_v(axT, -b2, b2, x_nose - 45, f"span={b:.0f}", tside=-1)
+    _dim_h(axT, xs[0], xs[1], by + R + 45, f"rotor long.={xs[1]-xs[0]:.0f}", tside=1)
+    _dim_v(axT, by, -by, x_tail + 35, f"rotor lat.={2*by:.0f}", tside=1)
+    axT.set_title("TOP", fontsize=10, fontweight="bold")
+    axT.set_aspect("equal"); axT.axis("off")
 
-    # ---- FRONT: screen x = Y, y = Z ----
-    ax2 = fig.add_axes([0.62, 0.60, 0.34, 0.30])
-    _bl(ax2, np.concatenate([wy, -wy[::-1]]), np.concatenate([hz, -hz[::-1]]))  # fus ellipse-ish
-    _bl(ax2, [-b2, b2], [0, 0], lw=1.2)               # wing span line
-    for s in (1, -1):
-        _bl(ax2, [s*by-R, s*by+R], [0, 0], lw=0.8)     # rotor discs edge-on
-    if t is not None:
-        _bl(ax2, [-tb2, tb2], [0, 0], lw=0.9)
-        _bl(ax2, [0, 0], [0, hv], lw=1.2)              # V-stab
-    _dim_v(ax2, -H/2, H/2 if t is None else hv, b2 + 0.12 * b2, f"H={H if t is None else hv:.0f}", tside=1)
-    ax2.set_title("FRONT", loc="center", fontsize=10, fontweight="bold")
-    ax2.set_aspect("equal"); ax2.axis("off")
+    # ---- FRONT (screen x = Y span, y = Z height) ----
+    axF = fig.add_axes([0.65, 0.60, 0.33, 0.31])
+    draw(axF, 1, 2)
+    _dim_h(axF, -b2, b2, -H - 35, f"span={b:.0f}", tside=-1)
+    if t:
+        _dim_v(axF, 0, hv, b2 + 45, f"V-tail h={hv:.0f}", tside=1)
+    axF.set_title("FRONT", fontsize=10, fontweight="bold")
+    axF.set_aspect("equal"); axF.axis("off")
 
-    # ---- SIDE: screen x = X(aft), y = Z ----
-    ax3 = fig.add_axes([0.04, 0.10, 0.56, 0.30])
-    _bl(ax3, np.concatenate([fx, fx[::-1]]), np.concatenate([hz, -hz[::-1]]))  # fus side
-    _bl(ax3, [0, Cr], [0, 0], lw=1.0)                  # wing chord edge-on
-    _bl(ax3, [xs[0]-R, xs[1]+R], [0, 0], lw=0.8)       # motor boom line
-    if t is not None:
-        _bl(ax3, [fx0 + L - 30, tx], [0, 0], lw=0.9)   # tail boom
-    if t is not None:
-        _bl(ax3, [vx, vx+cvr, vsw+vx+cvt, vx+vsw, vx], [0, 0, hv, hv, 0], lw=1.0)  # V-stab
-        _bl(ax3, [tx, tx+chr_], [0, 0], lw=0.9)        # H-stab edge-on
-    _dim_h(ax3, 0, xs[1]+R, -H, f"length={xs[1]+R:.0f}", tside=-1)
-    ax3.set_title("SIDE", loc="center", fontsize=10, fontweight="bold")
-    ax3.set_aspect("equal"); ax3.axis("off")
+    # ---- SIDE (screen x = X aft, y = Z height) ----
+    axS = fig.add_axes([0.03, 0.07, 0.60, 0.30])
+    draw(axS, 0, 2)
+    _dim_h(axS, x_nose, x_tail, -H - 28, f"length={Ltot:.0f}", tside=-1)
+    _dim_h(axS, lay.x_cg_mm - L / 2, lay.x_cg_mm + L / 2, H + 22,
+           f"fuselage L={L:.0f}", tside=1)
+    axS.set_title("SIDE", fontsize=10, fontweight="bold")
+    axS.set_aspect("equal"); axS.axis("off")
+
+    # ---- exact dimension table (the numbers you type into Fusion) ----
+    rows = [["Wing span b", f"{b:.0f}"], ["Root chord Cr", f"{Cr:.1f}"],
+            ["Tip chord Ct", f"{Ct:.1f}"], ["Sweep (LE)", f"{dv.sweep_deg:.1f} deg"],
+            ["Fuselage L x W x H", f"{L:.0f} x {W:.0f} x {H:.0f}"],
+            ["Rotor diameter", f"{2*R:.0f}"],
+            ["Rotor long. / lat.", f"{xs[1]-xs[0]:.0f} / {2*by:.0f}"],
+            ["Boom length", f"{lay.boom_len_mm:.0f}"]]
+    if t:
+        rows += [["H-stab span", f"{bh:.0f}"], ["V-stab height", f"{hv:.0f}"],
+                 ["Tail arm", f"{t.arm_mm:.0f}"], ["Overall length", f"{Ltot:.0f}"]]
+    axtab = fig.add_axes([0.65, 0.25, 0.33, 0.30]); axtab.axis("off")
+    axtab.set_title("EXACT DIMENSIONS (for Fusion)  [mm]", fontsize=9, loc="left")
+    tb = axtab.table(cellText=rows, colLabels=["dimension", "mm"],
+                     cellLoc="left", loc="center")
+    tb.auto_set_font_size(False); tb.set_fontsize(8.0); tb.scale(1, 1.12)
 
     _title_block(fig, dv, inp, res, date_str, designer)
     return fig

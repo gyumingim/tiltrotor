@@ -151,6 +151,27 @@ def sizing_figure(sz) -> go.Figure:
     return fig
 
 
+def solid_figure(tris) -> go.Figure:
+    """Clean opaque solid preview (the real OML) — no aero-mesh overlay, so it
+    reads as an actual aircraft instead of the busy loading+body double-image."""
+    t = tris / 1000.0                              # mm -> m
+    v = t.reshape(-1, 3)
+    n = len(t)
+    fig = go.Figure(go.Mesh3d(
+        x=v[:, 0], y=v[:, 1], z=v[:, 2],
+        i=3 * np.arange(n), j=3 * np.arange(n) + 1, k=3 * np.arange(n) + 2,
+        color="#9fb3c8", opacity=1.0, flatshading=True, hoverinfo="skip",
+        showscale=False,
+        lighting=dict(ambient=0.55, diffuse=0.85, specular=0.2, roughness=0.5),
+        lightposition=dict(x=-1200, y=-1000, z=2500)))
+    fig.update_layout(scene=dict(
+        aspectmode="data",
+        xaxis=dict(visible=False), yaxis=dict(visible=False), zaxis=dict(visible=False),
+        camera=dict(eye=dict(x=-1.5, y=-1.4, z=0.85))),
+        height=560, margin=dict(l=0, r=0, t=10, b=0))
+    return fig
+
+
 def vlm_mesh_figure(mesh, body_tris=None) -> go.Figure:
     fig = go.Figure()
     if body_tris is not None:                      # full aircraft body (grey)
@@ -280,19 +301,32 @@ if "best" in st.session_state:
         gg[1].caption("호버선이 순항·상승보다 위 → **호버가 출력을 결정**(VTOL 특성). "
                       "설계점(★)은 실속한계에서 가장 작은 날개.")
 
+        st.subheader("🛩️ 3D 형상 미리보기 (실제 솔리드 — 로터·꼬리 포함)")
+        if st.button("3D 형상 생성 (불투명 솔리드, ~3초)", use_container_width=True):
+            with st.spinner("솔리드 조립 중..."):
+                comp = solid.build_solid(d, inp, r)
+                st.session_state["solidtris"] = export._stl_triangles(solid.export_stl_bytes(comp))
+        if "solidtris" in st.session_state:
+            st.plotly_chart(solid_figure(st.session_state["solidtris"]),
+                            use_container_width=True)
+            st.caption("실제 출력될 형상 그대로(불투명). 하중 색칠 없이 **형상만** 깔끔하게 — "
+                       "쿼드 로터(호버 자세)·동체·날개·미익·연결 붐이 하나의 정합된 기체.")
+
         st.subheader("🌊 전기체 풀 메쉬 (VLM 압력/하중 분포 — CFD 아님)")
-        if st.button("풀 메쉬 해석 실행 (VLM 하중 + 전체 몸체, ~3초)", use_container_width=True):
+        if st.button("풀 메쉬 해석 실행 (VLM 하중, ~3초)", use_container_width=True):
             with st.spinner("전기체를 패널로 나눠 포텐셜류 방정식 푸는 중..."):
                 st.session_state["vlmmesh"] = panelviz.compute_vlm_mesh(d, inp)
                 comp = solid.build_solid(d, inp, r)
                 st.session_state["bodytris"] = export._stl_triangles(solid.export_stl_bytes(comp))
         if "vlmmesh" in st.session_state:
+            show_body = st.checkbox("동체 형상 겹쳐 보기 (반투명)", value=False,
+                                    help="공력 하중만 깔끔히 보려면 끄세요. 형상은 위 '3D 형상' 뷰가 선명합니다.")
             st.plotly_chart(vlm_mesh_figure(st.session_state["vlmmesh"],
-                                            st.session_state.get("bodytris")),
+                                            st.session_state.get("bodytris") if show_body else None),
                             use_container_width=True)
-            st.caption("**회색 = 전체 몸체(STL 형상), 색칠 = 날개/꼬리 국부하중(VLM).** "
-                       "빨강=고하중, 파랑=저하중. VLM은 양력면만 하중 계산(동체는 하중 없음). "
-                       "**공식(포텐셜류) 기반, CFD 아님.** 점성·박리·후류는 못 봄(그건 CFD).")
+            st.caption("색칠 = 날개/꼬리 **국부하중**(VLM): 빨강=고하중, 파랑=저하중. 양력면만 계산. "
+                       "**공식(포텐셜류) 기반, CFD 아님.** 점성·박리·후류는 못 봄(그건 CFD). "
+                       "형상 겹침은 얇은 패널면과 두꺼운 솔리드라 어긋나 보이는 게 정상 → 기본 끔.")
 
         st.subheader("🛩️ 기체 배치 (패키징·CG 규칙)")
         lay = compute_layout(d, inp, r)

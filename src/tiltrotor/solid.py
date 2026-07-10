@@ -151,7 +151,7 @@ def _rotors(lay: Layout, blades: int = 2):
     (not printed) — like the motors."""
     R = lay.rotor_radius_mm
     z = 24.0                                   # just above the 34 mm motor can
-    root_w, tip_w, thick = 34.0, 16.0, 5.0
+    root_w, tip_w, thick = 44.0, 24.0, 8.0     # readable blade planform
     out = []
     for (x, y) in lay.rotors_xy_mm:
         out.append(bd.Pos(x, y, z) * bd.Cylinder(radius=11, height=18))   # spinner
