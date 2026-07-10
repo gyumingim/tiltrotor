@@ -17,7 +17,6 @@ import matplotlib
 matplotlib.use("Agg")  # headless: no display needed inside Streamlit/server
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle
-from matplotlib.collections import PolyCollection
 from matplotlib.backends.backend_pdf import PdfPages
 import numpy as np
 import aerosandbox as asb
@@ -411,73 +410,6 @@ def _stl_triangles(stl_bytes: bytes) -> np.ndarray:
         vals = struct.unpack("<12f", stl_bytes[off:off + 48]); off += 50
         tris[i] = np.array(vals[3:12]).reshape(3, 3)
     return tris
-
-
-def _silhouette(ax, tris, ix, iy, sx=1, sy=1, title=""):
-    """Shaded orthographic view (depth-sorted, normal-lit) -> CAD-like look.
-
-    Returns the (xmin, xmax, ymin, ymax) data extent so the caller can add
-    dimension lines around the view.
-    """
-    v = tris.astype(float)
-    nrm = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
-    ln = np.linalg.norm(nrm, axis=1, keepdims=True); ln[ln == 0] = 1
-    nrm = nrm / ln
-    light = np.array([0.3, 0.4, 0.85]); light = light / np.linalg.norm(light)
-    shade = 0.55 + 0.45 * np.abs(nrm @ light)
-    colors = np.clip(shade[:, None] * np.array([0.60, 0.73, 0.90]), 0, 1)
-    depth_axis = ({0, 1, 2} - {ix, iy}).pop()
-    order = np.argsort(v[:, :, depth_axis].mean(axis=1))  # far -> near
-    polys = v[:, :, [ix, iy]].copy()
-    polys[:, :, 0] *= sx; polys[:, :, 1] *= sy
-    ax.add_collection(PolyCollection(polys[order], facecolors=colors[order],
-                                     edgecolors="none"))
-    xs, ys = polys[:, :, 0], polys[:, :, 1]
-    x0, x1, y0, y1 = float(xs.min()), float(xs.max()), float(ys.min()), float(ys.max())
-    mx, my = 0.22 * (x1 - x0), 0.22 * (y1 - y0)
-    ax.set_xlim(x0 - mx, x1 + mx); ax.set_ylim(y0 - my, y1 + my)
-    ax.set_aspect("equal"); ax.axis("off")
-    ax.set_title(title, fontsize=9, fontweight="bold", pad=6)
-    return x0, x1, y0, y1
-
-
-def _build_threeview_sheet(dv, inp, res, date_str, designer, stl_bytes):
-    """Sheet: shaded 3-view engineering drawing with overall dimensions."""
-    tris = _stl_triangles(stl_bytes)
-    p = tris.reshape(-1, 3)
-    L, W, H = (float(np.ptp(p[:, i])) for i in range(3))  # X aft, Y span, Z up
-    fig = plt.figure(figsize=(11.7, 8.3))
-    fig.suptitle("TILTROTOR — 3-VIEW ENGINEERING DRAWING   [mm]",
-                 fontsize=13, fontweight="bold")
-
-    # TOP: span (horizontal) x length (vertical)
-    ax = fig.add_axes([0.05, 0.50, 0.55, 0.40])
-    x0, x1, y0, y1 = _silhouette(ax, tris, 1, 0, 1, -1, "TOP")
-    _dim_h(ax, x0, x1, y1 + 0.12 * (y1 - y0), f"span {W:.0f}", ext_to=y1, tside=1)
-    _dim_v(ax, y0, y1, x1 + 0.10 * (x1 - x0), f"L {L:.0f}", tside=1)
-
-    # FRONT: span x height
-    ax = fig.add_axes([0.63, 0.50, 0.33, 0.40])
-    x0, x1, y0, y1 = _silhouette(ax, tris, 1, 2, 1, 1, "FRONT")
-    _dim_h(ax, x0, x1, y1 + 0.14 * (y1 - y0), f"span {W:.0f}", ext_to=y1, tside=1)
-    _dim_v(ax, y0, y1, x1 + 0.12 * (x1 - x0), f"H {H:.0f}", tside=1)
-
-    # SIDE: length x height
-    ax = fig.add_axes([0.05, 0.13, 0.55, 0.32])
-    x0, x1, y0, y1 = _silhouette(ax, tris, 0, 2, -1, 1, "SIDE")
-    _dim_h(ax, x0, x1, y1 + 0.16 * (y1 - y0), f"length {L:.0f}", ext_to=y1, tside=1)
-    _dim_v(ax, y0, y1, x1 + 0.10 * (x1 - x0), f"H {H:.0f}", tside=1)
-
-    ax_t = fig.add_axes([0.66, 0.30, 0.30, 0.14]); ax_t.axis("off")
-    ax_t.set_title("Overall envelope", loc="left", fontsize=10)
-    ax_t.table(cellText=[["Length", f"{L:.0f} mm"], ["Span", f"{W:.0f} mm"],
-                         ["Height", f"{H:.0f} mm"]], loc="center", cellLoc="left"
-               ).scale(1, 1.4)
-    _title_block(fig, dv, inp, res, date_str, designer)
-    fig.text(0.05, 0.02, "Shaded views projected from the STEP/STL solid. Import the STEP "
-             "into Fusion (Drawing) for a fully dimensioned/toleranced production drawing.",
-             fontsize=6.5, color="#555")
-    return fig
 
 
 def _build_struct_bom_sheet(dv, inp, res, date_str, designer):
