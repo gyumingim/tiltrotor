@@ -15,7 +15,7 @@ import build123d as bd
 from .solid import build_parts, export_stl_bytes
 
 DEFAULT_BED_MM = 250.0
-_BOUGHT = {"motors", "rotors", "gear_leg"}    # not printed — off-the-shelf
+_BOUGHT = {"motors", "rotors", "gear_leg", "spar"}   # not printed — off-the-shelf
 
 
 def _individual_solids(name: str, shape):

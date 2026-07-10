@@ -115,10 +115,10 @@ class DesignInputs:
     battery_c_rating: float = 25.0        # available continuous C-rating of the pack
     battery_peak_factor: float = 1.5     # takeoff/gust burst current vs steady hover
     landing_gear: bool = False            # off by default (make your own gear)
-    # No carbon holes at all by default: wing exports solid. You add every carbon
-    # member (spar, booms, tail boom) yourself. Turn ON only if you want a pre-cut
-    # blind spar channel.
-    wing_spar_channel: bool = False
+    # Blind spar channel + a separate carbon spar rod body. Default ON; the channel
+    # is capped at the tips so nothing shows outside, and every part is a separate
+    # STEP body you can keep/hide/delete in Fusion. OFF = solid wing, no channel.
+    wing_spar_channel: bool = True
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
 
 

@@ -59,10 +59,29 @@ def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float, spar_channel: boo
     wing = _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
     if not spar_channel:
         return wing                       # solid wing (drill the spar channel yourself)
-    # BLIND spanwise spar channel at 30% root chord: stops SPAR_TIP_INSET_MM short of
-    # each tip so the carbon rod is fully buried (nothing shows on the outside).
+    return _wing_with_channel(dv, wing, area_m2, x_le_root_mm)
+
+
+def _spar_channel_geom(dv: DesignVars, area_m2: float, x_le_root_mm: float):
+    """(x at 30% root chord, blind channel length) for the spanwise carbon spar."""
+    c_root = _trapezoid_chords(area_m2, dv.span_m, dv.taper)[0] * MM
+    half = dv.span_m / 2 * MM
     x_spar = x_le_root_mm + 0.30 * c_root
     ch_len = max(2 * (half - SPAR_TIP_INSET_MM), 10.0)
+    return x_spar, ch_len
+
+
+def _spar_rod(dv: DesignVars, area_m2: float, x_le_root_mm: float):
+    """The carbon spar rod itself, as a SEPARATE body (fits inside the wing channel)."""
+    x_spar, ch_len = _spar_channel_geom(dv, area_m2, x_le_root_mm)
+    return (bd.Pos(x_spar, 0, 0) * bd.Rot(90, 0, 0)
+            * bd.Cylinder(radius=SPAR_TUBE_DIAMETER_MM / 2 - 0.15, height=ch_len))
+
+
+def _wing_with_channel(dv: DesignVars, wing, area_m2: float, x_le_root_mm: float):
+    # BLIND spanwise spar channel at 30% root chord: stops SPAR_TIP_INSET_MM short of
+    # each tip so the carbon rod is fully buried (nothing shows on the outside).
+    x_spar, ch_len = _spar_channel_geom(dv, area_m2, x_le_root_mm)
     spar = (bd.Pos(x_spar, 0, 0) * bd.Rot(90, 0, 0)
             * bd.Cylinder(radius=SPAR_TUBE_DIAMETER_MM / 2, height=ch_len))
     try:
@@ -343,10 +362,11 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     if lay is None:
         lay = compute_layout(dv, inp, res)
     fillet_r = 0.08 * _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
-    # No carbon members or motors are modelled: you add your own carbon spar, booms
-    # (with motors + props) and tail boom. This exports the printed airframe only.
-    parts = {"fuselage": _fuselage(lay, fillet_r)}
-    if getattr(inp, "landing_gear", True):
+    # Full model, every element as its OWN body so STEP imports them separately
+    # (Fusion can hide/delete any of them): printed airframe + carbon members + props.
+    parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
+             "motors": _motor_cans(lay), "rotors": _rotors(lay, inp.rotor_blades)}
+    if getattr(inp, "landing_gear", False):
         gm, gl = _landing_gear(lay)
         parts["gear_mount"], parts["gear_leg"] = gm, gl
     sc = inp.wing_spar_channel
@@ -359,6 +379,8 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
             parts["wing"] = wing - boxes[0] - boxes[1]
         except Exception:
             parts["wing"] = wing                      # keep wing whole if the cut fails
+        if sc:
+            parts["spar"] = _spar_rod(dv, dv.wing_area_m2, 0.0)   # carbon rod (separate)
         fair = _wing_root_fairings(dv, lay)           # blend wing into fuselage (fillet)
         if fair is not None:
             parts["fairing"] = fair
