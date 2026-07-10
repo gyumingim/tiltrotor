@@ -26,8 +26,9 @@ python -m venv .venv
 ```
 최적화부터 산출물까지 `outputs/`에 한 번에 생성 — 트리거 클릭 불필요:
 `tiltrotor.step` · `tiltrotor.stl` · `design_full.pdf` · `part_drawings.pdf` · `BOM.csv` ·
-`ardupilot.param` · `SUMMARY.txt`(전 비행적합성·B+C1~C6 분석) · `viewer.html`(오프라인 3D 뷰어) ·
-`pareto.csv`(thorough).
+`ardupilot.param` · **`substantiation.pdf`**(요구컴플라이언스+MS표+검증상태 V&V, GO/NO-GO) ·
+`analysis_report.pdf`(전이·돌풍 차트) · `SUMMARY.txt`(전 분석 요약) ·
+`viewer.html`(오프라인 3D 뷰어) · `pareto.csv`(thorough).
 더블클릭 → `outputs/viewer.html`이 브라우저에서 3D로 열립니다(회전/줌/이동, 완전 오프라인).
 
 ### ② 웹 대시보드 (대화형)
@@ -50,9 +51,14 @@ python -m venv .venv
 | **공력** | VLM + NeuralFoil(항력마진 보정), 항력 극선 |
 | **에어포일 형상opt** | **adjoint**(CasADi 역모드)+NeuralFoil로 Kulfan(CST) 형상을 설계 CL·Re서 CD 최소화(크로스체크) |
 | **추진** | 모멘텀+FM 호버, **반경적분 BEMT**(bemt.py: Prandtl 팁손실, 이상 Betz vs 선형 블레이드, 실프롭 DB) |
-| **구조** | 스파 빔모델(굽힘·**비틀림**·안전율·처짐) + **FEM 크로스체크**(fem.py: 테이퍼 EI Euler-Bernoulli) |
+| **3D 공력 V&V** | **MachUpX 비선형 양력선**(machupx_analysis.py)으로 VLM과 날개 L/D 브래킷 — 2번째 독립 3D 방법 |
+| **실측 CFD** | **SU2 RANS 로컬 구동**(cfd/): 2D 에어포일(NACA0012 <1% 검증)·축대칭 동체. 3D는 SimScale 경로(oml.stl 준비). drag_margin 캘리브레이션 |
+| **구조** | 스파 빔모델(굽힘·**비틀림**·안전율·처짐) + **FEM 크로스체크**(fem.py) + **하중케이스 MS표**(loadcases.py: +3.5g·돌풍·-1.5g 극한여유) |
+| **공탄성** | **발산속도·플러터**(전형단면 p-법)·**고유진동수**(aeroelasticity.py) — 군용 필수, FAR23.629 클리어 |
 | **돌풍** | **Pratt 이산돌풍**(FAR-23)+**1-cosine 시간응답**(gust.py) — 하중배수·견디는 최대돌풍 |
+| **고장/이중화** | **단일 모터-아웃 생존성**(failure_modes.py: 호버 N-1·OEI 순항·복구경로) |
 | **안정성** | 꼬리 자동 사이징(목표 정적여유) + **동적 안정성**(AVL: 피치/요/롤/나선/phugoid) |
+| **전기** | **배선 사이징**(electrical.py: 전류→AWG·커넥터·ESC·퓨즈) |
 | **배치** | 동체·붐·로터·꼬리 위치(패키징·CG 규칙) |
 | **3D/도면** | build123d 솔리드 → **STEP/STL** + **오프라인 3D 뷰어**(viewer.html), 4시트 치수 PDF(날개·GA·3면도·구조/BOM) |
 | **BOM** | 부품표 + 모터 **KV/프롭** 매칭 |
@@ -79,16 +85,23 @@ src/tiltrotor/
   flightdynamics   6-DOF 관성텐서 + 비행모드
   bemt             반경적분 BEMT + 실프롭 DB
   gust             돌풍 응답(Pratt + 1-cosine 시간응답)
+  aeroelasticity   발산·플러터·고유진동 (군용 공탄성 클리어)
+  loadcases        하중케이스 엔벨로프 + 극한 안전여유(MS) 표
+  failure_modes    단일 모터-아웃 생존성 (호버 N-1·OEI)
+  electrical       배선 사이징(전류→AWG·커넥터·ESC·퓨즈)
+  machupx_analysis MachUpX 비선형 양력선 3D 크로스체크
+  substantiation   V&V 설계입증 리포트(요구·MS·검증상태 → GO/NO-GO)
   cfd              CFD 브리지(레시피 + drag_margin 캘리브레이션)
   solid            build123d 3D 솔리드 → STEP/STL
   export           치수 PDF(4시트)
   bom              부품표 + 모터/프롭 매칭
   ardupilot        ArduPilot 파라미터
   verify           실제 XFOIL/AVL 재검증 + 동적 안정성
+cfd/                 SU2 실측 RANS 로컬 구동(메시생성·러너·결과)
 app/dashboard.py     Streamlit 웹 UI
 validation/          실제 데이터 대조 (validate.py)
 docs/                로드맵·CFD 조사·유사프로젝트·개선점·검증
-tests/test_smoke.py  회귀 테스트 (35종)
+tests/test_smoke.py  회귀 테스트 (43종)
 ```
 
 ---
@@ -115,6 +128,6 @@ tests/test_smoke.py  회귀 테스트 (35종)
 ## 테스트
 
 ```bash
-.venv/Scripts/python.exe tests/test_smoke.py     # 35종
+.venv/Scripts/python.exe tests/test_smoke.py     # 43종
 .venv/Scripts/python.exe validation/validate.py  # 실데이터 대조
 ```
