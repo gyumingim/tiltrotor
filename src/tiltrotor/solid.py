@@ -51,11 +51,13 @@ def _lofted_surface(airfoil: str, c_root: float, c_tip: float, half_span: float,
 SPAR_TUBE_DIAMETER_MM = 8.0   # spanwise carbon-rod channel (aligns/joins printed segments)
 
 
-def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float):
+def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float, spar_channel: bool = True):
     c_root, c_tip = [c * MM for c in _trapezoid_chords(area_m2, dv.span_m, dv.taper)]
     half = dv.span_m / 2 * MM
     sweep_off = half * math.tan(math.radians(dv.sweep_deg))
     wing = _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
+    if not spar_channel:
+        return wing                       # solid wing (drill the spar channel yourself)
     # spanwise spar-tube channel at 30% root chord (carbon rod threads through segments)
     x_spar = x_le_root_mm + 0.30 * c_root
     spar = (bd.Pos(x_spar, 0, 0) * bd.Rot(90, 0, 0)
@@ -225,8 +227,9 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     fillet_r = 0.08 * _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
     parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
              "motors": _motor_cans(lay), "rotors": _rotors(lay, inp.rotor_blades)}
+    sc = inp.wing_spar_channel
     if inp.n_wings == 1:
-        wing = _wing(dv, dv.wing_area_m2, 0.0)
+        wing = _wing(dv, dv.wing_area_m2, 0.0, spar_channel=sc)
         boxes = _aileron_boxes(dv)                    # cut ailerons as movable parts
         try:
             parts["aileron_R"] = wing & boxes[0]
@@ -237,8 +240,8 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     else:
         half_area = dv.wing_area_m2 / 2
         c_r = _trapezoid_chords(half_area, dv.span_m, dv.taper)[0] * MM
-        parts["wing_front"] = _wing(dv, half_area, 0.0)
-        parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r)
+        parts["wing_front"] = _wing(dv, half_area, 0.0, spar_channel=sc)
+        parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r, spar_channel=sc)
     tail = _tail(dv, inp, lay)
     if tail is not None:
         parts["tail_boom"] = _tail_boom(lay)

@@ -76,6 +76,9 @@ with st.sidebar:
         infill = st.number_input("채움 비율 (%)", 0.0, 100.0, 5.0, 1.0) / 100.0
         bed_mm = st.number_input("프린트 베드 크기 (mm)", 100.0, 400.0, 250.0, 10.0,
                                  help="이 크기를 넘는 부품은 STL이 자동 분할됩니다.")
+        spar_channel = st.checkbox("날개 카본스파 통로 자동 천공", value=True,
+                                   help="끄면 날개가 솔리드로 출력됩니다(직접 천공). "
+                                        "카본 로드는 BOM에 그대로 있고 위치는 도면에 표시됩니다.")
 
     budget = st.select_slider("탐색 강도", ["fast", "normal", "thorough"], value="fast",
                               format_func=lambda b: {"fast": "빠름 (~1-2분)", "normal": "보통 (~3-5분)",
@@ -95,7 +98,7 @@ def make_inputs() -> DesignInputs:
                               n_walls=int(n_walls), line_width_mm=line_w,
                               infill_fraction=infill),
         add_tail=add_tail, target_static_margin=target_sm,
-        structure_calibration=struct_cal,
+        structure_calibration=struct_cal, wing_spar_channel=spar_channel,
     )
 
 
