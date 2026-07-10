@@ -223,6 +223,18 @@ def test_hover_thrust_check_reports_peak():
     assert tw["ok"] == (tw["disk_loading_Nm2"] < MAX_DISK_LOADING)     # gate = hover
 
 
+def test_cfd_calibration():
+    """CFD-anchoring: feeding back the model's own CD reproduces the current margin."""
+    from tiltrotor.cfd import calibrate_drag_margin
+    inp = DesignInputs()
+    r = evaluate(DV, inp)
+    cd_model_now = r.cruise_CL / r.cruise_LD
+    cal = calibrate_drag_margin(cd_model_now, inp, r)     # feed our own CD back
+    assert abs(cal["drag_margin_calibrated"] - inp.drag_margin) < 1e-6
+    hi = calibrate_drag_margin(cd_model_now * 1.2, inp, r)  # CFD says 20% more drag
+    assert hi["drag_margin_calibrated"] > cal["drag_margin_calibrated"]
+
+
 def test_adjoint_wing_optimize():
     """Adjoint (exact-gradient) wing refinement converges fast to a no-worse drag."""
     from tiltrotor.optimize_adjoint import adjoint_wing_optimize

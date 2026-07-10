@@ -10,3 +10,4 @@ bin/
 
 # generated deliverables (run: python generate.py)
 outputs/
+cfd/
