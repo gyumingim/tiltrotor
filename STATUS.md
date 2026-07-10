@@ -40,9 +40,14 @@
 - [x] **C6. 다목적 파레토**(`pareto.py`): 가중치 심플렉스 스윕→검증된 DE 재사용→호버·순항·MTOW
       비지배집합. 각 점이 비행가능 설계. generate thorough서 pareto.csv 출력.
 - [x] **web-free 산출**(`generate.py`): `python generate.py`로 STEP/STL/PDF2종/BOM/param/SUMMARY/viewer.html
-      일괄생성(트리거 불필요). SUMMARY에 B+C1~C6 결과 전부 기입.
+      /analysis_report.pdf 일괄생성(트리거 불필요). SUMMARY에 B+C1~C6 결과 전부 기입.
 - [x] **오프라인 3D 뷰어**(`build_viewer.py`): STL→자기완결 WebGL2 viewer.html(더블클릭 회전/줌/이동).
-- 테스트 28→34종. B+C1~C6 각 모듈 테스트 추가.
+- [x] **비행동역학 분석 리포트**(`analysis_report.py`): 전이궤적(틸트·속도·추력·전력)+돌풍응답(하중배수
+      시간이력·엔벨로프) A4 4패널 PDF. 육안검사 통과.
+- [x] **하드닝 패스**: (1) 전체 파이프라인 end-to-end 클린(exit0, 8산출물) (2) SUMMARY에 B+C1~C6 통합확인
+      (3) 세션내 XFOIL 2D CFD 실행→NeuralFoil 2%내 일치(교차검증) (4) STL 3D렌더 육안검사(일관형상)
+      (5) **신규 7모듈 코드리뷰: 확정버그 0**(전 공식 문헌대조+수치검증) — rho float() 관례정리만 반영.
+- 테스트 28→36종. B+C1~C6+분석리포트 각 모듈 테스트 추가. 전 36종 통과.
 
 ### 최근 세션 (2026-07-10) — 검증·형상·아키텍처 강화
 - [x] **전이 코리도**(flight.transition_corridor): 속도별 추력벡터 T=hypot(W−L,D) 스윕으로
