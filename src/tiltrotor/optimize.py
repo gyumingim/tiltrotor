@@ -8,14 +8,17 @@ Pipeline (global -> local -> verify, the standard MDO shape):
   2. Objective = weighted sum of normalized hover power / cruise power / MTOW
      (UI weights set priority), MINUS a penalty for anything that makes the
      design un-buildable or un-flyable — so the winner is optimal AND flyable:
-       structure (SF>=1.5), CG balance, hover control margin, battery current,
-       and a feasible hover<->cruise TRANSITION corridor. All cheap (no AVL).
+       structure (SF>=1.6 at the worst of maneuver & gust load), CG balance,
+       hover control margin, battery current, a feasible hover<->cruise TRANSITION
+       corridor, and AEROELASTIC clearance (torsional divergence + flutter above
+       the flight envelope). All cheap (no AVL; flutter uses one eigenvalue, not
+       the full speed scan).
   3. VERIFY (outside this loop): XFOIL/AVL high-fidelity re-check, 6-DOF flight
-     modes, adjoint aero cross-check — confirm the optimum at higher fidelity.
+     modes, adjoint aero cross-check, full p-method flutter — confirm at higher fidelity.
 
-Because the flight-worthiness checks live in the objective, the winning design
-variables (and therefore the exported 3D model) are the mission-optimal ones
-that also actually fly.
+Because these checks live in the objective, the winning design variables (and
+therefore the exported 3D model) are the mission-optimal ones that also actually
+fly AND clear flutter/divergence — the physics actively CARVES the planform.
 """
 from __future__ import annotations
 
@@ -74,19 +77,30 @@ MIN_SAFETY_FACTOR = 1.6     # wing survives maneuver with POSITIVE ultimate marg
 # (1.5 = bare ultimate factor -> zero margin; 1.6 gives ~+7% for a military airframe)
 
 
+DIVE_FACTOR = 1.4              # V_dive ~ 1.4 * V_cruise
+FLUTTER_MARGIN = 1.15         # must clear 1.15 * V_dive (FAR 23.629)
+
+
 def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float:
-    """Fold the full CHEAP flight-worthiness set (no AVL) into the objective so the
-    optimum is not just aero/weight-optimal but actually buildable AND flyable:
-    structure, CG balance, hover control margin, hover/takeoff current, and — the
-    tiltrotor-defining one — a feasible hover<->cruise transition corridor.
-    (Dynamic-mode + XFOIL/AVL checks stay as a final high-fidelity verify: too slow
-    for the inner loop.)"""
+    """Fold the CHEAP flight-worthiness + AEROELASTIC set (no AVL) into the objective
+    so the optimum is not just aero/weight-optimal but actually buildable AND flyable
+    AND flutter/divergence-clear: structure (at the worst of maneuver & gust load),
+    CG balance, hover control margin, hover/takeoff current, hover<->cruise transition
+    corridor, and torsional divergence + flutter clearance. These actively CARVE the
+    planform — a design that can't clear flutter is pushed to a stiffer wing.
+    (Only the single-speed flutter eigenvalue is used here, not the full scan; the
+    detailed p-method + XFOIL/AVL stay as a final high-fidelity verify.)"""
     from .structures import compute_structures
     from .layout import compute_layout
     from .flight import (battery_power_check, hover_thrust_check,
                          transition_corridor)
+    from .gust import pratt_gust_load
+    from .aeroelasticity import is_aeroelastically_clear
     pen = 0.0
-    sf = compute_structures(dv, inp, res).safety_factor
+    # structure sized to the WORST of the +3.5g maneuver and the design gust load
+    gust_n = pratt_gust_load(dv, inp, res)["n_total"]
+    worst_n = max(3.5, gust_n)
+    sf = compute_structures(dv, inp, res, load_factor=worst_n).safety_factor
     if sf < MIN_SAFETY_FACTOR:
         pen += 5.0 * (MIN_SAFETY_FACTOR - sf)          # structural failure margin
     if inp.enforce_balance and not compute_layout(dv, inp, res).balance_ok:
@@ -97,6 +111,13 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float
         pen += 1.0                                     # pack cannot deliver the current
     if not transition_corridor(dv, inp, res)["corridor_exists"]:
         pen += 3.0                                     # cannot transition hover<->cruise
+    # aeroelastic clearance: divergence + flutter must exceed 1.15 * V_dive
+    v_req = FLUTTER_MARGIN * DIVE_FACTOR * inp.mission.cruise_speed_ms
+    ae = is_aeroelastically_clear(dv, inp, res, v_req)
+    if not ae["divergence_ok"]:
+        pen += 3.0                                     # torsional divergence too low
+    if not ae["flutter_ok"]:
+        pen += 3.0                                     # flutter inside the flight envelope
     return pen
 
 

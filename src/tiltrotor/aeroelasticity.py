@@ -126,6 +126,24 @@ def flutter_speed(dv, inp, res, v_max: float = 250.0, dv_step: float = 1.0) -> d
             "x_alpha_semichords": x_alpha}
 
 
+def is_aeroelastically_clear(dv, inp, res, v_req: float) -> dict:
+    """CHEAP constraint form for the optimizer inner loop: closed-form divergence +
+    flutter STABILITY at the single speed v_req (one 4x4 eigenvalue, not the full
+    speed scan). Enough to know whether both instabilities are above v_req."""
+    p = _wing_props(dv, inp, res)
+    e = (X_EA - X_AC) * p["c"]
+    q_div = (math.pi / 2) ** 2 * p["GJ"] / (p["c"] * A_SECTION * e * p["L"] ** 2) if e > 0 else 0.0
+    v_div = math.sqrt(2 * q_div / p["rho"]) if q_div > 0 else float("inf")
+    p["_wh"] = 1.875 ** 2 * math.sqrt(p["EI"] / (p["m_line"] * p["L"] ** 4))
+    p["_wa"] = (math.pi / (2 * p["L"])) * math.sqrt(p["GJ"] / p["I_theta"])
+    a = (X_EA - 0.5) * 2
+    x_alpha = (X_CG_SECTION - X_EA) * p["c"] / p["b"]
+    eig = np.linalg.eigvals(_flutter_state_matrix(v_req, p, a, x_alpha))
+    flutter_stable = bool(eig.real.max() < 1e-4)          # stable at the clearance speed
+    return {"v_divergence_ms": v_div, "divergence_ok": v_div >= v_req,
+            "flutter_ok": flutter_stable, "clear": (v_div >= v_req) and flutter_stable}
+
+
 def aeroelastic_summary(dv, inp, res, dive_factor: float = 1.4,
                         flutter_margin: float = 1.15) -> dict:
     """All aeroelastic limits + margins vs the required clearance speed.
