@@ -1,0 +1,150 @@
+"""6-DOF flight-dynamics modal analysis (fixed-wing / cruise mode).
+
+Static + dynamic stability tells you the aircraft won't diverge; this tells you
+HOW it flies — the natural oscillation modes an autopilot (and a pilot) actually
+feel. It builds the classic longitudinal and lateral-directional approximations
+from the REAL AVL stability derivatives plus an estimated inertia tensor, and
+reports each mode's frequency, damping and a handling-qualities verdict.
+
+Modes:
+  Longitudinal — short-period (fast pitch bob) and phugoid (slow speed/altitude).
+  Lateral      — roll subsidence, dutch roll (yaw-roll wobble), spiral.
+
+This is the standard conceptual dynamic-stability check (Nelson, "Flight
+Stability and Automatic Control"; Etkin, "Dynamics of Flight"). It is NOT a
+6-DOF time-marching simulator or the tilt-transition dynamics — those need the
+full nonlinear equations of motion. Cruise/airplane mode only.
+"""
+from __future__ import annotations
+
+import math
+
+from .config import DesignInputs, DesignVars
+from .mission import Result
+
+G = 9.81
+
+
+def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
+    """Estimate roll/pitch/yaw moments of inertia (kg*m^2) from component point
+    masses at their layout positions (about the CG). Conceptual: distributed wing
+    as a spanwise rod, rotors as point masses at the boom corners, everything else
+    lumped near the CG / tail."""
+    from . import propulsion, weights
+    mat, cal = inp.material, inp.structure_calibration
+    b = dv.span_m
+    MM = 1000.0
+    x_cg = lay.cg_actual_mm / MM                       # m, aft of wing LE
+
+    m_wing = weights.wing_mass_kg(dv, mat) * cal
+    m_tail = (weights.tail_mass_kg(lay.tail.S_h_m2 + lay.tail.S_v_m2) * cal) if lay.tail else 0.0
+    m_rotor = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors)
+    m_fus = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * cal
+    m_batt = res.battery_kg
+    m_pay = inp.mission.payload_kg
+    m_av = weights.AVIONICS_MASS_KG
+
+    # x positions (m, relative to CG); lateral/vertical offsets are small except wing+rotors
+    x_wing = 0.42 * dv.mean_chord_m - x_cg
+    x_tail = (lay.tail_x_ac_mm / MM - x_cg) if lay.tail else 0.0
+    x_batt = lay.battery_x_mm / MM - x_cg
+    y_rotor = lay.boom_y_mm / MM
+    rotor_x = [x / MM - x_cg for x, _ in lay.rotors_xy_mm]
+
+    # Ixx (roll): spanwise spread dominates -> wing as a rod (m b^2/12) + rotors at +-y
+    Ixx = m_wing * b ** 2 / 12 + m_rotor * y_rotor ** 2 + m_tail * (0.3 * b) ** 2 * 0.0
+    # Iyy (pitch): fore/aft spread -> tail arm, rotors fore/aft, battery offset
+    Iyy = (m_tail * x_tail ** 2 + (m_rotor / len(rotor_x)) * sum(x ** 2 for x in rotor_x)
+           + m_batt * x_batt ** 2 + m_wing * x_wing ** 2)
+    # Izz (yaw): fore/aft AND lateral spread (roughly Ixx + Iyy for a flat vehicle)
+    Izz = Iyy + m_rotor * y_rotor ** 2 + m_wing * b ** 2 / 12
+    # floors so a light lumped estimate never gives absurdly small inertia
+    m = res.mtow_kg
+    Ixx = max(Ixx, 0.02 * m * b ** 2)
+    Iyy = max(Iyy, 0.01 * m * dv.mean_chord_m ** 2 + 0.02 * m * (x_tail or 0.3) ** 2)
+    Izz = max(Izz, Ixx + Iyy * 0.5)
+    return {"Ixx": Ixx, "Iyy": Iyy, "Izz": Izz}
+
+
+def _mode(omega: float, zeta: float) -> dict:
+    """Package a 2nd-order oscillatory mode; period + a stability/damping verdict."""
+    stable = zeta > 0 and omega > 0
+    period = 2 * math.pi / omega if omega > 1e-9 else float("inf")
+    return {"omega_rad_s": omega, "zeta": zeta, "period_s": period,
+            "stable": bool(stable), "well_damped": bool(zeta >= 0.3)}
+
+
+def flight_modes(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
+    """Longitudinal + lateral-directional modes from REAL AVL derivatives + inertia.
+    Returns {"available": False} if the AVL binary is missing."""
+    from . import verify
+    from .layout import compute_layout
+    import aerosandbox as asb
+    if not verify.binaries_available():
+        return {"available": False}
+
+    lay = compute_layout(dv, inp, res)
+    I = inertia_tensor(dv, inp, res, lay)
+    Ixx, Iyy, Izz = I["Ixx"], I["Iyy"], I["Izz"]
+
+    m = res.mtow_kg
+    atmo = asb.Atmosphere(altitude=inp.mission.altitude_m)
+    rho = atmo.density()
+    V = inp.mission.cruise_speed_ms
+    q = 0.5 * rho * V * V
+    S, b, c = dv.wing_area_m2, dv.span_m, dv.mean_chord_m
+
+    ap = verify._full_airplane(dv, inp)
+    run = asb.AVL(airplane=ap, op_point=asb.OperatingPoint(atmosphere=atmo, velocity=V, alpha=3.0),
+                  avl_command=str(verify.AVL_CMD), timeout=60).run()
+    d = lambda k: float(run.get(k, 0.0))
+    CLa, Cma, Cmq = d("CLa"), d("Cma"), d("Cmq")
+    Clp, Clb, Clr = d("Clp"), d("Clb"), d("Clr")
+    Cnb, Cnr, Cnp = d("Cnb"), d("Cnr"), d("Cnp")
+    CYb = d("CYb")
+
+    # --- longitudinal short-period (alpha, q):  s^2 - (Mq + Za/V)s + (Mq Za/V - Ma) = 0
+    Ma = q * S * c * Cma / Iyy                       # 1/s^2  (Cma<0 -> Ma<0, stable)
+    Mq = q * S * c ** 2 * Cmq / (2 * V * Iyy)        # 1/s
+    Za_V = -q * S * CLa / (m * V)                    # 1/s  (Z_alpha / V)
+    wsp2 = Mq * Za_V - Ma
+    w_sp = math.sqrt(wsp2) if wsp2 > 0 else 0.0
+    z_sp = (-(Mq + Za_V) / (2 * w_sp)) if w_sp > 1e-9 else 0.0
+    short_period = _mode(w_sp, z_sp)
+
+    # --- phugoid (Lanchester): omega ~ sqrt(2) g / V, zeta ~ 1/(sqrt(2) L/D)
+    LD = res.cruise_LD
+    w_ph = math.sqrt(2) * G / V
+    z_ph = 1.0 / (math.sqrt(2) * LD) if LD > 0 else 0.0
+    phugoid = _mode(w_ph, z_ph)
+
+    # --- roll subsidence: eigenvalue Lp = q S b^2 Clp / (2 V Ixx);  tau = -1/Lp
+    Lp = q * S * b ** 2 * Clp / (2 * V * Ixx)        # 1/s (<0)
+    tau_roll = -1.0 / Lp if Lp < -1e-9 else float("inf")
+    roll = {"eigen_1_s": Lp, "tau_s": tau_roll, "stable": bool(Lp < 0)}
+
+    # --- dutch roll (beta, r): s^2 - (Yb/V + Nr)s + (Yb/V Nr + Nb) = 0
+    Nb = q * S * b * Cnb / Izz                       # 1/s^2 (Cnb>0 -> Nb>0)
+    Nr = q * S * b ** 2 * Cnr / (2 * V * Izz)        # 1/s (<0)
+    Yb_V = q * S * CYb / (m * V)                     # 1/s (<0)
+    wdr2 = Yb_V * Nr + Nb
+    w_dr = math.sqrt(wdr2) if wdr2 > 0 else 0.0
+    z_dr = (-(Yb_V + Nr) / (2 * w_dr)) if w_dr > 1e-9 else 0.0
+    dutch_roll = _mode(w_dr, z_dr)
+
+    # --- spiral: lambda ~ (g/V)(Clb Cnr - Clr Cnb)/(Clb Cnp - Clp Cnb); stable if <0
+    num = Clb * Cnr - Clr * Cnb
+    den = Clb * Cnp - Clp * Cnb
+    lam_spiral = (G / V) * num / den if abs(den) > 1e-9 else 0.0
+    spiral = {"eigen_1_s": lam_spiral,
+              "tau_s": (-1.0 / lam_spiral if abs(lam_spiral) > 1e-9 else float("inf")),
+              "stable": bool(lam_spiral < 0)}
+
+    all_ok = (short_period["stable"] and phugoid["stable"] and roll["stable"]
+              and dutch_roll["stable"])   # spiral is often mildly unstable & acceptable
+    return {
+        "available": True, "inertia": I,
+        "short_period": short_period, "phugoid": phugoid,
+        "roll": roll, "dutch_roll": dutch_roll, "spiral": spiral,
+        "flyable": bool(all_ok),
+    }

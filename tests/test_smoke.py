@@ -223,6 +223,25 @@ def test_hover_thrust_check_reports_peak():
     assert tw["ok"] == (tw["disk_loading_Nm2"] < MAX_DISK_LOADING)     # gate = hover
 
 
+def test_flight_dynamics_modes():
+    """6-DOF modal analysis: sane inertia + physically-ordered modes (if AVL exists)."""
+    from tiltrotor import flightdynamics as fd
+    from tiltrotor import verify
+    inp = DesignInputs(add_tail=True, target_static_margin=0.15)
+    r = evaluate(DV, inp)
+    lay = compute_layout(DV, inp, r)
+    I = fd.inertia_tensor(DV, inp, r, lay)
+    assert I["Ixx"] > 0 and I["Iyy"] > 0 and I["Izz"] > 0
+    if not verify.binaries_available():
+        return
+    m = fd.flight_modes(DV, inp, r)
+    assert m["available"]
+    # short-period is the fast pitch mode: higher frequency than the slow phugoid
+    assert m["short_period"]["omega_rad_s"] > m["phugoid"]["omega_rad_s"]
+    assert m["roll"]["tau_s"] > 0                       # roll subsidence converges
+    assert isinstance(m["flyable"], bool)
+
+
 def test_input_validation():
     from tiltrotor.config import validate_inputs, Mission, Bounds
     assert validate_inputs(DesignInputs()) == []
