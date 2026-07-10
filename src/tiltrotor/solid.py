@@ -313,9 +313,9 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     if lay is None:
         lay = compute_layout(dv, inp, res)
     fillet_r = 0.08 * _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
-    # motor cans/mounts are NOT modelled — you fit your own motor mount.
-    parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
-             "rotors": _rotors(lay, inp.rotor_blades)}
+    # No carbon members or motors are modelled: you add your own carbon spar, booms
+    # (with motors + props) and tail boom. This exports the printed airframe only.
+    parts = {"fuselage": _fuselage(lay, fillet_r)}
     if getattr(inp, "landing_gear", True):
         gm, gl = _landing_gear(lay)
         parts["gear_mount"], parts["gear_leg"] = gm, gl
@@ -339,7 +339,7 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
         parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r, spar_channel=sc)
     tail = _tail(dv, inp, lay)
     if tail is not None:
-        parts["tail_boom"] = _tail_boom(lay)
+        # tail boom is carbon (not modelled) — you connect the tail with your own tube
         e_box, r_box = _tail_control_boxes(lay)         # cut elevator + rudder
         try:
             parts["elevator"] = tail & e_box
