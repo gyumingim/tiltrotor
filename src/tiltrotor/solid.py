@@ -49,6 +49,7 @@ def _lofted_surface(airfoil: str, c_root: float, c_tip: float, half_span: float,
 
 
 SPAR_TUBE_DIAMETER_MM = 8.0   # spanwise carbon-rod channel (aligns/joins printed segments)
+SPAR_TIP_INSET_MM = 25.0      # channel stops this far from each tip (carbon stays hidden)
 
 
 def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float, spar_channel: bool = True):
@@ -58,10 +59,12 @@ def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float, spar_channel: boo
     wing = _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
     if not spar_channel:
         return wing                       # solid wing (drill the spar channel yourself)
-    # spanwise spar-tube channel at 30% root chord (carbon rod threads through segments)
+    # BLIND spanwise spar channel at 30% root chord: stops SPAR_TIP_INSET_MM short of
+    # each tip so the carbon rod is fully buried (nothing shows on the outside).
     x_spar = x_le_root_mm + 0.30 * c_root
+    ch_len = max(2 * (half - SPAR_TIP_INSET_MM), 10.0)
     spar = (bd.Pos(x_spar, 0, 0) * bd.Rot(90, 0, 0)
-            * bd.Cylinder(radius=SPAR_TUBE_DIAMETER_MM / 2, height=2 * half * 1.05))
+            * bd.Cylinder(radius=SPAR_TUBE_DIAMETER_MM / 2, height=ch_len))
     try:
         return wing - spar
     except Exception:

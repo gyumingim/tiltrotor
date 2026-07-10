@@ -114,10 +114,10 @@ class DesignInputs:
     battery_cells_S: int = 6              # LiPo cells in series (pack voltage = 3.7*S)
     battery_c_rating: float = 25.0        # available continuous C-rating of the pack
     battery_peak_factor: float = 1.5     # takeoff/gust burst current vs steady hover
-    # Pre-cut the spanwise carbon-spar channel in the wing? Default OFF: the wing
-    # exports SOLID and you drill the channel yourself (carbon rod still in the BOM,
-    # spar location shown on the drawings). Turn ON to have it pre-cut in the STL.
-    wing_spar_channel: bool = False
+    # Pre-cut the spanwise carbon-spar channel in the wing. Default ON, but BLIND:
+    # the channel stops short of the wingtips so the carbon rod is fully enclosed
+    # (nothing shows on the outside). Turn OFF to export a plain solid wing instead.
+    wing_spar_channel: bool = True
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
 
 
