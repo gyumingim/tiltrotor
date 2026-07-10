@@ -166,7 +166,7 @@ def simulate_transition(dv, inp, res, a_target: float = 2.0,
     rather than being assumed. Ends when the wing carries the weight (V>=v_stall):
     that is the transition complete. Returns the full time history + go/no-go."""
     import aerosandbox as asb
-    rho = asb.Atmosphere(altitude=inp.mission.altitude_m).density()
+    rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
     W = res.mtow_kg * G
     m = res.mtow_kg
     S, AR = dv.wing_area_m2, dv.aspect_ratio
