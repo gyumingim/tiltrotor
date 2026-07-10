@@ -262,6 +262,17 @@ def test_analysis_report_pdf():
     assert pdf[:4] == b"%PDF" and len(pdf) > 5000
 
 
+def test_aeroelasticity():
+    """Aeroelastic clearance: divergence above cruise, modes physical, flutter found."""
+    from tiltrotor.aeroelasticity import aeroelastic_summary
+    inp = DesignInputs()
+    s = aeroelastic_summary(DV, inp, evaluate(DV, inp))
+    assert s["divergence"]["V_divergence_ms"] > s["V_cruise_ms"]        # divergence > cruise
+    assert s["frequencies"]["f_torsion_Hz"] > s["frequencies"]["f_bending_Hz"]  # torsion stiffer
+    assert s["flutter"]["V_flutter_ms"] > 0
+    assert isinstance(s["clear"], bool)
+
+
 def test_machupx_cruise():
     """MachUpX nonlinear lifting-line brackets the VLM+buildup wing L/D."""
     from tiltrotor.machupx_analysis import machupx_cruise

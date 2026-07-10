@@ -96,6 +96,12 @@ def main():
         w(f"  structure: SF {st.safety_factor:.2f} (FEM {fm.safety_factor:.2f}), "
           f"tip defl {st.tip_deflection_mm:.0f}mm (FEM {fm.tip_deflection_mm:.0f}mm), "
           f"FEM/analytical root-moment {fm.moment_ratio:.2f}")
+        from tiltrotor import aeroelasticity as aero
+        ae = aero.aeroelastic_summary(dv, inp, r)
+        w(f"  aeroelastic: divergence {ae['divergence']['V_divergence_ms']:.0f}m/s, "
+          f"flutter {ae['flutter']['V_flutter_ms']:.0f}m/s (need >{ae['V_required_ms']:.0f}), "
+          f"bending {ae['frequencies']['f_bending_Hz']:.0f}Hz/torsion {ae['frequencies']['f_torsion_Hz']:.0f}Hz, "
+          f"clear={ae['clear']}")
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")

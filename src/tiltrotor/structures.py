@@ -60,6 +60,8 @@ class StructResult:
     wall_thickness_mm: float
     torsion_stress_MPa: float = 0.0
     twist_angle_deg: float = 0.0
+    bending_EI_Nm2: float = 0.0        # composite bending stiffness (for aeroelasticity)
+    torsional_GJ_Nm2: float = 0.0      # torsional stiffness (for divergence/flutter)
 
 
 def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
@@ -113,4 +115,6 @@ def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
         wall_thickness_mm=t_w * 1000,
         torsion_stress_MPa=tau / 1e6,
         twist_angle_deg=math.degrees(twist),
+        bending_EI_Nm2=EI,
+        torsional_GJ_Nm2=G_shear * J_t,
     )
