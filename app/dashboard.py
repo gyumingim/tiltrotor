@@ -375,7 +375,7 @@ if "best" in st.session_state:
         elif st.button("XFOIL + AVL 로 재검증 실행 (조종효과 포함, ~8초)", use_container_width=True):
             with st.spinner("실제 XFOIL(2D 점성) + AVL(3D VLM, 조종면 편향) 구동 중..."):
                 st.session_state["verify"] = verify.verify(d, inp, r)
-                st.session_state["control_eff"] = verify.control_effectiveness(d, inp)
+                st.session_state["control_eff"] = verify.control_effectiveness(d, inp, r)
         if st.session_state.get("verify", {}).get("available"):
             v = st.session_state["verify"]
             import pandas as pd
@@ -413,7 +413,11 @@ if "best" in st.session_state:
                     ["러더 (요)", f"Cn_δr={ce['Cn_dr']:.5f}/deg", ok(ce["rudder_ok"])],
                 ]
                 st.table(pd.DataFrame(crows, columns=["조종면", "조종미분(AVL 실측)", "판정"]))
-                st.caption("조종면을 10° 편향시켜 실제 AVL로 모멘트 변화를 측정 → 실제 기수를 드는지 검증.")
+                if "elevator_trim_deg" in ce:
+                    tk = "✅ 트림 가능" if ce["trim_ok"] else "⚠️ 트림각 과대"
+                    st.markdown(f"**순항 트림**: 받음각 {ce['alpha_cruise_deg']:.1f}° 에서 "
+                                f"엘리베이터 **{ce['elevator_trim_deg']:.1f}°** 로 기수 수평 유지 — {tk}")
+                st.caption("조종면 10° 편향으로 AVL 모멘트변화 측정(조종효과) + 순항 Cm=0 만드는 트림각 계산.")
 
         st.subheader("📦 풀 설계도 (3D 솔리드 + 구조 + BOM)")
         s = compute_structures(d, inp, r)

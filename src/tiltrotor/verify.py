@@ -88,22 +88,38 @@ def _ctrl_airplane(dv: DesignInputs, inp: DesignInputs, elev=0.0, rud=0.0):
     return asb.Airplane(name="ctrl", wings=[wing, htail, vtail], xyz_ref=[x_cg, 0, 0])
 
 
-def control_effectiveness(dv: DesignVars, inp: DesignInputs) -> dict:
-    """Verify elevator/rudder control power by real AVL (finite-difference)."""
+def control_effectiveness(dv: DesignVars, inp: DesignInputs, res: Result = None) -> dict:
+    """Real-AVL control power (elevator/rudder) + cruise elevator-to-trim angle.
+
+    Effectiveness via finite difference (deflect 10°, measure ΔCm/ΔCn).
+    Trim: solve δe so Cm = 0 at the cruise angle of attack (δe = -Cm_cruise/Cm_δe),
+    i.e. the elevator angle that actually holds the nose level in cruise.
+    """
     if not binaries_available():
         return {"available": False}
     V = inp.mission.cruise_speed_ms
 
-    def run(elev=0.0, rud=0.0):
-        op = asb.OperatingPoint(velocity=V, alpha=3.0, beta=0.0)
+    def run(alpha=3.0, elev=0.0, rud=0.0):
+        op = asb.OperatingPoint(velocity=V, alpha=alpha, beta=0.0)
         return asb.AVL(airplane=_ctrl_airplane(dv, inp, elev, rud), op_point=op,
                        avl_command=str(AVL_CMD), timeout=60).run()
 
-    base = run()
-    cm_de = (run(elev=10)["Cm"] - base["Cm"]) / 10.0     # pitch power (should be <0)
-    cn_dr = (run(rud=10)["Cn"] - base["Cn"]) / 10.0      # yaw power (should be !=0)
-    return {"available": True, "Cm_de": cm_de, "Cn_dr": cn_dr,
-            "elevator_ok": cm_de < -0.002, "rudder_ok": abs(cn_dr) > 0.0005}
+    alphas = [0.0, 3.0, 6.0]
+    runs = [run(a) for a in alphas]
+    CLs = [r["CL"] for r in runs]
+    Cms = [r["Cm"] for r in runs]
+    cm_de = (run(3, elev=10)["Cm"] - Cms[1]) / 10.0      # pitch power (should be <0)
+    cn_dr = (run(3, rud=10)["Cn"] - runs[1]["Cn"]) / 10.0  # yaw power (should be !=0)
+
+    out = {"available": True, "Cm_de": cm_de, "Cn_dr": cn_dr,
+           "elevator_ok": cm_de < -0.002, "rudder_ok": abs(cn_dr) > 0.0005}
+    if res is not None and cm_de != 0:
+        a_cruise = float(np.interp(res.cruise_CL, CLs, alphas))
+        cm_cruise = float(np.interp(a_cruise, alphas, Cms))
+        de_trim = -cm_cruise / cm_de
+        out.update({"alpha_cruise_deg": a_cruise, "elevator_trim_deg": de_trim,
+                    "trim_ok": abs(de_trim) < 20.0})
+    return out
 
 
 def _interp_at(x_target, xs, ys):
