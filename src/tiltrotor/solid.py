@@ -255,20 +255,24 @@ def _rotors(lay: Layout, blades: int = 2):
 
 
 def _tail_boom(lay: Layout):
-    """Round carbon-tube boom from the fuselage rear to the tail (real pod-and-boom).
+    """Tapered tail cone from the fuselage into the tail (smooth, natural junction).
 
-    A cylindrical tube (like the carbon booms real UAVs use) reads far more
-    naturally emerging from the rounded fuselage than a square stick, and it
-    plugs deep into the fuselage so the junction is a smooth continuation.
-    """
+    A CONSTANT tube looks wrong because the fuselage closes to a point and then a
+    fat tube abruptly begins. Instead this lofts a cone that plugs deep into the
+    fuselage (emerging where the body is still fat, ~r0) and tapers to a slim end
+    at the tail (~r1): a shallow ~1-2deg boat-tail closure that continues the
+    fuselage line instead of breaking it."""
     if lay.tail is None:
         return None
-    x_start = lay.x_cg_mm + lay.fus_len_mm / 2 - 0.18 * lay.fus_len_mm  # deep plug-in
+    x_start = lay.x_cg_mm + lay.fus_len_mm / 2 - 0.28 * lay.fus_len_mm   # deep plug-in
     x_end = lay.tail_x_ac_mm + 10
-    length = x_end - x_start
-    d = 24.0
-    tube = bd.Rot(0, 90, 0) * bd.Cylinder(radius=d / 2, height=length)   # axis -> x
-    return bd.Pos(x_start + length / 2, 0, 0) * tube
+    r0, r1 = 18.0, 9.0                                  # fat at fuselage -> slim at tail
+    try:
+        return bd.loft([_ellipse_face(x_start, r0, r0), _ellipse_face(x_end, r1, r1)])
+    except Exception:
+        length = x_end - x_start
+        tube = bd.Rot(0, 90, 0) * bd.Cylinder(radius=r1, height=length)
+        return bd.Pos(x_start + length / 2, 0, 0) * tube
 
 
 TAIL_TAPER = 0.6   # tapered stabilisers look/perform better than a plain rectangle
@@ -339,7 +343,9 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
         parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r, spar_channel=sc)
     tail = _tail(dv, inp, lay)
     if tail is not None:
-        # tail boom is carbon (not modelled) — you connect the tail with your own tube
+        # PRINTED tail boom (part of the airframe, not carbon) so the tail isn't
+        # floating; slide a carbon tube inside later if you want the stiffness.
+        parts["tail_boom"] = _tail_boom(lay)
         e_box, r_box = _tail_control_boxes(lay)         # cut elevator + rudder
         try:
             parts["elevator"] = tail & e_box
