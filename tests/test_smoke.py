@@ -143,6 +143,15 @@ def test_vlm_full_mesh():
     assert m["intensity"].max() - m["intensity"].min() > 0   # real loading distribution
 
 
+def test_control_effectiveness():
+    """If AVL exists, elevator/rudder must actually produce control moments."""
+    from tiltrotor import verify
+    if not verify.binaries_available():
+        return
+    ce = verify.control_effectiveness(DV, DesignInputs())
+    assert ce["available"] and ce["Cm_de"] < 0 and abs(ce["Cn_dr"]) > 0
+
+
 def test_part_drawings_pdf():
     from tiltrotor.partdrawings import build_part_drawings_pdf
     pdf = build_part_drawings_pdf(DV, DesignInputs(), evaluate(DV, DesignInputs()))

@@ -80,6 +80,28 @@ def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 28) -> bd.Fa
     return bd.make_face(bd.Polyline(*pts, close=True))
 
 
+def _aileron_boxes(dv: DesignVars):
+    """Cutting boxes for the ailerons: outboard 40% half-span, aft 25% chord.
+
+    Straight-hinge (constant x) approximation — standard for RC ailerons. Sizing
+    matches flight.control_surfaces (formula: 0.55-0.95 half-span, 25% chord).
+    """
+    b2 = dv.span_m / 2 * MM
+    Cr, Ct = [c * MM for c in _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)]
+    sx = b2 * math.tan(math.radians(dv.sweep_deg))
+    y_in, y_out = 0.55 * b2, 0.95 * b2
+    ym = 0.5 * (y_in + y_out)
+    c_m = Cr - (Cr - Ct) * (ym / b2)                 # local chord at aileron mid
+    hinge_x = (ym / b2) * sx + 0.75 * c_m            # 75% chord (aft 25% is aileron)
+    te_max = sx + Ct + 5.0                            # aftmost trailing edge + margin
+    box_len = te_max - hinge_x
+    x_c = 0.5 * (hinge_x + te_max)
+    boxes = []
+    for s in (1, -1):
+        boxes.append(bd.Pos(x_c, s * ym, 0) * bd.Box(box_len, y_out - y_in, 400))
+    return boxes
+
+
 def _fuselage(lay: Layout, fillet_r_mm: float = 0.0):
     """Streamlined pod: elliptical sections lofted nose->tail (not a box)."""
     L, ry, rz = lay.fus_len_mm, lay.fus_width_mm / 2, lay.fus_height_mm / 2
@@ -161,7 +183,14 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
              "motors": _motor_cans(lay)}
     if inp.n_wings == 1:
-        parts["wing"] = _wing(dv, dv.wing_area_m2, 0.0)
+        wing = _wing(dv, dv.wing_area_m2, 0.0)
+        boxes = _aileron_boxes(dv)                    # cut ailerons as movable parts
+        try:
+            parts["aileron_R"] = wing & boxes[0]
+            parts["aileron_L"] = wing & boxes[1]
+            parts["wing"] = wing - boxes[0] - boxes[1]
+        except Exception:
+            parts["wing"] = wing                      # keep wing whole if the cut fails
     else:
         half_area = dv.wing_area_m2 / 2
         c_r = _trapezoid_chords(half_area, dv.span_m, dv.taper)[0] * MM

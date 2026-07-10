@@ -66,6 +66,46 @@ def _full_airplane(dv: DesignVars, inp: DesignInputs):
                         xyz_ref=[x_cg, 0, 0])
 
 
+def _ctrl_airplane(dv: DesignInputs, inp: DesignInputs, elev=0.0, rud=0.0):
+    """Wing + tail with elevator (H-stab) and rudder (V-stab) control surfaces."""
+    t = compute_tail(dv, inp.target_static_margin)
+    x_cg = X_AC_WING * dv.mean_chord_m
+    arm = t.arm_mm / 1000.0
+    wing = build_wing("Main", dv.wing_area_m2, dv)
+    fin = asb.Airfoil(_NACA0012)
+    c_h, b_h = t.c_h_mm / 1000, t.b_h_mm / 1000
+    xh = x_cg + arm - 0.25 * c_h
+    htail = asb.Wing(name="Htail", symmetric=True, xsecs=[
+        asb.WingXSec(xyz_le=[xh, 0, 0], chord=c_h, airfoil=fin, control_surfaces=[
+            asb.ControlSurface(name="elev", symmetric=True, deflection=elev, hinge_point=0.65)]),
+        asb.WingXSec(xyz_le=[xh, b_h / 2, 0], chord=c_h, airfoil=fin)])
+    c_v, h_v = t.c_v_mm / 1000, t.b_v_mm / 1000
+    xv = x_cg + arm - 0.25 * c_v
+    vtail = asb.Wing(name="Vtail", symmetric=False, xsecs=[
+        asb.WingXSec(xyz_le=[xv, 0, 0], chord=c_v, airfoil=fin, control_surfaces=[
+            asb.ControlSurface(name="rud", symmetric=False, deflection=rud, hinge_point=0.60)]),
+        asb.WingXSec(xyz_le=[xv, 0, h_v], chord=c_v, airfoil=fin)])
+    return asb.Airplane(name="ctrl", wings=[wing, htail, vtail], xyz_ref=[x_cg, 0, 0])
+
+
+def control_effectiveness(dv: DesignVars, inp: DesignInputs) -> dict:
+    """Verify elevator/rudder control power by real AVL (finite-difference)."""
+    if not binaries_available():
+        return {"available": False}
+    V = inp.mission.cruise_speed_ms
+
+    def run(elev=0.0, rud=0.0):
+        op = asb.OperatingPoint(velocity=V, alpha=3.0, beta=0.0)
+        return asb.AVL(airplane=_ctrl_airplane(dv, inp, elev, rud), op_point=op,
+                       avl_command=str(AVL_CMD), timeout=60).run()
+
+    base = run()
+    cm_de = (run(elev=10)["Cm"] - base["Cm"]) / 10.0     # pitch power (should be <0)
+    cn_dr = (run(rud=10)["Cn"] - base["Cn"]) / 10.0      # yaw power (should be !=0)
+    return {"available": True, "Cm_de": cm_de, "Cn_dr": cn_dr,
+            "elevator_ok": cm_de < -0.002, "rudder_ok": abs(cn_dr) > 0.0005}
+
+
 def _interp_at(x_target, xs, ys):
     """Interpolate ys at x_target, ignoring NaNs (unconverged XFOIL/AVL points)."""
     xs, ys = np.array(xs), np.array(ys)
