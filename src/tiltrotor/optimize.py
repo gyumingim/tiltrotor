@@ -18,7 +18,12 @@ Pipeline (global -> local -> verify, the standard MDO shape):
 
 Because these checks live in the objective, the winning design variables (and
 therefore the exported 3D model) are the mission-optimal ones that also actually
-fly AND clear flutter/divergence — the physics actively CARVES the planform.
+fly AND clear flutter/divergence. NB: for a small stiff carbon-spar UAV wing the
+aeroelastic/gust constraints are essentially never BINDING (flutter ~80 m/s >>
+envelope; gust n < 3.5 g maneuver), so they confirm airworthiness rather than
+reshape the planform — verified by an A/B run (constraint on vs off -> identical
+design). They actively carve only if the design moves into flutter-prone territory
+(much larger / thinner / heavier wing).
 """
 from __future__ import annotations
 
