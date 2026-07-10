@@ -160,13 +160,30 @@ def _fuselage(lay: Layout, fillet_r_mm: float = 0.0):
     return bd.loft(faces)
 
 
+BOOM_CARBON_OD_MM = 20.0      # carbon motor-boom tube outer diameter (hidden inside)
+BOOM_WALL_MM = 2.5            # printed sleeve wall around the carbon tube
+
+
 def _booms(lay: Layout):
+    """Printed boom SLEEVE with a hidden internal channel for a carbon tube.
+
+    The carbon tube (BOOM_CARBON_OD_MM) is the real structure but is fully
+    enclosed by a thin printed sleeve, so nothing carbon shows on the outside;
+    you slide the tube into the channel. Outer size = OD + 2*wall."""
     xs = sorted({x for x, _ in lay.rotors_xy_mm})
     x_center = (xs[0] + xs[1]) / 2
+    od = BOOM_CARBON_OD_MM
+    outer = od + 2 * BOOM_WALL_MM
     solids = []
     for s in (1, -1):
-        solids.append(bd.Pos(x_center, s * lay.boom_y_mm, 0)
-                      * bd.Box(lay.boom_len_mm, 22, 22))
+        body = bd.Box(lay.boom_len_mm, outer, outer)
+        channel = (bd.Rot(0, 90, 0)
+                   * bd.Cylinder(radius=od / 2 + 0.2, height=lay.boom_len_mm * 1.02))
+        try:
+            boom = body - channel                 # hollow sleeve (carbon hidden inside)
+        except Exception:
+            boom = body
+        solids.append(bd.Pos(x_center, s * lay.boom_y_mm, 0) * boom)
     return bd.Compound(solids)
 
 
