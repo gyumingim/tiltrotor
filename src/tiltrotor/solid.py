@@ -144,13 +144,20 @@ def _motor_cans(lay: Layout):
 
 
 def _tail_boom(lay: Layout):
-    """Slender boom connecting the fuselage rear to the tail (so it's not floating)."""
+    """Round carbon-tube boom from the fuselage rear to the tail (real pod-and-boom).
+
+    A cylindrical tube (like the carbon booms real UAVs use) reads far more
+    naturally emerging from the rounded fuselage than a square stick, and it
+    plugs deep into the fuselage so the junction is a smooth continuation.
+    """
     if lay.tail is None:
         return None
-    x_start = lay.x_cg_mm + lay.fus_len_mm / 2 - 30   # overlap into fuselage
+    x_start = lay.x_cg_mm + lay.fus_len_mm / 2 - 0.18 * lay.fus_len_mm  # deep plug-in
     x_end = lay.tail_x_ac_mm + 10
     length = x_end - x_start
-    return bd.Pos(x_start + length / 2, 0, 0) * bd.Box(length, 16, 16)
+    d = 24.0
+    tube = bd.Rot(0, 90, 0) * bd.Cylinder(radius=d / 2, height=length)   # axis -> x
+    return bd.Pos(x_start + length / 2, 0, 0) * tube
 
 
 TAIL_TAPER = 0.6   # tapered stabilisers look/perform better than a plain rectangle
