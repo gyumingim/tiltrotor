@@ -202,8 +202,9 @@ def test_only_quad_supported():
     """Non-quad rotor counts must be rejected (layout/tilt/download are quad-only)."""
     from tiltrotor.config import validate_inputs
     assert validate_inputs(DesignInputs(n_rotors=4)) == []
-    assert validate_inputs(DesignInputs(n_rotors=6))       # rejected
-    assert validate_inputs(DesignInputs(n_rotors=3))       # rejected
+    for n in (6, 3):                                        # rejected for the ROTOR reason
+        problems = validate_inputs(DesignInputs(n_rotors=n))
+        assert any("로터 개수" in p for p in problems)
 
 
 def test_layout_rotor_count_matches():

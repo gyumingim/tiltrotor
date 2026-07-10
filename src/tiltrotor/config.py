@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 # --- single source of truth for cross-module geometry constants ---
-MM = 1000.0                       # metres -> millimetres
 X_AC_MAC_FRAC = 0.25              # wing aerodynamic centre, fraction of MAC (thin-airfoil)
 CARBON_SPAR_DIAMETER_MM = 8.0     # spanwise carbon spar rod (geometry AND structures)
 
