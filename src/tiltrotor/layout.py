@@ -144,7 +144,9 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
 
     rotors = [(x_front, +boom_y), (x_front, -boom_y),
               (x_rear, +boom_y), (x_rear, -boom_y)]
-    boom_len = (x_rear - x_front) + 2 * R
+    # boom ends just past the hubs to carry the nacelles (not a full rotor radius,
+    # which left a large bare overhang); the disks sweep beyond it as on real UAVs.
+    boom_len = (x_rear - x_front) + 4 * CLEARANCE_MM
 
     # --- tail (monoplane only; tandem's rear wing is the stabiliser) ---
     tail = None

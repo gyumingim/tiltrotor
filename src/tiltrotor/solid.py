@@ -143,6 +143,27 @@ def _motor_cans(lay: Layout):
     return bd.Compound(cans)
 
 
+def _rotors(lay: Layout, blades: int = 2):
+    """Proprotor blades at each hub, shown in the hover pose (disk horizontal).
+
+    Makes the defining tiltrotor feature visible: <blades> tapered blades per
+    rotor sweeping radius R, sitting just above the motor can. Off-the-shelf
+    (not printed) — like the motors."""
+    R = lay.rotor_radius_mm
+    z = 24.0                                   # just above the 34 mm motor can
+    root_w, tip_w, thick = 34.0, 16.0, 5.0
+    out = []
+    for (x, y) in lay.rotors_xy_mm:
+        out.append(bd.Pos(x, y, z) * bd.Cylinder(radius=11, height=18))   # spinner
+        for k in range(blades):
+            ang = k * 360.0 / blades
+            root = _ellipse_face(6.0, root_w / 2, thick / 2)              # near hub
+            tipf = _ellipse_face(R - 8.0, tip_w / 2, thick / 2)           # at tip
+            blade = bd.loft([root, tipf])                                 # tapered blade
+            out.append(bd.Pos(x, y, z) * bd.Rot(0, 0, ang) * blade)
+    return bd.Compound(out)
+
+
 def _tail_boom(lay: Layout):
     """Round carbon-tube boom from the fuselage rear to the tail (real pod-and-boom).
 
@@ -203,7 +224,7 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
         lay = compute_layout(dv, inp, res)
     fillet_r = 0.08 * _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
     parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
-             "motors": _motor_cans(lay)}
+             "motors": _motor_cans(lay), "rotors": _rotors(lay, inp.rotor_blades)}
     if inp.n_wings == 1:
         wing = _wing(dv, dv.wing_area_m2, 0.0)
         boxes = _aileron_boxes(dv)                    # cut ailerons as movable parts
