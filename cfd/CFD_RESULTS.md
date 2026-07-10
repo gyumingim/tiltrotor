@@ -53,6 +53,24 @@ model; SU2 local is validated and available for 2-D.
 Meanwhile the 3-D wing aero is bracketed by two independent methods in the tool:
 VLM+AeroBuildup and MachUpX nonlinear lifting-line (`machupx_analysis.py`).
 
+## 4. Fuselage — axisymmetric RANS (the body-of-revolution piece we CAN do)
+The fuselage has a circular section, so its drag is axisymmetric = 2-D cost, which
+meshes reliably. `cfd/gen_fuselage_axi_mesh.py` builds the meridional mesh (Haack
+profile wall + y=0 axis + far box); SU2 runs it with `AXISYMMETRIC=YES`.
+
+| method | fuselage CDA [m^2] | CD (frontal) | note |
+|---|---|---|---|
+| tool form-factor (Raymer FF) | 0.00070 | 0.107 | Cf*FF*S_wet, no CFD |
+| **SU2 axisymmetric, 1st-order** | 0.00147 | 0.227 | CONVERGED (RMS -8) but 1st-order = diffusion-inflated UPPER bound |
+| SU2 axisymmetric, 2nd-order | — | — | diverges (pointed nose on the axis + MUSCL limiter) |
+
+**Honest reading:** the axisymmetric pipeline *converges at 1st order* and gives an
+upper bound ~2x the form-factor estimate; the diffusion-free 2nd-order run would not
+stay stable (nose-on-axis singularity). So this is a CFD sanity BOUND, not a clean
+anchor: the real fuselage drag sits between the two, and the tool's x1.35 whole-
+aircraft margin plausibly covers the gap. A stable 2nd-order fuselage anchor needs a
+blunter nose treatment or a different solver (SimScale) — future work.
+
 ## Reproduce
 ```
 python cfd/run_airfoil_su2.py sd7037 150000 0.15 5      # mesh + solve + parse
