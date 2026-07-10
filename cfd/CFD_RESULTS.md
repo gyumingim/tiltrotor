@@ -29,13 +29,29 @@ this low Re, XFOIL/NeuralFoil is the accurate tool** (the design already uses it
 SU2-SA is a turbulent upper bound. This *confirms* the tool's section-drag choice
 rather than replacing it.
 
-## Where SU2 genuinely adds value
-Not 2-D section drag (XFOIL wins at low Re) but **3-D whole-aircraft effects the
-lifting-surface methods can't see**: fuselage form drag, wing–body/junction
-interference, and total-drag build-up. That is the 3-D RANS target — gated by 3-D
-boundary-layer meshing (the hard part). For production 3-D, either invest in the
-mesh or use the SimScale recipe in `cfd/README.md` and feed the result back with
-`tiltrotor.cfd.calibrate_drag_margin`.
+## 3. Whole-aircraft 3-D — attempted, and the honest wall
+The value SU2 adds is NOT 2-D section drag (XFOIL wins at low Re) but the **3-D
+whole-aircraft effects the lifting-surface methods can't see**: fuselage form
+drag, wing–body/junction interference, total-drag build-up.
+
+Attempted locally and hit the meshing wall:
+- Built a clean watertight wing-body OML (`cfd/build_cfd_geometry.py` -> `oml.step`,
+  9 parts boolean-unioned into 1 solid). This part works and is SimScale-ready.
+- gmsh **3-D boundary-layer meshing is unsupported** (its Field `BoundaryLayer` is
+  2-D only — 3-D BL needs snappyHexMesh / SimScale / Pointwise).
+- Falling back to an **inviscid (Euler) tet mesh**, gmsh's 3-D volume mesher
+  **crashes** on the OML (near-degenerate faces at the wing/fuselage/fairing
+  junctions). A y+~1 viscous mesh would be millions of cells anyway — days on a
+  serial local solver.
+
+**Honest conclusion:** local 3-D RANS is not practical here. Use the **SimScale**
+route (`cfd/README.md`) — upload `cfd/su2_cases/aircraft3d/oml.stl`, run the
+automated mesh + RANS, read total CD, and feed it back with
+`tiltrotor.cfd.calibrate_drag_margin`. That is the anchoring path for the whole
+model; SU2 local is validated and available for 2-D.
+
+Meanwhile the 3-D wing aero is bracketed by two independent methods in the tool:
+VLM+AeroBuildup and MachUpX nonlinear lifting-line (`machupx_analysis.py`).
 
 ## Reproduce
 ```
