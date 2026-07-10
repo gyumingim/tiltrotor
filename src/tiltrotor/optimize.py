@@ -1,15 +1,21 @@
 """Multi-objective optimization of the continuous planform + rotor size.
 
-Approach (minimal complexity, robust): scipy `differential_evolution` — a
-gradient-free global optimizer — over the 6 continuous design variables, run
-once per candidate airfoil (airfoil is categorical, so it's an outer loop).
-The best design across all airfoils wins.
+Pipeline (global -> local -> verify, the standard MDO shape):
+  1. GLOBAL: scipy `differential_evolution` (gradient-free, avoids local optima)
+     over the 6 continuous variables, once per candidate airfoil (categorical
+     outer loop). `polish=True` runs a LOCAL gradient refinement at the end, so
+     the search is already global-then-gradient.
+  2. Objective = weighted sum of normalized hover power / cruise power / MTOW
+     (UI weights set priority), MINUS a penalty for anything that makes the
+     design un-buildable or un-flyable — so the winner is optimal AND flyable:
+       structure (SF>=1.5), CG balance, hover control margin, battery current,
+       and a feasible hover<->cruise TRANSITION corridor. All cheap (no AVL).
+  3. VERIFY (outside this loop): XFOIL/AVL high-fidelity re-check, 6-DOF flight
+     modes, adjoint aero cross-check — confirm the optimum at higher fidelity.
 
-Objective: a weighted sum of three normalized metrics the user prioritizes in
-the UI (hover power, cruise power, MTOW). Normalization constants set the
-trade-off scale; the user's weights set relative priority. Infeasible designs
-(stalled cruise, non-convergent weight loop) get a large penalty so the
-optimizer walks away from them.
+Because the flight-worthiness checks live in the objective, the winning design
+variables (and therefore the exported 3D model) are the mission-optimal ones
+that also actually fly.
 """
 from __future__ import annotations
 
@@ -68,15 +74,28 @@ MIN_SAFETY_FACTOR = 1.5     # wing must survive the maneuver load with margin
 
 
 def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float:
-    """Hard-ish penalties so the optimizer avoids unsafe / unbalanced designs."""
+    """Fold the full CHEAP flight-worthiness set (no AVL) into the objective so the
+    optimum is not just aero/weight-optimal but actually buildable AND flyable:
+    structure, CG balance, hover control margin, hover/takeoff current, and — the
+    tiltrotor-defining one — a feasible hover<->cruise transition corridor.
+    (Dynamic-mode + XFOIL/AVL checks stay as a final high-fidelity verify: too slow
+    for the inner loop.)"""
     from .structures import compute_structures
     from .layout import compute_layout
+    from .flight import (battery_power_check, hover_thrust_check,
+                         transition_corridor)
     pen = 0.0
     sf = compute_structures(dv, inp, res).safety_factor
     if sf < MIN_SAFETY_FACTOR:
         pen += 5.0 * (MIN_SAFETY_FACTOR - sf)          # structural failure margin
     if inp.enforce_balance and not compute_layout(dv, inp, res).balance_ok:
         pen += 2.0                                     # cannot trim CG with battery
+    if not hover_thrust_check(dv, inp, res)["ok"]:
+        pen += 2.0                                     # disk loading impractical
+    if not battery_power_check(inp, res)["ok"]:
+        pen += 1.0                                     # pack cannot deliver the current
+    if not transition_corridor(dv, inp, res)["corridor_exists"]:
+        pen += 3.0                                     # cannot transition hover<->cruise
     return pen
 
 
