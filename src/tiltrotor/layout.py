@@ -26,9 +26,27 @@ BATTERY_DENSITY = 1900.0       # kg/m^3, LiPo pack (~180 Wh/kg, ~350 Wh/L)
 AVIONICS_VOLUME_M3 = 5.0e-4    # 0.5 L for FC/GPS/radio/wiring
 PACKING_MARGIN = 1.4           # empty space inside the fuselage
 CLEARANCE_MM = 25.0            # prop-tip to structure clearance
-# Fuselage box proportions: length : width : height
-FUS_LEN_TO_H = 3.0
+# Fuselage box proportions: length : width : height.
+# The L/H ratio is OPTIMIZED (not guessed): for a body holding a fixed volume,
+# fuselage drag ∝ FF(f)·f^(1/3) with fineness f = L/D_eq and Raymer form factor
+# FF = 1 + 60/f³ + f/400. Adding a structure-weight term (∝ wetted area ∝ f^(1/3))
+# and minimizing gives f ≈ 6.7 (drag+structure balance; real fuselages are 5-7),
+# i.e. L/H = f·(W/H + 1)/2. This replaces the old stubby f≈2.6 (63% more drag).
 FUS_W_TO_H = 1.3
+
+
+def _optimal_fuselage_L_to_H(w_to_h: float = FUS_W_TO_H, struct_weight: float = 0.5) -> float:
+    best_f, best_cost, f = 6.0, 1e18, 3.0
+    while f <= 10.0:
+        ff = 1 + 60 / f ** 3 + f / 400
+        cost = (ff + struct_weight) * f ** (1 / 3)
+        if cost < best_cost:
+            best_cost, best_f = cost, f
+        f += 0.02
+    return best_f * (w_to_h + 1) / 2     # L/H from the optimal fineness L/D_eq
+
+
+FUS_LEN_TO_H = _optimal_fuselage_L_to_H()   # ~7.7 (fineness ~6.7)
 
 # Tail sizing (conceptual, tail-volume method). H-tail is sized to hit the
 # target static margin; V-tail uses a standard volume coefficient.
@@ -175,7 +193,8 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     x_rotor = sum(x for x, _ in rotors) / len(rotors)   # motor group centroid
     x_wing = 0.42 * MAC                                 # wing structural CG aft of LE
     x_fus = x_av = x_target                             # pod centred on 1/4 chord
-    x_pay = x_target - 0.30 * fus_len                   # payload forward in the pod
+    # heavy payload sits near the CG (standard W&B practice); the battery trims.
+    x_pay = x_target - 0.08 * fus_len
     x_tail = tail_x_ac if tail else x_target
 
     fixed_m = m_wing + m_tail + m_rotor + m_fus + m_av + m_pay

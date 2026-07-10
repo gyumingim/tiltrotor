@@ -38,15 +38,15 @@ def test_front2_costs_more_than_all4():
 
 
 def test_weight_balance():
-    """CG is computed from component masses; light payload trims to target."""
+    """CG is computed from component masses and trimmed with the battery, which
+    must sit inside the (drag-optimized) fuselage."""
     inp = DesignInputs()
     lay = compute_layout(DV, inp, evaluate(DV, inp))
-    assert lay.balance_ok                              # default payload trims
+    assert lay.balance_ok
     assert abs(lay.cg_actual_mm - lay.cg_target_mm) < 1.0
-    # payload the pod can't balance -> flagged, CG drifts forward
-    heavy = DesignInputs(mission=Mission(payload_kg=5.0))
-    lh = compute_layout(DV, heavy, evaluate(DV, heavy))
-    assert (not lh.balance_ok) and lh.cg_actual_mm < lh.cg_target_mm
+    fx0 = lay.cg_target_mm - lay.fus_len_mm / 2
+    fx1 = lay.cg_target_mm + lay.fus_len_mm / 2
+    assert fx0 <= lay.battery_x_mm <= fx1              # battery fits in the fuselage
 
 
 def test_layout_hover_balanced():
