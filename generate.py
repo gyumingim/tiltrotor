@@ -30,7 +30,7 @@ from tiltrotor.layout import compute_layout
 BUDGET = sys.argv[1] if len(sys.argv) > 1 else "fast"
 OUT = Path(__file__).resolve().parent / "outputs"
 OUT.mkdir(exist_ok=True)
-DATE = "2026-07-10"
+DATE = datetime.date.today().isoformat()
 
 
 def main():
