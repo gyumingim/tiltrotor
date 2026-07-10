@@ -198,6 +198,29 @@ def test_external_payload_shrinks_pod_adds_drag():
     assert slung.cruise_LD < inside.cruise_LD          # slung load adds parasitic drag
 
 
+def test_only_quad_supported():
+    """Non-quad rotor counts must be rejected (layout/tilt/download are quad-only)."""
+    from tiltrotor.config import validate_inputs
+    assert validate_inputs(DesignInputs(n_rotors=4)) == []
+    assert validate_inputs(DesignInputs(n_rotors=6))       # rejected
+    assert validate_inputs(DesignInputs(n_rotors=3))       # rejected
+
+
+def test_layout_rotor_count_matches():
+    """The geometry must place exactly n_rotors hubs (guards the 6-vs-4 mismatch)."""
+    inp = DesignInputs()
+    lay = compute_layout(DV, inp, evaluate(DV, inp))
+    assert len(lay.rotors_xy_mm) == inp.n_rotors == 4
+
+
+def test_hover_peak_thrust_checked():
+    """hover_thrust_check must gate on the PEAK (T/W-target) disk loading, not hover."""
+    from tiltrotor.flight import hover_thrust_check
+    tw = hover_thrust_check(DV, DesignInputs(), evaluate(DV, DesignInputs()))
+    assert tw["peak_disk_loading_Nm2"] > tw["disk_loading_Nm2"]   # peak = 2x hover
+    assert tw["ok"] == (tw["peak_disk_loading_Nm2"] < 250)
+
+
 def test_input_validation():
     from tiltrotor.config import validate_inputs, Mission, Bounds
     assert validate_inputs(DesignInputs()) == []

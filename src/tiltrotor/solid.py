@@ -1,9 +1,9 @@
 """Phase 1 — parametric 3D solid via build123d, exported to STEP / STL.
 
 Builds the outer-mould-line assembly from the optimized DesignVars + Layout:
-wing (lofted airfoil sections), fuselage pod (with geometric fillets), side
-booms, tail surfaces, and motor cans. Exported as a multi-body STEP (each part
-stays a separate body for CAD) and a fused STL for printing.
+wing (lofted airfoil sections) with a wing-root fairing, Haack-profile fuselage
+pod, side booms, tail surfaces, motor cans, rotors and the carbon spar. Exported
+as a multi-body STEP (each part stays a separate body for CAD) and an STL.
 
 Frame (mm, matches layout.py): X = aft, Y = lateral (span), Z = up. Wing-root
 leading edge at the origin.
@@ -198,7 +198,7 @@ def _wing_root_fairings(dv: DesignVars, lay: Layout):
     return bd.Compound(out) if out else None
 
 
-def _fuselage(lay: Layout, fillet_r_mm: float = 0.0):
+def _fuselage(lay: Layout):
     """Streamlined pod: elliptical sections lofted nose->tail (not a box)."""
     L, ry, rz = lay.fus_len_mm, lay.fus_width_mm / 2, lay.fus_height_mm / 2
     x0 = lay.x_cg_mm - L / 2
@@ -361,10 +361,9 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     """Each part as its own watertight solid (for per-part 3D printing / CAD)."""
     if lay is None:
         lay = compute_layout(dv, inp, res)
-    fillet_r = 0.08 * _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0] * MM
     # Full model, every element as its OWN body so STEP imports them separately
     # (Fusion can hide/delete any of them): printed airframe + carbon members + props.
-    parts = {"fuselage": _fuselage(lay, fillet_r), "booms": _booms(lay),
+    parts = {"fuselage": _fuselage(lay), "booms": _booms(lay),
              "motors": _motor_cans(lay), "rotors": _rotors(lay, inp.rotor_blades)}
     if getattr(inp, "landing_gear", False):
         gm, gl = _landing_gear(lay)

@@ -108,8 +108,6 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     extra_CDA = _cruise_extra_CDA(dv, inp)
     rotor_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors)
     download = propulsion.hover_download_factor(dv, inp)   # rotor wake on wing
-    endurance_h = m.target_endurance_min / 60.0
-    hover_h = m.hover_time_min / 60.0
 
     # Tail (lazy import avoids the layout<->mission import cycle). Adds mass,
     # parasite drag, and sets the static margin. None for tandem / disabled.

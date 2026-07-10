@@ -53,14 +53,18 @@ def hover_thrust_check(dv, inp, res) -> dict:
     R = dv.rotor_radius_m
     area = math.pi * R ** 2
     w = res.mtow_kg * G
-    disk_loading = w / (inp.n_rotors * area)          # N/m^2
+    disk_loading = w / (inp.n_rotors * area)          # N/m^2 at hover
     req_thrust_per_motor = TW_CONTROL_TARGET * w / inp.n_rotors
+    peak_disk_loading = req_thrust_per_motor / area   # N/m^2 at the T/W control target
     return {
         "disk_loading_Nm2": disk_loading,
         "hover_thrust_per_motor_N": w / inp.n_rotors,
         "req_max_thrust_per_motor_N": req_thrust_per_motor,
+        "peak_disk_loading_Nm2": peak_disk_loading,
         "tw_target": TW_CONTROL_TARGET,
-        "ok": disk_loading < MAX_DISK_LOADING,
+        # feasible only if the PEAK thrust (2x hover for control) is achievable, i.e.
+        # its disk loading stays within the practical small-rotor limit.
+        "ok": peak_disk_loading < MAX_DISK_LOADING,
     }
 
 

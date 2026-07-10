@@ -39,14 +39,14 @@ CARBON_E_GPA = 70.0           # pultruded carbon rod modulus (conservative)
 CARBON_STRENGTH_MPA = 600.0   # carbon flexural strength (conservative)
 CARBON_SPAR_D_MM = CARBON_SPAR_DIAMETER_MM   # single source in config (matches solid)
 FDM_STRENGTH_KNOCKDOWN = 0.55  # printed PLA bends weaker than bulk (interlayer bonding)
+ELASTIC_AXIS_FRAC = 0.40      # torsion axis at ~40% chord; lift acts at 25% -> nose-up torque
+AERO_CENTER_FRAC = X_AC_MAC_FRAC   # single source in config (= layout.X_AC_WING)
+POISSON = 0.35                # PLA, for shear modulus G = E / (2(1+nu))
 
 
 @lru_cache(maxsize=32)
 def _max_thickness(airfoil: str) -> float:
     return float(asb.Airfoil(airfoil).max_thickness())
-ELASTIC_AXIS_FRAC = 0.40      # torsion axis at ~40% chord; lift acts at 25% -> nose-up torque
-AERO_CENTER_FRAC = X_AC_MAC_FRAC   # single source in config (= layout.X_AC_WING)
-POISSON = 0.35                # PLA, for shear modulus G = E / (2(1+nu))
 
 
 @dataclass
