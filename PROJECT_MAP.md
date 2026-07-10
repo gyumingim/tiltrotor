@@ -61,7 +61,7 @@
 - functions: _sheet, _bl, _table, _wing_sheet, _boom_sheet, _fuselage_sheet, _tail_sheet, _solid_hulls, assembly_3view_sheet, build_part_drawings_pdf
 
 ## src/tiltrotor/printing.py  (96 lines)
-- 3D-printing export: per-part watertight STL, auto-split to fit the pri
+- 3D-printing export: per-part watertight STL, auto-split to fit the printer bed.
 - functions: _individual_solids, _split_for_bed, printable_parts, print_fit_report, export_parts_zip
 
 ## src/tiltrotor/propulsion.py  (131 lines)
@@ -69,7 +69,7 @@
 - functions: figure_of_merit_bemt, hover_power_W, cruise_power_W, hover_download_factor, _root_tip_chords, rotor_acoustics, rotor_mass_kg
 
 ## src/tiltrotor/sizing.py  (88 lines)
-- (1) Constraint diagram (matching chart) — the standard first sizing st
+- (1) Constraint diagram (matching chart) — the standard first sizing step.
 - classes: SizingResult
 - functions: compute_constraint_diagram
 
@@ -83,16 +83,8 @@
 - functions: _max_thickness, compute_structures
 
 ## src/tiltrotor/verify.py  (205 lines)
-- High-fidelity re-check of an optimized design with the REAL XFOIL and 
-- functions: binaries_available, _full_airplane, _ctrl_airplane, control_effectiveness, _interp_at, verify, _dynamic_stability
-
-## src/tiltrotor/weights.py  (92 lines)
-- Mass estimate (conceptual level).
-- functions: _airfoil_props, printed_wing_mass_kg, wing_mass_kg, battery_mass_kg, tail_mass_kg, mtow_kg
-
-## tests/test_smoke.py  (194 lines)
-- Fast smoke tests — run: .venv/Scripts/python.exe tests/test_smoke.py
-- functions: test_geometry_area_matches, test_both_tilt_configs_feasible, test_front2_costs_more_than_all4, test_weight_balance, test_layout_hover_balanced, test_tail_gives_target_static_margin, test_verify_matches_fast_within_reason, test_structures_sane, test_transition_and_climb_modeled, test_constraint_diagram, test_bom_total_near_mtow, test_solid_builds_and_exports, test_structure_calibration_scales_mtow, test_ardupilot_param_file, test_vlm_full_mesh
+- High-fidelity re-check of an optimized design with the REAL XFOIL and AVL solvers.
+- functions: binaries_available, _full_airplane, _ctrl_airplane, control_effectiveness, run, _interp_at, verify, _dynamic_stability
 
 ## tools/download_solvers.py  (41 lines)
 - Download the XFOIL and AVL binaries into <repo>/bin/ (Windows x64).
