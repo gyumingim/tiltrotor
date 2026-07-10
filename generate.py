@@ -86,6 +86,10 @@ def main():
         w(f"  battery: {bp['pack_voltage_V']:.0f}V {bp['capacity_Ah']:.1f}Ah, need >={bp['req_C_peak']:.0f}C  ok={bp['ok']}")
         w(f"  transition: v_stall {tc['v_stall_ms']:.1f}m/s, thrust margin {tc['min_thrust_margin']:.1f}, "
           f"corridor={tc['corridor_exists']}")
+        sim = flight.simulate_transition(dv, inp, r)
+        w(f"  transition sim (nonlinear): {sim['transition_time_s']:.1f}s to wing-borne, "
+          f"tilt {sim['tilt_deg'][0]:.0f}->{sim['tilt_deg'][-1]:.0f}deg, peak {sim['peak_power_W']:.0f}W, "
+          f"{sim['energy_Wh']:.2f}Wh, thrust-limited={sim['thrust_limited']}, completed={sim['completed']}")
         if modes.get("available"):
             sp, dr = modes["short_period"], modes["dutch_roll"]
             w("6-DOF DYNAMIC MODES (AVL derivatives):")

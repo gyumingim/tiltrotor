@@ -190,6 +190,19 @@ def test_transition_corridor():
     assert t["min_thrust_margin"] >= 1.0
 
 
+def test_simulate_transition():
+    """Nonlinear time-marched transition: tilt swings hover->cruise, thrust bounded."""
+    from tiltrotor.flight import simulate_transition
+    inp = DesignInputs()
+    s = simulate_transition(DV, inp, evaluate(DV, inp))
+    assert s["completed"]                                   # reaches wing-borne flight
+    assert s["transition_time_s"] > 0
+    assert s["tilt_deg"][0] < 45 and s["tilt_deg"][-1] > 85  # nacelle swings toward 90deg
+    assert s["peak_thrust_N"] <= s["T_max_N"] * 1.01        # within installed thrust
+    assert s["speed_ms"][-1] > s["speed_ms"][0]             # accelerates forward
+    assert s["speed_ms"][-1] >= s["v_stall_ms"] * 0.99      # ends wing-borne
+
+
 def test_external_payload_shrinks_pod_adds_drag():
     """External slung payload: pod not enlarged for it, but hanging drag lowers L/D."""
     from tiltrotor.config import Mission

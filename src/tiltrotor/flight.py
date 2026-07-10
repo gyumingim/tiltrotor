@@ -151,6 +151,83 @@ def transition_corridor(dv, inp, res, n: int = 25) -> dict:
     }
 
 
+def simulate_transition(dv, inp, res, a_target: float = 2.0,
+                        dt: float = 0.1, t_max: float = 60.0) -> dict:
+    """Nonlinear time-marching of the hover->cruise transition (not just the steady
+    corridor): integrate the aircraft accelerating forward while the nacelles tilt.
+
+    Model (2-D longitudinal, altitude held): command a target forward acceleration
+    a. Altitude hold fixes the rotor vertical thrust T_v = W - L(V); the horizontal
+    thrust needed is T_h = D(V) + m*a. Then the nacelle tilt and total thrust fall
+    straight out — phi = atan2(T_h, T_v), T = hypot(T_v, T_h) — so as the wing takes
+    over (L->W) the tilt naturally swings to 90deg (fully forward) with NO singularity.
+    Thrust is capped at the installed T_max, so when the design is thrust-limited the
+    achievable acceleration drops out of the physics (a realistic, slower transition)
+    rather than being assumed. Ends when the wing carries the weight (V>=v_stall):
+    that is the transition complete. Returns the full time history + go/no-go."""
+    import aerosandbox as asb
+    rho = asb.Atmosphere(altitude=inp.mission.altitude_m).density()
+    W = res.mtow_kg * G
+    m = res.mtow_kg
+    S, AR = dv.wing_area_m2, dv.aspect_ratio
+    v_stall = math.sqrt(2 * W / (rho * S * TRANSITION_CLMAX))
+    T_max = TW_CONTROL_TARGET * W
+    P_hover = res.hover_power_W
+    cruise_CD = res.cruise_CL / res.cruise_LD if res.cruise_LD > 0 else 0.05
+    cd0 = max(cruise_CD - res.cruise_CL ** 2 / (math.pi * TRANSITION_E * AR), 0.01)
+
+    t, V = 0.0, 0.0
+    ts, vs, phis, thrusts, powers, accels = [], [], [], [], [], []
+    completed, thrust_limited = False, False
+    steps = 0
+    while t < t_max and steps < int(t_max / dt) + 2:
+        steps += 1
+        q = 0.5 * rho * V * V
+        L = min(q * S * TRANSITION_CLMAX, W)
+        CL = L / (q * S) if q > 1e-9 else 0.0
+        D = q * S * (cd0 + CL * CL / (math.pi * TRANSITION_E * AR))
+        T_v = max(0.0, W - L)
+        if T_v > T_max:                                    # cannot even hold altitude
+            a, T_h = 0.0, 0.0
+        else:
+            T_h_budget = math.sqrt(max(T_max * T_max - T_v * T_v, 0.0))
+            a = (T_h_budget - D) / m                       # thrust-limited accel
+            if a > a_target:
+                a = a_target
+            else:
+                thrust_limited = True                      # couldn't make full a_target
+            if a < 0.0:
+                a = 0.0
+            T_h = D + m * a
+        T = math.hypot(T_v, T_h)
+        phi = math.degrees(math.atan2(T_h, T_v)) if T_v > 1e-6 else 90.0
+        P = P_hover * (T / W) ** 1.5 if W > 0 else 0.0
+        ts.append(t); vs.append(V); phis.append(phi)
+        thrusts.append(T); powers.append(P); accels.append(a)
+        if L >= 0.999 * W or V >= v_stall:                 # wing-borne -> done
+            completed = True
+            break
+        if a <= 1e-4:                                      # stuck: cannot accelerate
+            break
+        V += a * dt
+        t += dt
+    # energy: integrate power over the trajectory (trapezoid) -> Wh
+    energy_Wh = sum(0.5 * (powers[i] + powers[i + 1]) * dt for i in range(len(powers) - 1)) / 3600.0
+    return {
+        "time_s": ts, "speed_ms": vs, "tilt_deg": phis,
+        "thrust_N": thrusts, "power_W": powers, "accel_ms2": accels,
+        "transition_time_s": ts[-1] if ts else 0.0,
+        "v_stall_ms": v_stall,
+        "peak_thrust_N": max(thrusts) if thrusts else 0.0,
+        "peak_power_W": max(powers) if powers else 0.0,
+        "energy_Wh": energy_Wh,
+        "T_max_N": T_max,
+        "thrust_limited": thrust_limited,
+        "completed": completed,
+        "feasible": completed,                             # reached wing-borne flight
+    }
+
+
 def flight_checks(dv, inp, res, lay) -> dict:
     """Roll everything into a go/no-go flight-worthiness summary."""
     tw = hover_thrust_check(dv, inp, res)
