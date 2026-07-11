@@ -84,6 +84,11 @@ MIN_SAFETY_FACTOR = 1.6     # wing survives maneuver with POSITIVE ultimate marg
 
 DIVE_FACTOR = 1.4              # V_dive ~ 1.4 * V_cruise
 FLUTTER_MARGIN = 1.15         # must clear 1.15 * V_dive (FAR 23.629)
+# Local 3-D RANS (OpenFOAM, cfd/CFD_RESULTS.md sec.5) found the wing SEPARATES above
+# CL ~0.8 (L/D collapses 13->9). The low-fi polar can't see that stall, so we cap the
+# cruise CL below separation with margin -> the optimizer sizes the wing to cruise
+# attached. This is a CFD-derived constraint that actively carves the planform.
+CRUISE_CL_SEPARATION_LIMIT = 0.75
 
 
 def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float:
@@ -123,6 +128,8 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float
         pen += 3.0                                     # torsional divergence too low
     if not ae["flutter_ok"]:
         pen += 3.0                                     # flutter inside the flight envelope
+    if res.cruise_CL > CRUISE_CL_SEPARATION_LIMIT:
+        pen += 4.0 * (res.cruise_CL - CRUISE_CL_SEPARATION_LIMIT)   # 3-D CFD: cruise stalls
     return pen
 
 
