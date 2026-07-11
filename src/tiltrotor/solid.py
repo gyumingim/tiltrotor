@@ -30,7 +30,8 @@ _TAIL_AF = "naca0012"
 
 def _section_face(airfoil: str, chord_mm: float, y_mm: float, x_le_mm: float) -> bd.Face:
     """Planar airfoil wire at spanwise station y (in the X-Z plane), as a face."""
-    coords = asb.Airfoil(airfoil).coordinates  # unit-chord (x, z)
+    from .airfoils import resolve
+    coords = resolve(airfoil).coordinates  # unit-chord (x, z); custom section aware
     pts = [(float(x * chord_mm + x_le_mm), float(y_mm), float(z * chord_mm))
            for x, z in coords]
     return bd.make_face(bd.Polyline(*pts, close=True))

@@ -30,7 +30,8 @@ BATTERY_USABLE_FRACTION = 0.85          # don't drain below ~15%
 @lru_cache(maxsize=32)
 def _airfoil_props(name: str) -> tuple[float, float]:
     """(enclosed area / c^2, perimeter / c) for a unit-chord airfoil."""
-    c = asb.Airfoil(name).coordinates
+    from .airfoils import resolve
+    c = resolve(name).coordinates
     x, y = c[:, 0], c[:, 1]
     area = 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))  # shoelace
     perim = float(np.sum(np.hypot(np.diff(x), np.diff(y))))

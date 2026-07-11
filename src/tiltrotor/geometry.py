@@ -29,7 +29,8 @@ def build_wing(name: str, area_m2: float, dv: DesignVars, x_le: float = 0.0) -> 
     c_root, c_tip = _trapezoid_chords(area_m2, dv.span_m, dv.taper)
     half_span = dv.span_m / 2
     x_tip = x_le + half_span * np.tand(dv.sweep_deg)  # leading-edge sweep offset
-    af = asb.Airfoil(dv.airfoil)
+    from .airfoils import resolve
+    af = resolve(dv.airfoil)
     return asb.Wing(
         name=name,
         symmetric=True,

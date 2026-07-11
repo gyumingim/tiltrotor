@@ -24,8 +24,8 @@ from .mission import Result
 def _airfoil_linear_model(airfoil_name: str, Re: float, mach: float) -> dict:
     """Fit a MachUpX 'linear' airfoil (lift slope, zero-lift alpha, CD polynomial in
     CL) from the real 2-D viscous polar (NeuralFoil) at the flight Reynolds number."""
-    import aerosandbox as asb
-    af = asb.Airfoil(airfoil_name)
+    from .airfoils import resolve
+    af = resolve(airfoil_name)
     alphas = np.array([-4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0])
     aero = af.get_aero_from_neuralfoil(alpha=alphas, Re=Re, mach=mach)
     CL = np.array(aero["CL"]).flatten()

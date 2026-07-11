@@ -392,6 +392,22 @@ def test_hover_thrust_check_reports_peak():
     assert tw["ok"] == (tw["disk_loading_Nm2"] < MAX_DISK_LOADING)     # gate = hover
 
 
+def test_airfoil_resolver():
+    """Resolver is backward-compatible for catalogue names, and serves custom coords."""
+    import numpy as np
+    import aerosandbox as asb
+    from tiltrotor import airfoils
+    assert not airfoils.is_custom("clarky")
+    assert np.allclose(airfoils.resolve("naca2412").coordinates, asb.Airfoil("naca2412").coordinates)
+    custom = asb.Airfoil("naca0012").coordinates
+    airfoils.register("opt_test", custom)
+    try:
+        assert airfoils.is_custom("opt_test")
+        assert np.allclose(airfoils.resolve("opt_test").coordinates, custom)
+    finally:
+        airfoils._REGISTRY.pop("opt_test", None)
+
+
 def test_cfd_calibration():
     """CFD-anchoring: feeding back the model's own CD reproduces the current margin."""
     from tiltrotor.cfd import calibrate_drag_margin

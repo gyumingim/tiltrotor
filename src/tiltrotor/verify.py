@@ -147,7 +147,8 @@ def verify(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     target_CL = res.cruise_CL
 
     # --- XFOIL: real 2D viscous polar, profile CD at the cruise section CL ---
-    af = asb.Airfoil(dv.airfoil)
+    from .airfoils import resolve
+    af = resolve(dv.airfoil)
     xf = asb.XFoil(airfoil=af, Re=Re, mach=V / atmo.speed_of_sound(),
                    xfoil_command=str(XFOIL_CMD), timeout=60)
     xr = xf.alpha(np.arange(-2, 11, 1.0))

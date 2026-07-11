@@ -70,7 +70,8 @@ def _wing_sheet(dv, inp, res, lay, date_str, designer, parts=None):
 
     # ---- root airfoil section (analytic from coordinates — exact) ----
     ax2 = fig.add_axes([0.20, 0.31, 0.55, 0.11])
-    coords = asb.Airfoil(dv.airfoil).coordinates * Cr
+    from .airfoils import resolve
+    coords = resolve(dv.airfoil).coordinates * Cr
     g = airfoil_geo(dv.airfoil)
     _bl(ax2, coords[:, 0], coords[:, 1], lw=1.1)
     ax2.plot([0, Cr], [0, 0], color="0.45", lw=0.6, ls="-.")

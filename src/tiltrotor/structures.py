@@ -46,7 +46,8 @@ POISSON = 0.35                # PLA, for shear modulus G = E / (2(1+nu))
 
 @lru_cache(maxsize=32)
 def _max_thickness(airfoil: str) -> float:
-    return float(asb.Airfoil(airfoil).max_thickness())
+    from .airfoils import resolve
+    return float(resolve(airfoil).max_thickness())
 
 
 @dataclass

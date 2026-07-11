@@ -34,7 +34,8 @@ RED = "#b91c1c"   # dimension colour (engineering red)
 
 def airfoil_geo(name: str) -> dict:
     """Exact section geometry: max thickness/camber and their chordwise locations."""
-    af = asb.Airfoil(name)
+    from .airfoils import resolve
+    af = resolve(name)
     xs = np.linspace(0, 1, 401)
     t = np.array([af.local_thickness(x) for x in xs])
     c = np.array([af.local_camber(x) for x in xs])
@@ -87,7 +88,8 @@ def geometry_dims(dv: DesignVars, inp: DesignInputs) -> dict:
 
 def airfoil_dat(dv: DesignVars) -> str:
     """Unit-chord Selig .dat text. Scale to root/tip chord in CAD."""
-    coords = asb.Airfoil(dv.airfoil).coordinates
+    from .airfoils import resolve
+    coords = resolve(dv.airfoil).coordinates
     lines = [dv.airfoil]
     lines += [f"{x:.6f} {y:.6f}" for x, y in coords]
     return "\n".join(lines) + "\n"
@@ -158,7 +160,8 @@ def _draw_airfoil(ax, dv: DesignVars, chord_mm: float):
     All linear dimensions are stacked below the section so the top stays clear
     for the title; thickness is dimensioned between the actual surfaces at x(t).
     """
-    af = asb.Airfoil(dv.airfoil)
+    from .airfoils import resolve
+    af = resolve(dv.airfoil)
     coords = af.coordinates * chord_mm
     g = airfoil_geo(dv.airfoil)
     ymin, ymax = float(coords[:, 1].min()), float(coords[:, 1].max())
