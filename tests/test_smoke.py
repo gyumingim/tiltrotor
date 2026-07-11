@@ -392,6 +392,16 @@ def test_hover_thrust_check_reports_peak():
     assert tw["ok"] == (tw["disk_loading_Nm2"] < MAX_DISK_LOADING)     # gate = hover
 
 
+def test_jsbsim_flight():
+    """Nonlinear 6-DOF (JSBSim): disturbed pitch settles back to trim (stable)."""
+    from tiltrotor.jsbsim_fdm import simulate_flight
+    inp = DesignInputs()
+    s = simulate_flight(DV, inp, evaluate(DV, inp))
+    assert s["n_steps"] > 100
+    assert s["settled"]                              # returns to trim after the disturbance
+    assert s["short_period_omega_rad_s"] > 0
+
+
 def test_uncertainty_analysis():
     """UQ: input uncertainty -> output distribution + Sobol sensitivity (SALib)."""
     from tiltrotor.uq import uncertainty_analysis
