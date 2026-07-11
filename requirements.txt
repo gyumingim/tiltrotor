@@ -8,3 +8,5 @@ build123d==0.11.1     # parametric 3D solid (loft/fillet) -> STEP/STL export
 gmsh==4.15.2          # mesh generator (optional, for future CFD/FEM meshing)
 scipy==1.18.0         # differential_evolution global optimizer (bundled with aerosandbox)
 numpy==2.5.1
+SALib>=1.5
+jsbsim>=1.3

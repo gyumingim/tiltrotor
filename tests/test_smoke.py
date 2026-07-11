@@ -392,6 +392,16 @@ def test_hover_thrust_check_reports_peak():
     assert tw["ok"] == (tw["disk_loading_Nm2"] < MAX_DISK_LOADING)     # gate = hover
 
 
+def test_uncertainty_analysis():
+    """UQ: input uncertainty -> output distribution + Sobol sensitivity (SALib)."""
+    from tiltrotor.uq import uncertainty_analysis
+    inp = DesignInputs()
+    u = uncertainty_analysis(DV, inp, n_base=8)
+    assert u["MTOW_kg"]["std"] > 0
+    assert u["MTOW_kg"]["p95"] >= u["MTOW_kg"]["p5"]
+    assert len(u["MTOW_sobol_total"]) == 4          # one index per uncertain input
+
+
 def test_airfoil_resolver():
     """Resolver is backward-compatible for catalogue names, and serves custom coords."""
     import numpy as np
