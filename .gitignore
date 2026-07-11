@@ -42,3 +42,4 @@ cfd/openfoam/aircraft/system/forceCoeffs
 cfd/openfoam/aircraft/system/decomposeParDict-random
 cfd/openfoam/aircraft/system/decomposeParDict.6
 cfd/openfoam/aircraft/constant/turbulenceProperties
+cfd/openfoam/aircraft/constant/extendedFeatureEdgeMesh/
