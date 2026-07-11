@@ -1,0 +1,151 @@
+"""3-D finite-element structural analysis of the wing via CalculiX (in Docker).
+
+fem.py cross-checks the beam with a 1-D FEM. This goes to a real 3-D solid FEM:
+gmsh tet-meshes the actual wing solid (quadratic C3D10), CalculiX (ccx) solves the
+static maneuver load (distributed body force sized to n*W*g, root encastred), and we
+read the 3-D von Mises field + tip deflection. That is the structural fidelity step
+the 1-D beam approximates.
+
+Honest scope: the wing is modelled as SOLID PLA (one material), not the real
+infill-shell + carbon-spar composite, so it is stiffer/stronger than the real wing —
+a first 3-D FEM (the capability), with a multi-material composite 3-D model as the
+next refinement. Needs Docker + `calculix/ccx` image and `gmsh`.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+CCX_IMAGE = "calculix/ccx:latest"
+PLA_E_MPA = 3500.0
+PLA_NU = 0.35
+PLA_RHO_T_MM3 = 1.24e-9        # 1240 kg/m^3 in tonne/mm^3 (N-mm-t-s unit system)
+
+
+def _mesh_wing_inp(dv, inp, res, out_dir: Path, size_max=14.0):
+    import build123d as bd
+    import gmsh
+    from . import solid
+    wing = solid._wing(dv, dv.wing_area_m2, 0.0, spar_channel=False)
+    V_mm3 = float(wing.volume)
+    step = out_dir / "wing.step"
+    bd.export_step(wing, str(step))
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.model.add("wing")
+    gmsh.model.occ.importShapes(str(step))
+    gmsh.model.occ.synchronize()
+    gmsh.model.addPhysicalGroup(3, [v[1] for v in gmsh.model.getEntities(3)], name="EALL")
+    gmsh.option.setNumber("Mesh.MeshSizeMax", size_max)
+    gmsh.option.setNumber("Mesh.MeshSizeMin", size_max / 3)
+    gmsh.option.setNumber("Mesh.ElementOrder", 2)          # quadratic tets (C3D10)
+    gmsh.model.mesh.generate(3)
+    gmsh.write(str(out_dir / "mesh.inp"))
+    gmsh.finalize()
+    return V_mm3
+
+
+def _parse_nodes(mesh_inp: Path):
+    """Read the *NODE block (id -> x,y,z) straight from the .inp (IDs guaranteed to
+    match the element block, unlike gmsh's in-memory tags after export)."""
+    ids, xyz = [], []
+    in_node = False
+    for line in mesh_inp.read_text().splitlines():
+        s = line.strip()
+        if s.upper().startswith("*NODE"):
+            in_node = True
+            continue
+        if s.startswith("*"):
+            in_node = False
+            continue
+        if in_node and s:
+            p = s.split(",")
+            if len(p) >= 4:
+                ids.append(int(p[0]))
+                xyz.append([float(p[1]), float(p[2]), float(p[3])])
+    return np.array(ids), np.array(xyz)
+
+
+def _nset(name, ids):
+    lines = [f"*NSET, NSET={name}"]
+    for i in range(0, len(ids), 8):
+        lines.append(",".join(str(int(x)) for x in ids[i:i + 8]))
+    return "\n".join(lines) + "\n"
+
+
+def _parse_results(dat: Path):
+    txt = dat.read_text()
+    disp, vm = [], []
+    mode = None
+    for line in txt.splitlines():
+        low = line.lower()
+        if "displacements" in low:
+            mode = "U"; continue
+        if "stresses" in low:
+            mode = "S"; continue
+        p = line.split()
+        if mode == "U" and len(p) >= 4:
+            try:
+                disp.append([float(p[1]), float(p[2]), float(p[3])])
+            except ValueError:
+                mode = None
+        elif mode == "S" and len(p) >= 8:
+            try:
+                sx, sy, sz, sxy, sxz, syz = (float(x) for x in p[2:8])
+                vm.append(math_vm(sx, sy, sz, sxy, sxz, syz))
+            except ValueError:
+                mode = None
+    disp = np.array(disp) if disp else np.zeros((1, 3))
+    return {"tip_deflection_mm": float(np.abs(disp[:, 2]).max()),
+            "max_vm_MPa": float(max(vm)) if vm else 0.0}
+
+
+def math_vm(sx, sy, sz, sxy, sxz, syz):
+    return ((sx - sy) ** 2 + (sy - sz) ** 2 + (sz - sx) ** 2
+            + 6 * (sxy ** 2 + sxz ** 2 + syz ** 2)) ** 0.5 / 2 ** 0.5
+
+
+def wing_fem3d(dv, inp, res, load_factor: float = 3.5) -> dict:
+    work = Path(tempfile.mkdtemp(prefix="fem3d_"))
+    V_mm3 = _mesh_wing_inp(dv, inp, res, work)
+    ids, xyz = _parse_nodes(work / "mesh.inp")
+    # the wing is symmetric about y=0 (both halves) -> ROOT = the centre plane (attaches
+    # to the fuselage), TIPS = the two ends. (Fixing an end instead leaves a rigid mode.)
+    ymin, ymax = xyz[:, 1].min(), xyz[:, 1].max()
+    yc = 0.5 * (ymin + ymax)
+    half = ymax - yc
+    root = ids[np.abs(xyz[:, 1] - yc) < 3.0]
+    tip = ids[np.abs(xyz[:, 1] - yc) > half - 3.0]
+
+    # distributed body force whose TOTAL equals the maneuver lift n*W*g:
+    # F = rho * V * accel  ->  accel = n*W*9.81 / (rho * V)   (N-mm-t-s)
+    F_N = load_factor * res.mtow_kg * 9.81
+    accel = F_N / (PLA_RHO_T_MM3 * V_mm3)                    # mm/s^2
+
+    job = work / "job.inp"
+    job.write_text(
+        "*INCLUDE, INPUT=mesh.inp\n"
+        + _nset("ROOT", root) + _nset("TIP", tip)
+        + f"*MATERIAL, NAME=PLA\n*ELASTIC\n{PLA_E_MPA},{PLA_NU}\n*DENSITY\n{PLA_RHO_T_MM3}\n"
+        + "*SOLID SECTION, ELSET=EALL, MATERIAL=PLA\n"
+        + "*STEP\n*STATIC\n*BOUNDARY\nROOT,1,3\n"
+        + f"*DLOAD\nEALL,GRAV,{accel:.6g},0,0,1\n"
+        + "*NODE PRINT, NSET=TIP\nU\n*EL PRINT, ELSET=EALL\nS\n*END STEP\n",
+        encoding="utf-8")
+
+    import shutil
+    docker = shutil.which("docker") or shutil.which("docker.exe") or "docker"
+    vol = str(work).replace("\\", "/")                       # docker wants forward slashes
+    subprocess.run([docker, "run", "--rm", "-v", f"{vol}:/data", CCX_IMAGE, "ccx", "job"],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r = _parse_results(work / "job.dat")
+
+    from .fem import fem_beam
+    beam = fem_beam(dv, inp, res, load_factor)
+    r.update(n_nodes=len(ids), wing_volume_mm3=V_mm3, load_factor=load_factor,
+             beam_tip_mm=beam.tip_deflection_mm, note="solid-PLA 3-D FEM (stiffer than infill+spar)")
+    return r

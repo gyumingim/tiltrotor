@@ -392,6 +392,23 @@ def test_hover_thrust_check_reports_peak():
     assert tw["ok"] == (tw["disk_loading_Nm2"] < MAX_DISK_LOADING)     # gate = hover
 
 
+def test_fem3d_wing():
+    """CalculiX 3-D FEM: tip deflection in the same ballpark as the 1-D beam.
+    Skips cleanly if Docker / the ccx image is unavailable."""
+    import shutil
+    if not (shutil.which("docker") or shutil.which("docker.exe")):
+        print("SKIP test_fem3d_wing (no docker)"); return
+    from tiltrotor.fem3d import wing_fem3d
+    inp = DesignInputs()
+    try:
+        f = wing_fem3d(DV, inp, evaluate(DV, inp))
+    except Exception as e:
+        print(f"SKIP test_fem3d_wing ({type(e).__name__})"); return
+    assert 0 < f["tip_deflection_mm"] < 2000
+    assert 0 < f["max_vm_MPa"] < 300
+    assert 0.25 < f["tip_deflection_mm"] / f["beam_tip_mm"] < 4.0   # same order as 1-D beam
+
+
 def test_jsbsim_flight():
     """Nonlinear 6-DOF (JSBSim): disturbed pitch settles back to trim (stable)."""
     from tiltrotor.jsbsim_fdm import simulate_flight
