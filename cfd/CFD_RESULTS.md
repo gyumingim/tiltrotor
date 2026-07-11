@@ -71,6 +71,36 @@ anchor: the real fuselage drag sits between the two, and the tool's x1.35 whole-
 aircraft margin plausibly covers the gap. A stable 2nd-order fuselage anchor needs a
 blunter nose treatment or a different solver (SimScale) — future work.
 
+## 5. FULL 3-D RANS — done LOCALLY (OpenFOAM in Docker)
+The 3-D wall (gmsh can't do viscous layers) is beaten by **OpenFOAM v2512 in Docker**
+(`cfd/openfoam/`): snappyHexMesh does the prism-layer meshing, simpleFoam the RANS.
+Machine: 16 cores / 63 GB. Case = the wing-body-tail OML (`oml.stl`), kOmegaSST,
+U=20 m/s, Re_MAC~1.5e5, forceCoeffs on the aircraft patch. 1.98 M cells, **98 % layer
+coverage, y+ avg 16** (the layer fix: 3 layers, absolute first-thickness 0.6 mm, low
+minThickness, featureAngle 60 — the medial-axis default failed at 1-2 %).
+
+| AoA | CL | CD | L/D | flow |
+|---|---|---|---|---|
+| 4 deg | 0.665 | 0.0505 | **13.2** | attached (Cd_press 0.036) |
+| 8 deg | 0.83 | 0.088 | 9.4 | **separated** (Cd_press 0.075) |
+
+**Two findings — this is the payoff of 3-D CFD:**
+1. **At attached flow the low-fi tool is VALIDATED**: CFD L/D 13.2 @ CL 0.67 vs the
+   tool's 13.6 — 3 % agreement. The VLM+buildup cruise aero is trustworthy where the
+   flow is attached.
+2. **CFD catches a real design flaw the tool misses**: the tool assumes cruise at
+   CL 1.0, but the wing SEPARATES before reaching it (CL tops out ~0.83, L/D collapses
+   to 9.4). Fully-turbulent RANS *delays* separation, so the real transitional flow
+   separates even earlier — the finding is conservative. The design's cruise CL 1.0 is
+   not achievable cleanly.
+
+**Design correction:** cruise below the separation limit (CL ~0.65-0.7) — i.e. cruise
+faster (~24 m/s) or lower the wing loading (~1.5x wing area).
+
+Caveats: fully-turbulent (no transition -> over-predicts friction at this low Re);
+moderate mesh (2 M cells, wall-function y+); no stopped rotors/booms in the CFD
+geometry. Reproduce: `cfd/openfoam/aircraft` + `docker run opencfd/openfoam-default`.
+
 ## Reproduce
 ```
 python cfd/run_airfoil_su2.py sd7037 150000 0.15 5      # mesh + solve + parse

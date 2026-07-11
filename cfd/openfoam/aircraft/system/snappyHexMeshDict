@@ -1,0 +1,51 @@
+FoamFile { version 2.0; format ascii; class dictionary; object snappyHexMeshDict; }
+castellatedMesh false;
+snap            false;
+addLayers       true;
+
+geometry
+{
+    aircraft.stl { type triSurfaceMesh; name aircraft; }
+    refineBox { type box; min (-0.6 -0.9 -0.25); max (1.5 0.9 0.45); }
+}
+
+castellatedMeshControls
+{
+    maxLocalCells 2000000;
+    maxGlobalCells 12000000;
+    minRefinementCells 10;
+    maxLoadUnbalance 0.10;
+    nCellsBetweenLevels 3;
+    features ( { file "aircraft.eMesh"; level 5; } );
+    refinementSurfaces { aircraft { level (5 6); patchInfo { type wall; } } }
+    resolveFeatureAngle 30;
+    refinementRegions { refineBox { mode inside; levels ((1e15 4)); } }
+    locationInMesh (-2 0 1);
+    allowFreeStandingZoneFaces true;
+}
+
+snapControls
+{
+    nSmoothPatch 3; tolerance 2.0; nSolveIter 30; nRelaxIter 8;
+    nFeatureSnapIter 10; implicitFeatureSnap false; explicitFeatureSnap true; multiRegionFeatureSnap false;
+}
+
+addLayersControls
+{
+    relativeSizes false;
+    layers { aircraft { nSurfaceLayers 3; } }
+    expansionRatio 1.3;
+    firstLayerThickness 0.0006;
+    minThickness 0.00005;
+    nGrow 0;
+    featureAngle 60;
+    slipFeatureAngle 30;
+    nRelaxIter 8;
+    nSmoothSurfaceNormals 1; nSmoothNormals 3; nSmoothThickness 10;
+    maxFaceThicknessRatio 0.5; maxThicknessToMedialRatio 0.6;
+    minMedialAxisAngle 70; nBufferCellsNoExtrude 0; nLayerIter 50;
+}
+
+meshQualityControls { #include "meshQualityDict" }
+writeFlags ( scalarLevels layerSets layerFields );
+mergeTolerance 1e-6;
