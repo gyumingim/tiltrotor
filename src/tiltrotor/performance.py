@@ -259,14 +259,29 @@ def payload_range(dv, inp, res, payloads_kg=None, n: int = 25) -> dict:
     else:
         payloads = sorted(float(p) for p in payloads_kg)
 
-    pts = [point(p) for p in payloads]
+    # per-point guard: a degenerate payload (e.g. a borderline design where a single
+    # sweep point drives an intermediate quantity out of domain) must not crash the whole
+    # sweep — skip it and keep the valid points, so payload_range is robust to any design.
+    pts = []
+    for p in payloads:
+        try:
+            pt = point(p)
+        except (ValueError, ZeroDivisionError, FloatingPointError):
+            continue
+        if all(np.isfinite(v) for v in (pt["endurance_min"], pt["range_km"], pt["weight_kg"])):
+            pts.append(pt)
+    if not pts:                                                  # never return empty
+        pts = [point(max(pay_design, 0.0))]
 
     def col(key):
         return np.array([pt[key] for pt in pts], dtype=float)
 
     max_payload_point = max(pts, key=lambda d: d["payload_kg"])   # top of y-axis (batt -> 0)
     max_range_point = max(pts, key=lambda d: d["range_km"])       # ferry (min payload)
-    corner_point = point(pay_design)                             # knee: max payload w/ full batt
+    try:
+        corner_point = point(pay_design)                         # knee: max payload w/ full batt
+    except (ValueError, ZeroDivisionError, FloatingPointError):
+        corner_point = max_payload_point
 
     return {
         "payloads_kg": col("payload_kg"),
