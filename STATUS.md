@@ -101,6 +101,19 @@ generate 산출물에 dossier.pdf 추가. 신규 테스트 fsi_twoway/dossier �
 - (진행) 페이로드-항속 선도, delta-3 pitch-flap 훨 해법(표준 XV-15/V-22 cure가 통하는지).
 generate에 쉘FEM·flap훨·게인스케줄 통합. 신규 테스트 fem_shell/whirl_flap/whirl_rbdo/schedule 통과.
 
+**9차: 훨플러터 완전해결 + 아에로 검증 + 품질 (2026-07-13 새벽, 자율):**
+- **블레이드 구조·동역학**(`blade_structure.py`): 회전보 flap/lag/torsion(Southwell), CF장력 762N, 응력여유 +5.34.
+  핵심: 실제 flap **ν=1.29**(가정 1.1보다 뻣뻣) — 훨플러터에 직결.
+- **훨플러터 확정평가**(`whirl_assessment.py`): 블레이드 실제 ν로 전 체인 종합. 강체 39(false pass)→
+  flap+실제ν **30.7**(맨몸 아슬 FAIL)→+표준 δ3 −15°(XV-15/V-22) **32.9 통과**. **최종: 실블레이드강성+표준
+  δ3면 통과** — 초기 "17 FAIL/uncleanable"은 소프트 gimbal 가정 탓. NASA급 완결 결론.
+- **적대적 리뷰 → 실버그 수정**: 훨 검출이 상승 영교차만 잡아 전속도 불안정 설계가 clear=True 오판정
+  (false-pass). damping_low≥0 가드로 3파일 수정, synthetic 검증. (나머지 δ3 부호 등은 코드 맞음/문서 캐비엇.)
+- **전기체 3D RANS 드래그 폴라**(`cfd/CFD_RESULTS.md §7`): 4점(AoA 2/4/5/8°) L/D 11.6/13.2/13.2/9.7,
+  **분리경계 CL 0.73-0.84가 툴의 0.75 순항분리한계를 거의 정확히 bracket**, 가정 CL 1.0 도달불가. 실지오메트리 검증.
+- **게인스케줄 SAS·페이로드-항속·복합재 쉘FEM(1.83배 유연)·훨-flap RBDO(박스한계)** 등 포함. generate 통합.
+전 신규 테스트 그린(62 src모듈, 23 테스트파일). 커밋마다 push, pathspec 커밋으로 레이스 방지.
+
 ### 소프트웨어 천장 로드맵 5기둥 (2026-07-12) — "100%까지" 자율 구현
 사용자 "리서치 검증 후 전부 적용, 끝까지, 허락받지말고". `docs/ROADMAP_TO_SOFTWARE_100.md`의
 8분야 중 상승폭 큰 5개를 모듈→검증→커밋. 전체 진척 **~22%→~37%**. 45→49 테스트.
