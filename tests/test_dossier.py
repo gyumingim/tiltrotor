@@ -34,10 +34,19 @@ def test_dossier_scorecard_and_verdict():
     res = evaluate(DV, inp)
     D, _E = dossier._gather(DV, inp, res)
     rows, overall = dossier._scorecard(D, res)
-    assert len(rows) == 6                              # one row per discipline
+    assert len(rows) == 8                              # one row per discipline
     assert overall in ("GO", "CAUTION", "NO-GO")       # a real, honest verdict
     for _disc, verdict, _basis in rows:
         assert verdict in ("GO", "CAUTION", "NO-GO", "N/A")
+    # the newer disciplines are present and graded
+    discs = {r[0] for r in rows}
+    assert any("whirl flutter" in d.lower() for d in discs)
+    assert any("conversion corridor" in d.lower() for d in discs)
+    assert any("mission performance" in d.lower() for d in discs)
+    # top recommendations are generated and non-empty
+    recs = dossier._recommendations(D)
+    assert isinstance(recs, list) and len(recs) >= 1
+    assert all(isinstance(r, str) and r for r in recs)
 
 
 if __name__ == "__main__":
