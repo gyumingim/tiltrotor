@@ -209,6 +209,61 @@ python genmesh.py                     # host venv (gmsh+aerosandbox) -> sd7037.m
 # Allrun converts the mesh + runs BOTH kOmegaSST and kOmegaSSTLM, prints CD/CL, gammaInt min/max, y+.
 ```
 
+## 7. Whole-aircraft DRAG POLAR — 3 more AoA on the SAME validated mesh
+§5 gave ONE whole-aircraft point (AoA 4°). To turn that into aero *credibility* I solved the
+**same 1.98 M-cell mesh** (kOmegaSST, U=20 m/s, Re_MAC ~1.5e5, y+ avg 16, 98 % layer coverage) at
+three more angles of attack — rotating only the freestream `U` and the lift/drag directions, never
+re-meshing. Each solve reused `constant/polyMesh`, re-initialised with `potentialFoam`, and the
+attached points converged dead-flat in <150 iterations. Forces read from the solver-log `forceCoeffs`
+total/pressure/viscous breakdown.
+
+| AoA | CL | CD | L/D | Cd_press | Cd_visc | press. frac | CmPitch | flow state |
+|---|---|---|---|---|---|---|---|---|
+| 2° | 0.500 | 0.0429 | 11.6 | 0.0283 | 0.0147 | 66 % | 0.239 | attached, steady |
+| 4° (§5) | 0.665 | 0.0505 | 13.2 | 0.0362 | 0.0143 | 72 % | 0.347 | attached, steady |
+| 5° | 0.733 | 0.0555 | **13.2** | 0.0416 | 0.0140 | 75 % | 0.394 | attached, steady (peak L/D) |
+| 8° | 0.837\* | 0.0862\* | 9.7 | 0.0736 | 0.0126 | **85 %** | 0.442 | **SEPARATED, unsteady** |
+
+\* At 8° the steady solver does **not** settle — CL/CD oscillate (CL 0.816–0.854, ±0.019; CD 0.084–0.089)
+around the tabulated 150-iteration mean. That failure to reach a steady state is itself the separation
+signature (unsteady separated wake). The 2°/4°/5° points are flat to 4 significant figures.
+
+**What the polar shows that one point could not — three findings:**
+
+1. **L/D peaks ~13.2 at CL 0.66–0.73 (AoA 4–5°) and the low-fi tool is validated across the whole
+   attached range**, not just at one point: CFD L/D 13.2 vs the VLM+buildup 13.6 (§5) holds from CL 0.50
+   to 0.73. The cruise aero is trustworthy wherever the flow stays attached.
+2. **Separation onset lands right on the tool's CL ≈ 0.75 limit.** The lift-curve slope is ~0.08/deg
+   through 5° (CL 0.73) then *halves* to ~0.035/deg out to 8°, while L/D collapses 13.2 → 9.7 and the
+   solution goes unsteady. Attached high-L/D flow survives to CL 0.73; by CL 0.84 the wing is separated.
+   The separation boundary (CL 0.73–0.84) brackets the tool's ~0.75 cruise-CL-separation limit almost
+   exactly.
+3. **Pressure-drag fraction rises monotonically 66 → 72 → 75 → 85 %** with α — the drag build-up shifts
+   from friction-limited (attached) to form/pressure-limited (separated). The jump to 85 % at 8°
+   (Cd_press 0.074, up from 0.042 at 5°) is the form-drag explosion of a separated aft surface: the
+   *rear* pressure drag Cd(r) more than doubles (0.020 → 0.052) while the front barely moves — separation
+   is aft, as expected.
+
+**Verdict — the polar CONFIRMS both earlier claims.** It reproduces the §5 single point (4°: CL 0.665,
+L/D 13.2) and the §5 separated point on the same mesh (8°: CL 0.83 → here 0.84, L/D 9.4 → 9.7,
+Cd_press 0.075 → 0.074), and it independently confirms the tool's cruise-CL-separation limit (~0.75):
+the aircraft holds attached flow only to CL ~0.73, and the tool's *assumed* cruise CL 1.0 is never
+reached — the polar tops out, already separated and unsteady, near CL 0.84. Design implication is
+unchanged from §5: cruise below CL ~0.7 (fly faster, ~24 m/s, or add wing area ~1.5×).
+
+Same honest caveats as §5: fully-turbulent (no transition → over-predicts friction at this low Re, so
+the *real* transitional wing separates even earlier — the CL-limit finding is **conservative**); moderate
+mesh with wall-function y+ (avg 16); geometry is the clean wing-body-tail OML with **no rotors, booms or
+nacelles**. Reproduce (reuse the existing `constant/polyMesh`, no re-mesh): set `0/U` = (20 cosα, 0,
+20 sinα) with the same on all freestream patches, and `system/controlDict` forceCoeffs
+liftDir = (−sinα, 0, cosα), dragDir = (cosα, 0, sinα); then
+```
+rm -rf processor*; decomposePar -force
+mpirun -np 8 potentialFoam -parallel -writephi
+mpirun -np 8 simpleFoam -parallel      # endTime 400 is ample — attached points flat by iter ~120
+# CL/CD/Cm + pressure|viscous split: last "forceCoeffs forceCoeffs write" block in the solver log
+```
+
 ## Reproduce
 ```
 python cfd/run_airfoil_su2.py sd7037 150000 0.15 5      # mesh + solve + parse
