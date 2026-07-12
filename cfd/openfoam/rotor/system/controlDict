@@ -19,6 +19,6 @@ functions
         rhoInf          1.225;
         CofR            (0 0 0);
         writeControl    timeStep;
-        writeInterval   50;
+        writeInterval   10;
     }
 }

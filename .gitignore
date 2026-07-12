@@ -79,3 +79,8 @@ problem_out/
 problem*_out/
 *_out/reports/
 .openmdao_out
+
+# rotor CFD run artifacts (reproducible)
+cfd/openfoam/_driver.*
+cfd/openfoam/rotor/force_*.dat
+cfd/openfoam/rotor/*_results.txt
