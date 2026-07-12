@@ -101,7 +101,7 @@ cfd/                 SU2 실측 RANS 로컬 구동(메시생성·러너·결과)
 app/dashboard.py     Streamlit 웹 UI
 validation/          실제 데이터 대조 (validate.py)
 docs/                로드맵·CFD 조사·유사프로젝트·개선점·검증
-tests/test_smoke.py  회귀 테스트 (44종)
+tests/test_smoke.py  코어 회귀 테스트 + 분야별 test_*.py 24종
 ```
 
 ---
@@ -125,21 +125,28 @@ tests/test_smoke.py  회귀 테스트 (44종)
 - **구조 3D FEM** = 빔모델 + 1D FEM 크로스체크(`fem.py`) + **CalculiX 3D 솔리드 FEM(`fem3d.py`, Docker)**
 - **향후 과제**: 고충실도 MACH-Aero(RANS+쉘 adjoint)·preCICE FSI 공탄성, 좌굴/복합재 FEM, 표준화 V&V
 
-## 고충실도 검증 계층 (`generate.py thorough`, 도구 있으면 자동 실행)
+## 고충실도 검증 계층 (`generate.py thorough [robust]`, 도구 있으면 자동 실행)
 
-개념설계를 넘어 소프트웨어 천장으로 끌어올리는 교차검증 — 없으면 graceful skip:
+개념설계를 넘어 소프트웨어 천장(고신뢰 예측, 미검증)으로 끌어올리는 다분야 고충실도 —
+전부 무료/오픈소스, 도구 없으면 graceful skip. `robust`를 붙이면 RBDO 강건설계를 산출.
 
-| 분야 | 도구 | 모듈 | 검증 |
-|---|---|---|---|
-| V&V/UQ | SALib (Sobol) | `uq.py` | 입력 불확실성→출력 분포 + 민감도 |
-| 비행역학 | JSBSim 6-DOF | `jsbsim_fdm.py` | 비선형 시간응답 ↔ 선형 모드 |
-| MDO | OpenAeroStruct | `oas_mdo.py` | VLM↔빔 연성 그래디언트 최적 |
-| 구조 | CalculiX (Docker) | `fem3d.py` | 3D 솔리드 tet FEM ↔ 1D 빔 |
-| 공력 | SU2 전이 CFD | `cfd/su2_cases/sd7037_transition/` | γ-Reθ·BCM ↔ XFOIL (§`cfd/CFD_RESULTS.md`) |
+| 분야 | 모듈 | 방법 / 검증 |
+|---|---|---|
+| **공력** | `cfd/openfoam`, `cfd/su2_cases` | 3D RANS(OpenFOAM) 전기체 폴라 — 분리한계 CL 0.75 검증; 전이 CFD(SU2/OpenFOAM γ-Reθ, model-family 한계 규명); GCI 격자수렴 2.95% |
+| **구조** | `fem3d.py`·`fem_shell.py`·`composite.py` | CalculiX 3D FEM(솔리드+얇은벽 쉘, 쉘=1.83배 유연)·좌굴·복합재 ply(CLT+Tsai-Wu) |
+| **공탄성** | `flutter_modal.py`·`whirl_assessment.py`·`whirl_delta3.py` | 모달 p-k 플러터·테일러링·**프롭로터 훨플러터**(블레이드 실ν+δ₃, 틸트로터 정의 불안정성) |
+| **비행역학·제어** | `jsbsim_fdm.py`·`handling_qualities.py`·`control_schedule.py` | 6-DOF(JSBSim)·돌풍+FCS·조종성(MIL-STD-1797)·게인스케줄 SAS(전엔벨로프 Level 1) |
+| **MDO** | `oas_mdo.py`·`optimize.py robust` | 연성 공력-구조(OpenAeroStruct)·RBDO 강건최적(신뢰성 21→99.6%) |
+| **추진·블레이드** | `bemt.py`·`blade_structure.py`·`cfd/openfoam/rotor` | BEMT·블레이드 동역학(flap/lag/torsion·CF장력)·로터 다운로드 CFD |
+| **V&V/UQ** | `uq.py`·`reliability.py`·`dossier.py` | Sobol UQ·신뢰성 β·NASA-STD-7009B 신뢰성척도·9페이지 설계 dossier |
+| **작동·안전·시스템** | `conversion_corridor.py`·`survivability.py`·`thermal.py`·`acoustics.py`·`flight_envelope.py` | 전환 코리도·파워손실 생존성·열해석·음향/피탐·V-n 엔벨로프·페이로드-항속 |
+
+상세 로드맵·진척: `docs/ROADMAP_TO_SOFTWARE_100.md`, `STATUS.md`. V&V 신뢰성: `docs/VV_CREDIBILITY.md`.
 
 ## 테스트
 
 ```bash
-.venv/Scripts/python.exe tests/test_smoke.py     # 49종 (도구 없는 고충실도는 skip)
+.venv/Scripts/python.exe tests/test_smoke.py     # 코어 (Docker/도구 없는 고충실도는 skip)
+# 분야별: tests/test_*.py 24종 (composite·whirl·flutter·corridor·survivability 등)
 .venv/Scripts/python.exe validation/validate.py  # 실데이터 대조
 ```
