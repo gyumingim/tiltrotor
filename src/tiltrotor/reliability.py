@@ -1,0 +1,279 @@
+"""Reliability-based margin assessment — turn the deterministic pass/fail
+constraints into PROBABILISTIC ones under input uncertainty.
+
+WHY THIS MATTERS
+----------------
+A single deterministic run reports a *point* margin: "safety factor 1.66 > 1.6,
+PASS". But every input is uncertain (the drag margin is a guess, the payload
+varies, the printed-wing weight model is calibrated, the cruise speed drifts —
+see ``uq.UNCERTAIN``). A margin of "+0.06" that evaporates the moment the payload
+is 0.2 kg heavy is not the same design as a margin of "+0.06" that holds across
+the whole input box. This module answers the military-reliability question the
+deterministic checks cannot: *under the assumed input uncertainty, what is the
+PROBABILITY each constraint is met, and how many standard deviations of margin
+(the reliability index beta) does the design carry?*
+
+WHAT IT DOES
+------------
+Monte-Carlo the SAME uncertain inputs as ``uq.py`` (Latin-hypercube over the
+``UNCERTAIN`` ranges), re-``evaluate`` the design at each sample, and evaluate a
+set of CONSTRAINT MARGINS ``g`` (limit-state functions), each defined so that
+``g > 0`` = the constraint is satisfied. For each constraint we report:
+
+* ``P``     = P(g > 0), the probability of satisfaction (fraction of samples),
+* ``beta``  = the reliability index, beta = Phi^-1(P) (inverse standard-normal
+              CDF, ``scipy.stats.norm.ppf``), clamped to a finite range,
+* ``mean_g`` / ``std_g`` = the margin distribution.
+
+We then report the GOVERNING (least-reliable, smallest-beta) constraint and the
+overall SYSTEM RELIABILITY = P(all constraints satisfied simultaneously),
+computed from the joint samples (so it is always <= every individual P — a
+sample that clears every limit is, by construction, in each single-limit pass
+set).
+
+RELIABILITY INDEX (the beta = Phi^-1(P) framing)
+------------------------------------------------
+In first-order reliability (FORM), the reliability index beta is the distance,
+in standard-normal space, from the origin to the limit-state surface g = 0; the
+probability of success is P_s = Phi(beta), hence beta = Phi^-1(P_s). We do not
+run a FORM search here — instead we estimate P_s directly by Monte-Carlo
+(sample fraction) and *map* it to an equivalent beta through the same
+normal-quantile relation. This is the standard "generalized reliability index"
+(Ditlevsen). beta ~ 3 corresponds to P_s ~ 0.9987 (~1 failure in 740); beta ~ 4
+to P_s ~ 0.99997 — the sort of targets a military airframe is held to.
+
+Reference: A. Haldar & S. Mahadevan, *Probability, Reliability and Statistical
+Methods in Engineering Design* (Wiley, 2000), ch. 7 (the reliability index and
+FORM); O. Ditlevsen, "Generalized Second Moment Reliability Index," *J. Struct.
+Mech.* 7(4), 1979 (beta = Phi^-1(P_s)).
+
+HONEST SCOPE
+------------
+* This is reliability w.r.t. the ASSUMED INPUT DISTRIBUTIONS ONLY — the uniform
+  ranges declared in ``uq.UNCERTAIN``. MODEL-FORM uncertainty (the low-fidelity
+  aero/structural models themselves being wrong) is NOT included; a real
+  certification reliability would fold that in as an extra dispersion.
+* beta is obtained from the SAMPLE-FRACTION normal approximation, not a true
+  FORM design-point search. With ``n`` samples the smallest resolvable failure
+  probability is ~1/n, so a "0 failures" constraint reports beta at the clamp
+  ceiling (a LOWER bound on beta, flagged ``beta_is_bound``), not literally
+  infinite reliability.
+* Constraint definitions mirror the deterministic gates in ``optimize.py``
+  (``MIN_SAFETY_FACTOR`` = 1.6, flutter clearance 1.15*V_dive, hover disk
+  loading, gust load limit, hover thermal) — single source, no re-derivation.
+
+Pure Python + numpy + scipy.stats + SALib. No Docker (the flutter margin uses
+``flutter_pk`` with the analytical modal fallback, ``modal={"available": False}``).
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.stats import norm
+
+from .config import DesignInputs, DesignVars
+from .mission import evaluate
+from .uq import UNCERTAIN, _perturbed_inputs
+
+# beta = Phi^-1(P) diverges at P = 0 or 1; clamp to a finite, honest range. A
+# design with zero observed failures in n samples cannot be distinguished from
+# P slightly below 1, so its beta is reported at this ceiling and flagged as a
+# lower bound. +/-8 corresponds to P ~ 1e-15 / 1 - 1e-15 (well beyond any n we run).
+BETA_CLAMP = 8.0
+_P_EPS = float(norm.cdf(-BETA_CLAMP))     # P floor/ceiling matching the beta clamp
+
+# Design values the constraints are checked against (mirror optimize.py gates).
+_DESIGN_GUST_MS = 9.0                     # design discrete gust (gust.pratt_gust_load default)
+
+
+@dataclass
+class ConstraintReliability:
+    name: str
+    g_definition: str        # human-readable limit-state definition (g > 0 = pass)
+    P: float                 # probability of satisfaction, P(g > 0)
+    beta: float              # reliability index beta = Phi^-1(P), clamped
+    beta_is_bound: bool      # True if beta hit the clamp (0 failures or 0 successes)
+    mean_g: float            # mean margin over feasible samples
+    std_g: float             # std of the margin over feasible samples
+    n_fail: int              # samples with g <= 0 (infeasible samples counted as fail)
+
+
+def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
+    """Evaluate every constraint's limit-state margin g (g > 0 = satisfied) for
+    one (perturbed) design point. All checks reuse the verified analysis modules
+    and mirror the deterministic gates the optimizer enforces.
+
+    Raises are caught by the caller and treated as an infeasible (failed) sample.
+    """
+    from .structures import compute_structures
+    from .flight import hover_thrust_check, MAX_DISK_LOADING
+    from .gust import pratt_gust_load
+    from .optimize import MIN_SAFETY_FACTOR
+    from .thermal import thermal_analysis
+    from .flutter_modal import flutter_pk
+
+    # --- Structural safety factor (sized to the WORST of maneuver & gust load,
+    #     exactly as optimize._constraint_penalty). g = SF - 1.6.
+    gust = pratt_gust_load(dv, inp, res)
+    worst_n = max(3.5, gust["n_total"])
+    sf = compute_structures(dv, inp, res, load_factor=worst_n).safety_factor
+    g_struct = sf - MIN_SAFETY_FACTOR
+
+    # --- Gust load stays inside the structural envelope. The largest survivable
+    #     gust vs the design gust; g = U_survivable/U_design - 1 (equivalently the
+    #     gust load factor stays <= the 3.5 g limit the wing is sized to).
+    u_surv = gust["max_survivable_gust_ms"]
+    g_gust = u_surv / _DESIGN_GUST_MS - 1.0
+
+    # --- Flutter clearance. flutter_margin = V_flutter / (1.15 * V_dive); g = margin - 1.
+    #     modal={"available": False} forces the analytical cantilever-frequency
+    #     fallback (no CalculiX / Docker) so it is cheap per sample.
+    fl = flutter_pk(dv, inp, res, modal={"available": False})
+    fm = fl["flutter_margin"]
+    g_flutter = (fm - 1.0) if math.isfinite(fm) else BETA_CLAMP   # inf margin => strongly satisfied
+
+    # --- Hover thermal limit. Binary gate: g = +1 if thermal_ok else -1.
+    th = thermal_analysis(dv, inp, res)
+    g_thermal = 1.0 if th["thermal_ok"] else -1.0
+
+    # --- Hover thrust / disk-loading practicality. Margin = MAX_DISK_LOADING /
+    #     disk_loading; g = margin - 1 (> 0 iff disk loading is below the limit,
+    #     matching hover_thrust_check["ok"]).
+    tw = hover_thrust_check(dv, inp, res)
+    dl = tw["disk_loading_Nm2"]
+    g_hover = (MAX_DISK_LOADING / dl - 1.0) if dl > 0 else -1.0
+
+    return {
+        "structural_sf": g_struct,
+        "gust_load": g_gust,
+        "flutter": g_flutter,
+        "thermal": g_thermal,
+        "hover_thrust": g_hover,
+    }
+
+
+# Human-readable limit-state definitions (documented in the return dict).
+_G_DEFS = {
+    "structural_sf": "g = safety_factor(worst of 3.5g maneuver & gust) - 1.6",
+    "gust_load": "g = max_survivable_gust / 9.0 m/s - 1  (gust load factor <= 3.5g limit)",
+    "flutter": "g = flutter_margin - 1,  flutter_margin = V_flutter / (1.15 * V_dive)",
+    "thermal": "g = +1 if hover thermal_ok else -1 (binary)",
+    "hover_thrust": "g = MAX_DISK_LOADING / hover_disk_loading - 1",
+}
+
+
+def _beta_from_P(P: float) -> tuple[float, bool]:
+    """Map a probability of satisfaction to the reliability index beta = Phi^-1(P),
+    clamped to [-BETA_CLAMP, BETA_CLAMP]. Returns (beta, hit_clamp)."""
+    P_c = min(max(P, _P_EPS), 1.0 - _P_EPS)
+    beta = float(np.clip(norm.ppf(P_c), -BETA_CLAMP, BETA_CLAMP))
+    hit = bool(P >= 1.0 - _P_EPS or P <= _P_EPS)
+    return beta, hit
+
+
+def reliability_analysis(dv: DesignVars, inp: DesignInputs, n: int = 512,
+                         seed: int = 0) -> dict:
+    """Reliability-based margin assessment via Monte-Carlo over the uncertain inputs.
+
+    Latin-hypercube-samples the ``uq.UNCERTAIN`` input ranges (exactly ``n``
+    samples), re-``evaluate``s the design at each, evaluates every constraint's
+    limit-state margin ``g`` (``g > 0`` = satisfied), and reports per-constraint
+    probability of satisfaction ``P``, reliability index ``beta = Phi^-1(P)`` and
+    the margin mean/std, plus the governing (least-reliable) constraint and the
+    overall system reliability ``P(all constraints satisfied)``.
+
+    INFEASIBLE / NaN SAMPLES ARE COUNTED AS FAILURES of every constraint (a design
+    that fails to converge does not meet its margins). The count is reported as
+    ``n_infeasible``; the margin mean/std are taken over the FINITE samples only.
+
+    Parameters
+    ----------
+    dv, inp : the baseline design and its inputs (uncertainty is applied on top).
+    n       : number of Monte-Carlo (Latin-hypercube) samples.
+    seed    : RNG seed for the Latin-hypercube sampler (reproducibility).
+    """
+    from SALib.sample import latin
+
+    names = [u[0] for u in UNCERTAIN]
+    problem = {"num_vars": len(UNCERTAIN), "names": names,
+               "bounds": [[u[1], u[2]] for u in UNCERTAIN]}
+    X = latin.sample(problem, n, seed=seed)     # exactly n rows (unlike the Sobol sampler)
+
+    cons = list(_G_DEFS.keys())
+    # g[name] holds one margin per sample (NaN for an infeasible/failed sample).
+    g = {c: np.full(len(X), np.nan) for c in cons}
+    n_infeasible = 0
+
+    for i, row in enumerate(X):
+        try:
+            pin = _perturbed_inputs(inp, row)   # dv is unchanged; only the inputs are perturbed
+            res = evaluate(dv, pin)
+            if not res.feasible:
+                n_infeasible += 1
+                continue
+            m = _constraint_margins(dv, pin, res)
+            for c in cons:
+                v = m[c]
+                g[c][i] = v if np.isfinite(v) else np.nan
+        except Exception:                       # noqa: BLE001 - any failure = infeasible sample
+            n_infeasible += 1
+            continue
+
+    N = len(X)
+    # A sample "passes" constraint c iff g > 0 AND finite. NaN (infeasible) = fail.
+    pass_mask = {c: (g[c] > 0.0) & np.isfinite(g[c]) for c in cons}
+
+    constraints: dict[str, dict] = {}
+    for c in cons:
+        finite = g[c][np.isfinite(g[c])]
+        n_pass = int(pass_mask[c].sum())
+        P = n_pass / N if N else 0.0
+        beta, is_bound = _beta_from_P(P)
+        constraints[c] = ConstraintReliability(
+            name=c, g_definition=_G_DEFS[c], P=P, beta=beta, beta_is_bound=is_bound,
+            mean_g=float(finite.mean()) if finite.size else float("nan"),
+            std_g=float(finite.std()) if finite.size else float("nan"),
+            n_fail=N - n_pass,
+        ).__dict__
+
+    # Governing = least-reliable constraint (lowest P == lowest beta).
+    governing = min(constraints, key=lambda c: constraints[c]["P"])
+
+    # System reliability = P(ALL constraints satisfied simultaneously), from the
+    # JOINT samples -> always <= every individual P (joint <= marginal).
+    all_pass = np.ones(N, dtype=bool)
+    for c in cons:
+        all_pass &= pass_mask[c]
+    n_all = int(all_pass.sum())
+    P_sys = n_all / N if N else 0.0
+    beta_sys, sys_bound = _beta_from_P(P_sys)
+
+    return {
+        "n_samples": N,
+        "n_infeasible": n_infeasible,
+        "infeasible_handling": "counted as failures of every constraint (see n_infeasible)",
+        "inputs": names,
+        "input_bounds": {u[0]: (u[1], u[2]) for u in UNCERTAIN},
+        "constraints": constraints,
+        "governing_constraint": governing,
+        "governing_beta": constraints[governing]["beta"],
+        "governing_P": constraints[governing]["P"],
+        "system_reliability": P_sys,
+        "system_beta": beta_sys,
+        "system_beta_is_bound": sys_bound,
+        "beta_clamp": BETA_CLAMP,
+        "method": ("Monte-Carlo (Latin-hypercube, SALib) over the uq.UNCERTAIN input "
+                   "ranges; per-constraint P(g>0) and reliability index beta=Phi^-1(P); "
+                   "system reliability = P(all constraints satisfied) from joint samples."),
+        "reference": ("Haldar & Mahadevan, 'Probability, Reliability and Statistical "
+                      "Methods in Engineering Design' (Wiley, 2000), ch.7; "
+                      "beta=Phi^-1(P_s) is Ditlevsen's generalized reliability index."),
+        "scope_note": ("Reliability w.r.t. the ASSUMED input distributions (uniform "
+                       "uq.UNCERTAIN ranges) only; model-form uncertainty NOT included. "
+                       "beta via the sample-fraction normal approximation (not a FORM "
+                       "design-point search); with n samples, failure probabilities below "
+                       "~1/n are unresolved and beta is reported at the +/-{:.0f} clamp "
+                       "(a bound, flagged beta_is_bound).").format(BETA_CLAMP),
+    }
