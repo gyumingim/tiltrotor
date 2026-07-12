@@ -74,7 +74,7 @@ def aerostructural_optimize(dv, inp, res, n_y=11) -> dict:
     W0 = float(res.mtow_kg)                       # everything but the wing structure
     mac = dv.wing_area_m2 / dv.span_m
 
-    prob = om.Problem()
+    prob = om.Problem(reports=False)     # don't litter the project with report dirs
     ivc = om.IndepVarComp()
     ivc.add_output("v", val=V, units="m/s")
     ivc.add_output("alpha", val=4.0, units="deg")
