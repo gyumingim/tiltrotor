@@ -27,6 +27,7 @@ design). They actively carve only if the design moves into flutter-prone territo
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -65,7 +66,8 @@ def _vector_to_dv(x, airfoil: str) -> DesignVars:
     )
 
 
-def _score(dv: DesignVars, res: Result, inp: DesignInputs) -> float:
+def _score(dv: DesignVars, res: Result, inp: DesignInputs,
+           robust: bool = False) -> float:
     if not res.feasible:
         return INFEASIBLE_PENALTY
     w = inp.weights
@@ -75,7 +77,7 @@ def _score(dv: DesignVars, res: Result, inp: DesignInputs) -> float:
         + w.cruise * (res.cruise_power_W / CRUISE_P_NOM)
         + w.weight * (res.mtow_kg / MTOW_NOM)
     ) / total_w
-    return obj + _constraint_penalty(dv, inp, res)
+    return obj + _constraint_penalty(dv, inp, res, robust=robust)
 
 
 MIN_SAFETY_FACTOR = 1.6     # wing survives maneuver with POSITIVE ultimate margin
@@ -91,7 +93,61 @@ FLUTTER_MARGIN = 1.15         # must clear 1.15 * V_dive (FAR 23.629)
 CRUISE_CL_SEPARATION_LIMIT = 0.75
 
 
-def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float:
+# --- ROBUST (RBDO-lite) DESIGN BUFFERS ----------------------------------------------
+# Applied ONLY when optimize(..., robust=True). Closing the loop from the two new
+# analyses: reliability.py showed the deterministic optimum is only ~7-20% reliable,
+# GOVERNED (least-reliable constraint) by the HOVER THERMAL limit, then the structural
+# SAFETY FACTOR, then the GUST LOAD — every one sitting right on its deterministic
+# gate, so any input perturbation tips it. whirl_flutter.py adds the proprotor
+# instability the deterministic loop never checked. The buffers below raise the margin
+# the optimizer must meet on exactly those governing constraints (RBDO-lite: buy
+# probabilistic reliability with deterministic headroom) and add a whirl-flutter
+# clearance floor. They push toward a stiffer/beefier wing and a cooler (bigger) rotor
+# — a genuinely more reliable, whirl-safe design at some MTOW cost. The default
+# (robust=False) path is byte-for-byte unchanged.
+ROBUST_SF_BUFFER = 0.20            # require SF >= MIN_SAFETY_FACTOR + this (1.6 -> 1.8)
+ROBUST_GUST_DESIGN_MS = 11.0       # size the wing to an 11 m/s design gust (vs 9 m/s deterministic)
+ROBUST_GUST_HEADROOM = 0.15        # require max_survivable_gust >= (1+this) * 9 m/s design gust
+ROBUST_THERMAL_HOVER_FACTOR = 1.5  # stay hover-thermally safe for 1.5x the hover-time budget
+WHIRL_MARGIN_TARGET = 1.25         # robust: V_whirl_flutter >= this * V_required (FAR-23.629 x buffer)
+WHIRL_PENALTY_WEIGHT = 6.0         # penalty weight on the whirl-margin shortfall
+
+
+def _robust_penalty(dv: DesignVars, inp: DesignInputs, res: Result, gust: dict) -> float:
+    """RBDO-lite headroom on the reliability-GOVERNING constraints (gust load, hover
+    thermal) plus the proprotor WHIRL-FLUTTER clearance the deterministic loop omits.
+
+    Each term mirrors the corresponding limit-state in reliability.py / whirl_flutter.py
+    (single source, no re-derivation) but demands an extra buffer, so the probabilistic
+    system reliability rises. ``gust`` is the pratt_gust_load dict already computed by
+    the caller (max_survivable_gust is independent of the design-gust speed used)."""
+    from .thermal import thermal_analysis
+    from .whirl_flutter import whirl_flutter
+    pen = 0.0
+    # (1) GUST-LOAD headroom: the largest survivable gust must clear the 9 m/s design
+    #     gust by a buffer (mirrors reliability.gust_load's g = u_surv/9 - 1, +margin).
+    gust_margin = gust["max_survivable_gust_ms"] / 9.0 - 1.0
+    if gust_margin < ROBUST_GUST_HEADROOM:
+        pen += 4.0 * (ROBUST_GUST_HEADROOM - gust_margin)
+    # (2) HOVER-THERMAL headroom (the least-reliable / governing constraint): stay
+    #     thermally safe for a BUFFERED hover time (mirrors reliability.thermal_ok).
+    th = thermal_analysis(dv, inp, res)
+    req_min = ROBUST_THERMAL_HOVER_FACTOR * inp.mission.hover_time_min
+    limit_min = th["hover_thermal_limit_min"]      # +inf if steady-state safe
+    if math.isfinite(limit_min) and limit_min < req_min:
+        pen += 2.0 * (req_min - limit_min) / req_min          # graded shortfall (0..2)
+    # (3) PROPROTOR WHIRL FLUTTER: V_whirl must clear WHIRL_MARGIN_TARGET * V_required.
+    #     Houbolt-Reed screen is analytic (~few ms) => safe per-eval; pushes to a
+    #     stiffer wing / smaller-overhang pylon (higher GJ/EI, smaller rotor).
+    wf = whirl_flutter(dv, inp, res)
+    m = wf["margin_vs_required"]
+    if math.isfinite(m) and m < WHIRL_MARGIN_TARGET:
+        pen += WHIRL_PENALTY_WEIGHT * (WHIRL_MARGIN_TARGET - m)
+    return pen
+
+
+def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
+                        robust: bool = False) -> float:
     """Fold the CHEAP flight-worthiness + AEROELASTIC set (no AVL) into the objective
     so the optimum is not just aero/weight-optimal but actually buildable AND flyable
     AND flutter/divergence-clear: structure (at the worst of maneuver & gust load),
@@ -99,7 +155,12 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float
     corridor, and torsional divergence + flutter clearance. These actively CARVE the
     planform — a design that can't clear flutter is pushed to a stiffer wing.
     (Only the single-speed flutter eigenvalue is used here, not the full scan; the
-    detailed p-method + XFOIL/AVL stay as a final high-fidelity verify.)"""
+    detailed p-method + XFOIL/AVL stay as a final high-fidelity verify.)
+
+    When ``robust=True`` (RBDO-lite) the reliability-GOVERNING constraints are met with
+    an extra buffer (structural SF and design-gust here, hover-thermal + gust-headroom +
+    whirl-flutter in ``_robust_penalty``) so the deterministic optimum becomes
+    probabilistically reliable AND whirl-safe. ``robust=False`` is the original path."""
     from .structures import compute_structures
     from .layout import compute_layout
     from .flight import (battery_power_check, hover_thrust_check,
@@ -107,12 +168,15 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float
     from .gust import pratt_gust_load
     from .aeroelasticity import is_aeroelastically_clear
     pen = 0.0
-    # structure sized to the WORST of the +3.5g maneuver and the design gust load
-    gust_n = pratt_gust_load(dv, inp, res)["n_total"]
-    worst_n = max(3.5, gust_n)
+    # structure sized to the WORST of the +3.5g maneuver and the design gust load.
+    # robust: size to a STRONGER design gust so the wing carries gust headroom.
+    design_gust_ms = ROBUST_GUST_DESIGN_MS if robust else 9.0
+    gust = pratt_gust_load(dv, inp, res, U_de_ms=design_gust_ms)
+    worst_n = max(3.5, gust["n_total"])
     sf = compute_structures(dv, inp, res, load_factor=worst_n).safety_factor
-    if sf < MIN_SAFETY_FACTOR:
-        pen += 5.0 * (MIN_SAFETY_FACTOR - sf)          # structural failure margin
+    sf_target = MIN_SAFETY_FACTOR + (ROBUST_SF_BUFFER if robust else 0.0)
+    if sf < sf_target:
+        pen += 5.0 * (sf_target - sf)                  # structural failure margin (buffered if robust)
     if inp.enforce_balance and not compute_layout(dv, inp, res).balance_ok:
         pen += 2.0                                     # cannot trim CG with battery
     if not hover_thrust_check(dv, inp, res)["ok"]:
@@ -130,14 +194,23 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result) -> float
         pen += 3.0                                     # flutter inside the flight envelope
     if res.cruise_CL > CRUISE_CL_SEPARATION_LIMIT:
         pen += 4.0 * (res.cruise_CL - CRUISE_CL_SEPARATION_LIMIT)   # 3-D CFD: cruise stalls
+    if robust:
+        pen += _robust_penalty(dv, inp, res, gust)     # RBDO buffers + whirl-flutter
     return pen
 
 
 def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
-             progress=None) -> OptResult:
+             progress=None, robust: bool = False) -> OptResult:
     """Search every candidate airfoil; return the best design overall.
 
     `progress`, if given, is called as progress(fraction, message) for the UI.
+
+    `robust=True` turns on the RBDO-lite buffers (see ``_robust_penalty`` and the
+    ROBUST_* constants): the reliability-governing constraints (hover thermal,
+    structural SF, gust load) must be met with extra margin and the proprotor
+    whirl-flutter clearance is enforced, so the winner is probabilistically reliable
+    and whirl-safe rather than merely deterministically feasible. Default False keeps
+    the original behaviour for existing callers/tests.
     """
     problems = validate_inputs(inp)
     if problems:
@@ -149,9 +222,9 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
     n_af = len(inp.airfoils)
 
     for i, airfoil in enumerate(inp.airfoils):
-        def objective(x):
+        def objective(x, airfoil=airfoil):
             dv = _vector_to_dv(x, airfoil)
-            return _score(dv, evaluate(dv, inp), inp)
+            return _score(dv, evaluate(dv, inp), inp, robust=robust)
 
         out = differential_evolution(
             objective, bounds, popsize=popsize, maxiter=maxiter,
@@ -168,3 +241,54 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
 
     best.history = history
     return best
+
+
+def compare_designs(inp: DesignInputs, budget: str = "fast", n_rel: int = 256,
+                    seed: int = 0, verbose: bool = True) -> dict:
+    """CLOSE-THE-LOOP before/after: baseline ``optimize(inp)`` vs robust
+    ``optimize(inp, robust=True)``. For EACH design it runs the proprotor whirl-flutter
+    screen and the Monte-Carlo reliability analysis, and (verbose) prints a comparison
+    table — MTOW, L/D, whirl margin, system reliability, governing constraint — so the
+    reliability/whirl-flutter feedback into the optimizer is quantified. Returns the raw
+    numbers as a dict {"baseline": {...}, "robust": {...}}."""
+    from .whirl_flutter import whirl_flutter
+    from .reliability import reliability_analysis
+
+    def _assess(tag: str, robust: bool) -> dict:
+        opt = optimize(inp, budget=budget, seed=seed, robust=robust)
+        dv, r = opt.design, opt.result
+        wf = whirl_flutter(dv, inp, r)
+        rel = reliability_analysis(dv, inp, n=n_rel, seed=seed)
+        return {
+            "tag": tag, "design": dv, "result": r,
+            "mtow_kg": r.mtow_kg, "cruise_LD": r.cruise_LD,
+            "rotor_radius_m": dv.rotor_radius_m, "span_m": dv.span_m,
+            "aspect_ratio": dv.aspect_ratio, "airfoil": dv.airfoil,
+            "whirl_V_ms": wf["V_whirl_flutter_ms"],
+            "whirl_margin": wf["margin_vs_required"], "whirl_clear": wf["clear"],
+            "system_reliability": rel["system_reliability"],
+            "system_beta": rel["system_beta"],
+            "governing": rel["governing_constraint"],
+            "governing_P": rel["governing_P"],
+        }
+
+    base = _assess("baseline", False)
+    rob = _assess("robust", True)
+
+    if verbose:
+        print("\n  RBDO BEFORE/AFTER  (budget=%s, reliability n=%d)" % (budget, n_rel))
+        print("  %-24s %13s %13s" % ("metric", "baseline", "robust"))
+        print("  " + "-" * 52)
+        for label, fmt, key in [
+            ("MTOW (kg)",            "%.3f", "mtow_kg"),
+            ("cruise L/D",           "%.2f", "cruise_LD"),
+            ("rotor radius (m)",     "%.3f", "rotor_radius_m"),
+            ("whirl V_flutter (m/s)", "%.1f", "whirl_V_ms"),
+            ("whirl margin",         "%.3f", "whirl_margin"),
+            ("system reliability",   "%.3f", "system_reliability"),
+            ("system beta",          "%.2f", "system_beta"),
+        ]:
+            print("  %-24s %13s %13s" % (label, fmt % base[key], fmt % rob[key]))
+        print("  %-24s %13s %13s" % ("governing constraint", base["governing"],
+                                     rob["governing"]))
+    return {"baseline": base, "robust": rob}
