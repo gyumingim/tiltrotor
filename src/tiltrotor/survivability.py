@@ -72,9 +72,12 @@ def _rotor_energy(dv, inp, res, rho: float) -> dict:
     rotating inertia is I = (1/3)·m_prop·R^2 (m_prop = the prop share of the
     motor+ESC+prop group mass from the propulsion model). Ω follows from the
     design tip speed, Ω = V_tip / R. The autorotation index AI = KE / (W·DL)
-    (rotor KE normalised by weight × disk loading) is the standard dimensionless
-    measure of how much energy is stored for an autorotative flare; small UAV
-    fixed-pitch rotors sit far below the ~1+ that a real autorotation needs."""
+    is a RELATIVE stored-energy index (NOT strictly dimensionless in this SI form);
+    it is meaningful only by comparison, so we report it against a reference: a
+    well-autorotating light helicopter (R22-class) scores ~0.22 in this same SI
+    formula, so a small fixed-pitch UAV rotor (~0.09) stores far less rotational
+    energy. The low value is driven by the tiny rotor inertia; fixed pitch then
+    INDEPENDENTLY removes the collective needed to exploit even that energy."""
     from . import propulsion
     R = dv.rotor_radius_m
     group_kg = propulsion.rotor_mass_kg(R, inp.n_rotors) / inp.n_rotors
@@ -94,6 +97,8 @@ def _rotor_energy(dv, inp, res, rho: float) -> dict:
         "rotor_ke_total_J": float(ke_total),
         "disk_loading_Nm2": float(disk_loading),
         "autorotation_index": float(autorotation_index),
+        "autorotation_index_ref_r22": 0.22,          # R22-class light heli in the same SI form
+        "autorotation_vs_ref": float(autorotation_index / 0.22),   # <1 => stores less than an R22
     }
 
 
@@ -124,13 +129,16 @@ def power_loss_survivability(dv, inp, res) -> dict:
     S = dv.wing_area_m2
 
     # ---------------------------------------------------------------- AIRPLANE GLIDE
-    # Glide ratio = cruise L/D (task definition); range/footprint = altitude·(L/D).
+    # Glide ratio for the reported footprint = cruise L/D (a CONSERVATIVE choice):
+    # range/footprint = altitude·(L/D). Flying the best-glide speed below (at the
+    # slightly higher (L/D)_max) reaches marginally farther, so the footprint is a
+    # lower bound.
     glide_ratio = float(res.cruise_LD)
     glide_range_100 = 100.0 * glide_ratio
     glide_range_300 = 300.0 * glide_ratio
 
     # Best-glide (min-drag) point from the design's own polar: CL_bg = sqrt(CD0/K),
-    # (L/D)_max = 1/(2·sqrt(CD0·K)). Fly this speed to reach the footprint above.
+    # (L/D)_max = 1/(2·sqrt(CD0·K)) — the speed to fly; reaches >= the (conservative) footprint.
     cd0, K = _drag_polar_coeffs(dv, res)
     ld_max = 1.0 / (2.0 * math.sqrt(cd0 * K)) if cd0 * K > 0 else glide_ratio
     cl_bg = math.sqrt(cd0 / K) if K > 0 else res.cruise_CL
@@ -193,8 +201,9 @@ def power_loss_survivability(dv, inp, res) -> dict:
         f"100 m에서 {glide_range_100/1000:.2f} km, 300 m에서 {glide_range_300/1000:.2f} km "
         f"반경을 활공해 벨리랜딩 가능"
         + ("(양호)" if airplane_glide_landing_viable else "(제한적)")
-        + f". 호버모드는 고정피치라 오토로테이션 불가(자동회전지수 AI={rke['autorotation_index']:.2f}, "
-        f"실용 오토로테이션 ~1 이상 대비 매우 낮음): 지면 근처 <{hv_knee_height_m:.1f} m 이하만 "
+        + f". 호버모드는 고정피치라 오토로테이션 불가(저장에너지 지수 AI={rke['autorotation_index']:.2f} "
+        f"= R22급 경헬기 ~0.22의 {rke['autorotation_vs_ref']:.0%} — 로터관성이 작아 저장KE 미미 + 고정피치라 "
+        f"그마저 못 씀): 지면 근처 <{hv_knee_height_m:.1f} m 이하만 "
         f"완충 생존, {hv_knee_height_m:.1f}~{recovery_height_m:.1f} m 구간은 회피영역(치명), "
         f"{recovery_height_m:.1f} m 이상은 전방속도 전환→활공으로 생존."
     )
@@ -229,6 +238,8 @@ def power_loss_survivability(dv, inp, res) -> dict:
         "rotor_rpm": rke["rotor_rpm"],
         "omega_rad_s": rke["omega_rad_s"],
         "autorotation_index": rke["autorotation_index"],
+        "autorotation_index_ref_r22": rke["autorotation_index_ref_r22"],
+        "autorotation_vs_ref": rke["autorotation_vs_ref"],
         "disk_loading_Nm2": rke["disk_loading_Nm2"],
         "h_freefall_survivable_m": float(h_freefall),
         "h_cushion_ideal_m": float(h_cushion_ideal),
