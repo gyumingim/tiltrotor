@@ -19,6 +19,30 @@
 
 ## 했던 일 (완료)
 
+### 소프트웨어 천장 로드맵 5기둥 (2026-07-12) — "100%까지" 자율 구현
+사용자 "리서치 검증 후 전부 적용, 끝까지, 허락받지말고". `docs/ROADMAP_TO_SOFTWARE_100.md`의
+8분야 중 상승폭 큰 5개를 모듈→검증→커밋. 전체 진척 **~22%→~37%**. 45→49 테스트.
+- [x] **구조 15→50%: CalculiX 3D 솔리드 FEM**(`fem3d.py`): gmsh 2차 tet(C3D10)→ccx(Docker) 정적,
+      기동하중 body force, **루트=중앙평면**(대칭 y=0, 끝단 고정시 강체모드) 고정. 검증: 팁처짐
+      79mm(3D) vs 92mm(1D빔) 14%일치, vM 9.5MPa. 정직: solid-PLA 단일재(복합 아님)=실날개보다 강함.
+- [x] **비행역학 18→55%: JSBSim 비선형 6-DOF**(`jsbsim_fdm.py`): 설계→항공기XML(관성텐서+해석적
+      미분계수) 생성, 순항 트림, 5° 피치교란→시간응답서 단주기 ω/ζ 추출(로그감쇠). 검증: ω16 z0.10
+      settled, 선형모드와 교차검증.
+- [x] **MDO 20→50%: OpenAeroStruct 연성 공력-구조**(`oas_mdo.py`): VLM↔스페이셜빔(카본튜브 스파)
+      OpenMDAO 커플링→날개 변형 피드백→SLSQP가 트위스트+스파두께를 L=W·KS응력제약 하 CD 최소화.
+      검증: 커플드최적 L/D 16.2(툴 ~15·CFD 13-15 일치), 날개 0.16kg, KS<0. **버그추적**: t_over_c
+      연결 누락→형상계수 100·t/c⁴ 폭발(CDv 59)→연결 추가로 정상.
+- [x] **V&V/UQ 20→55%: SALib Saltelli+Sobol**(`uq.py`): 4입력 불확실성(항력마진·적재·구조보정·순항속도)
+      전파→MTOW/L-D/호버 분포(mean·P5-P95·CoV) + Sobol 전지수. 검증: MTOW 4.4±0.21kg, 지배=적재58%+구조43%.
+- [x] **공력 30→38%: 전이모델 CFD**(`cfd/su2_cases/sd7037_transition/`): SU2 v8.5로 sd7037 Re15만
+      4종(SA/SST 완전난류·SST+LM γ-Reθ·SA+BCM) 실행+비교. **정직 소견**: 두 독립 전이모델 모두 CD
+      2-6%만↓(XFOIL/NeuralFoil 기준 대비 여전히 +80%), LM 간헐도 gamma 0.01-0.13 갇힘(전이 미포착)
+      → 이 SA-튜닝 메시가 γ-Reθ에 부적합(y+<1 BL메시 필요=남은 과제). **귀결**: 완전난류 RANS는 저Re
+      익형항력 부적합→툴이 이미 쓰는 XFOIL/NeuralFoil이 옳음. CFD_RESULTS.md §6.
+- [x] **단일 출력 통합**: `generate.py thorough` SUMMARY.txt에 4종(UQ·JSBSim·OAS·CalculiX) 통합,
+      각 graceful skip(도구/Docker 없으면 스킵). OpenMDAO reports=False로 프로젝트 오염 방지.
+- 49 테스트 전부 통과(신규 fem3d·oas·jsbsim·uq, 각 도구 없으면 skip). requirements에 openmdao·openaerostruct.
+
 ### 로컬 3D RANS (2026-07-11) — "나사 근접" 고충실도 도약
 사용자 "나사에 최대한 근접하도록 3D CFD 하자". gmsh 3D 점성메시 벽을 **Docker+OpenFOAM
 v2512**로 돌파(16코어/63GB, GPU無).
@@ -175,7 +199,8 @@ v2512**로 돌파(16코어/63GB, GPU無).
       · **검증: 최적화 설계가 성립·구조SF1.58·균형·정적여유15%·호버여유·조종면 전부 PASS**
 
 ## 하고 있는 일
-- 비행 적합성 완성(ALL SYSTEMS GO), 지속 개선 중
+- 소프트웨어 천장 로드맵 자율 구현(37%). 남은 상승폭: y+<1 전이메시+GCI, 좌굴/복합재 FEM,
+  FCS 튜닝, 다충실도 UQ, 고충실도 MACH-Aero/preCICE FSI, 표준화 V&V(AIAA S-141/NASA-STD-7009).
 
 ## 향후 과제 (범위 밖/후속)
 - 무게모델 실측 캘리브레이션(현재 보수적), 플라잉윙 config, 연성 공력-구조 최적화

@@ -122,12 +122,24 @@ tests/test_smoke.py  회귀 테스트 (44종)
 
 - **필렛/접합부 공력 최적화** = 3D RANS CFD → STL로 SimScale/OpenFOAM 실행 레시피 제공(`cfd/README.md`),
   결과를 `cfd.calibrate_drag_margin`으로 되먹여 앵커링. 필렛 자체 형상opt는 여전히 3D CFD 영역
-- **구조 3D FEM** = 빔모델 + 1D FEM 크로스체크(`fem.py`)로 검증. 3D 솔리드 FEM(CalculiX/FreeCAD)은 후속
-- **향후 과제**: 연성 공력-구조 최적화, 플라잉윙 config, 무게모델 실측 캘리브레이션
+- **구조 3D FEM** = 빔모델 + 1D FEM 크로스체크(`fem.py`) + **CalculiX 3D 솔리드 FEM(`fem3d.py`, Docker)**
+- **향후 과제**: 고충실도 MACH-Aero(RANS+쉘 adjoint)·preCICE FSI 공탄성, 좌굴/복합재 FEM, 표준화 V&V
+
+## 고충실도 검증 계층 (`generate.py thorough`, 도구 있으면 자동 실행)
+
+개념설계를 넘어 소프트웨어 천장으로 끌어올리는 교차검증 — 없으면 graceful skip:
+
+| 분야 | 도구 | 모듈 | 검증 |
+|---|---|---|---|
+| V&V/UQ | SALib (Sobol) | `uq.py` | 입력 불확실성→출력 분포 + 민감도 |
+| 비행역학 | JSBSim 6-DOF | `jsbsim_fdm.py` | 비선형 시간응답 ↔ 선형 모드 |
+| MDO | OpenAeroStruct | `oas_mdo.py` | VLM↔빔 연성 그래디언트 최적 |
+| 구조 | CalculiX (Docker) | `fem3d.py` | 3D 솔리드 tet FEM ↔ 1D 빔 |
+| 공력 | SU2 전이 CFD | `cfd/su2_cases/sd7037_transition/` | γ-Reθ·BCM ↔ XFOIL (§`cfd/CFD_RESULTS.md`) |
 
 ## 테스트
 
 ```bash
-.venv/Scripts/python.exe tests/test_smoke.py     # 44종
+.venv/Scripts/python.exe tests/test_smoke.py     # 49종 (도구 없는 고충실도는 skip)
 .venv/Scripts/python.exe validation/validate.py  # 실데이터 대조
 ```
