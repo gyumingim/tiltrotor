@@ -27,7 +27,9 @@ from tiltrotor import solid, export, bom, ardupilot, flight, flightdynamics, fem
 from tiltrotor.partdrawings import build_part_drawings_pdf
 from tiltrotor.layout import compute_layout
 
-BUDGET = sys.argv[1] if len(sys.argv) > 1 else "fast"
+_ARGS = [a.lower() for a in sys.argv[1:]]
+BUDGET = next((a for a in _ARGS if a in ("fast", "normal", "thorough")), "fast")
+ROBUST = "robust" in _ARGS          # `python generate.py thorough robust` -> RBDO-lite design
 OUT = Path(__file__).resolve().parent / "outputs"
 OUT.mkdir(exist_ok=True)
 DATE = datetime.date.today().isoformat()
@@ -35,8 +37,11 @@ DATE = datetime.date.today().isoformat()
 
 def main():
     inp = DesignInputs()
-    print(f"[1/6] optimizing ({BUDGET}) ...", flush=True)
-    best = optimize(inp, budget=BUDGET)
+    print(f"[1/6] optimizing ({BUDGET}{', robust' if ROBUST else ''}) ...", flush=True)
+    try:
+        best = optimize(inp, budget=BUDGET, robust=ROBUST) if ROBUST else optimize(inp, budget=BUDGET)
+    except TypeError:               # older optimize() without the robust kwarg
+        best = optimize(inp, budget=BUDGET)
     dv, r = best.design, best.result
     lay = compute_layout(dv, inp, r)
     print(f"      span={dv.span_m:.2f}m AR={dv.aspect_ratio:.1f} taper={dv.taper:.2f} "
@@ -73,7 +78,8 @@ def main():
     modes = flightdynamics.flight_modes(dv, inp, r)
     with open(OUT / "SUMMARY.txt", "w", encoding="utf-8") as f:
         w = lambda s: f.write(s + "\n")
-        w(f"TILTROTOR — generated {datetime.date.fromisoformat(DATE)} (budget={BUDGET})")
+        w(f"TILTROTOR — generated {datetime.date.fromisoformat(DATE)} "
+          f"(budget={BUDGET}{', RBDO-robust' if ROBUST else ''})")
         w("=" * 60)
         w(f"span {dv.span_m*1000:.0f}mm | AR {dv.aspect_ratio:.1f} | taper {dv.taper:.2f} | "
           f"sweep {dv.sweep_deg:.1f} | twist {dv.twist_deg:.1f} | airfoil {dv.airfoil}")
