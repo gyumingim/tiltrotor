@@ -215,6 +215,17 @@ def main():
                   f"[solid section -> thin-wall buckling non-driving]")
             except Exception as e:
                 w(f"  3-D FEM: skipped ({type(e).__name__})")
+            try:                                   # thin-walled composite SHELL FEM (realistic)
+                from tiltrotor.fem_shell import wing_fem_shell
+                sh = wing_fem_shell(dv, inp, r)
+                if sh.get("available"):
+                    w(f"  3-D shell FEM (composite, {sh['n_nodes']} nodes): thin-wall tip "
+                      f"{sh['tip_deflection_mm']:.0f}mm / vM {sh['max_vm_MPa']:.1f}MPa "
+                      f"[{sh['shell_over_solid_tip_ratio']:.1f}x the solid model -> the realistic flexible wing]")
+                else:
+                    w(f"  3-D shell FEM: skipped ({sh.get('reason','')[:40]})")
+            except Exception as e:
+                w(f"  3-D shell FEM: skipped ({type(e).__name__})")
             try:                                   # composite ply-level (CLT + Tsai-Wu)
                 from tiltrotor.composite import compute_composite
                 cp = compute_composite(dv, inp, r)
