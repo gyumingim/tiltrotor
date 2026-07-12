@@ -243,6 +243,15 @@ def main():
                   f"clear={fl['clear']} [unsteady C(k); vs typical-section {fl['typical_section']['V_flutter_ms']:.0f}m/s]")
             except Exception as e:
                 w(f"  p-k flutter: skipped ({type(e).__name__})")
+            try:                                   # aeroelastic tailoring (composite bend-twist)
+                from tiltrotor.aeroelastic_tailoring import tailoring_sweep
+                ta = tailoring_sweep(dv, inp, r)
+                w(f"  aeroelastic tailoring: best {ta['best_rotation_deg']:+.0f}deg ply -> "
+                  f"divergence +{ta['divergence_gain_pct']:.0f}% "
+                  f"({ta['baseline_V_divergence_ms']:.0f}->{ta['best']['V_divergence_ms']:.0f}m/s) "
+                  f"[washout bend-twist coupling]")
+            except Exception as e:
+                w(f"  aeroelastic tailoring: skipped ({type(e).__name__})")
 
     print("[+] flight-dynamics analysis charts (analysis_report.pdf) ...", flush=True)
     from tiltrotor import analysis_report
