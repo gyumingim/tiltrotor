@@ -305,6 +305,13 @@ def main():
     from tiltrotor import substantiation
     (OUT / "substantiation.pdf").write_bytes(substantiation.write_substantiation_pdf(dv, inp, r))
 
+    print("[+] comprehensive design dossier (dossier.pdf) ...", flush=True)
+    try:
+        from tiltrotor import dossier
+        (OUT / "dossier.pdf").write_bytes(dossier.build_dossier_pdf(dv, inp, r))
+    except Exception as e:
+        print(f"      dossier skipped ({type(e).__name__}: {e})", flush=True)
+
     if BUDGET == "thorough":                       # Pareto sweep is expensive
         print("[+] multi-objective Pareto front (pareto.csv) ...", flush=True)
         try:
