@@ -300,6 +300,12 @@ def main():
                   f"({wff['whirl_frequency_Hz']:.1f}Hz flap-regressing) vs rigid {wff['V_whirl_flutter_rigid_ms']:.0f}, "
                   f"margin {wff['margin_vs_required']:.2f}, clear={wff['clear']} "
                   f"[gimbal flap halves the flutter speed -> the REAL driver; V-22-class finding]")
+                from tiltrotor.whirl_delta3 import delta3_sweep
+                d3 = delta3_sweep(dv, inp, r)
+                w(f"  whirl cure (delta-3 pitch-flap): best {d3['best_delta3_deg']:.0f}deg -> "
+                  f"V_whirl {d3['best_V_whirl_ms']:.0f}m/s (clears={d3['best_clears']}); min |delta-3| that "
+                  f"clears = {d3['min_abs_delta3_that_clears_deg']:.0f}deg "
+                  f"[realistic -15deg alone insufficient -> needs delta-3 + lower tip speed / stiffer pylon]")
             except Exception as e:
                 w(f"  whirl flutter: skipped ({type(e).__name__})")
             try:                                   # flight envelope (V-n synthesis)
