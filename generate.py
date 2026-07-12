@@ -287,25 +287,15 @@ def main():
                   f"[washout bend-twist coupling]")
             except Exception as e:
                 w(f"  aeroelastic tailoring: skipped ({type(e).__name__})")
-            try:                                   # proprotor whirl flutter (tiltrotor-defining)
-                from tiltrotor.whirl_flutter import whirl_flutter
-                wf = whirl_flutter(dv, inp, r)
-                w(f"  whirl flutter (Houbolt-Reed, rigid rotor): V_whirl {wf['V_whirl_flutter_ms']:.0f}m/s "
-                  f"({wf['whirl_direction']}, {wf['whirl_frequency_Hz']:.0f}Hz), margin {wf['margin_vs_required']:.2f} "
-                  f"vs required {wf['V_required_ms']:.0f}m/s, clear={wf['clear']} "
-                  f"[proprotor whirl = the tiltrotor-defining instability; drives lower than wing flutter]")
-                from tiltrotor.whirl_flutter_flap import whirl_flutter_flap
-                wff = whirl_flutter_flap(dv, inp, r)
-                w(f"  whirl flutter (+gimbal/flap, higher-fi): V_whirl {wff['V_whirl_flutter_flap_ms']:.0f}m/s "
-                  f"({wff['whirl_frequency_Hz']:.1f}Hz flap-regressing) vs rigid {wff['V_whirl_flutter_rigid_ms']:.0f}, "
-                  f"margin {wff['margin_vs_required']:.2f}, clear={wff['clear']} "
-                  f"[gimbal flap halves the flutter speed -> the REAL driver; V-22-class finding]")
-                from tiltrotor.whirl_delta3 import delta3_sweep
-                d3 = delta3_sweep(dv, inp, r)
-                w(f"  whirl cure (delta-3 pitch-flap): best {d3['best_delta3_deg']:.0f}deg -> "
-                  f"V_whirl {d3['best_V_whirl_ms']:.0f}m/s (clears={d3['best_clears']}); min |delta-3| that "
-                  f"clears = {d3['min_abs_delta3_that_clears_deg']:.0f}deg "
-                  f"[realistic -15deg alone insufficient -> needs delta-3 + lower tip speed / stiffer pylon]")
+            try:                                   # proprotor whirl flutter — definitive assessment
+                from tiltrotor.whirl_assessment import whirl_assessment
+                wa = whirl_assessment(dv, inp, r)   # composes rigid + flap(real blade nu) + delta-3
+                w(f"  whirl flutter (definitive, blade-nu grounded): rigid {wa['V_whirl_rigid_ms']:.0f} "
+                  f"(false pass, ignores flap) -> flap+real-nu({wa['blade_flap_nu_computed']:.2f}) "
+                  f"{wa['V_whirl_flap_real_nu_ms']:.0f}m/s (bare clears={wa['clears_bare_design']}) -> "
+                  f"+delta3 {wa['delta3_realistic_deg']:.0f}deg {wa['V_whirl_flap_real_nu_delta3_realistic_ms']:.0f}m/s "
+                  f"(clears={wa['clears_with_realistic_delta3']}) [req {wa['V_required_ms']:.0f}m/s]")
+                w(f"    -> {wa['verdict'][:150]}")
             except Exception as e:
                 w(f"  whirl flutter: skipped ({type(e).__name__})")
             try:                                   # rotor blade structural dynamics
