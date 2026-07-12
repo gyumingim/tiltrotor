@@ -58,6 +58,16 @@ generate thorough에 플러터·테일러링 추가.
   SUMMARY 일괄. 커밋마다 push(사용자 지시). 신규 테스트 파일 6개(composite/handling/thermal/acoustics/
   envelope/control/flutter/tailoring) 전부 통과.
 
+**5차: 훨 플러터 + 신뢰성 (2026-07-12):**
+- **훨 플러터**(`whirl_flutter.py`): Houbolt-Reed 프롭로터-파일런 2-DOF(나셀 피치/요) 자이로+준정상
+  프롭로터 허브하중 고유치. **V_whirl 39m/s(후진훨 10Hz)** — 날개플러터(120)보다 훨씬 낮아 **틸트로터의
+  진짜 공탄성 구동자**. V_required 32 대비 1.21× CLEARS but marginal. 물리검증: 자이로가 파일런모드를
+  후진훨(불안정)/전진훨(안정)로 분리 = 교과서 시그니처, 강성·크기 트렌드 정확.
+- **신뢰성기반 마진**(`reliability.py`): uq.py 불확실성 입력 Monte Carlo → 각 제약 만족확률 P·β=Φ⁻¹(P).
+  **시스템 신뢰성 14%**(β −1.1), 지배=돌풍하중(P 15%). **결정론 GO 설계가 확률적으론 취약** — 최적화기가
+  구조SF 최소·돌풍 3.5g 경계까지 밀어서(RBDO 필요성 실증). flutter/thermal/hover는 P=1.0 강만족.
+generate thorough 고충실도 **16종**으로 확장(둘 다 통합).
+
 ### 소프트웨어 천장 로드맵 5기둥 (2026-07-12) — "100%까지" 자율 구현
 사용자 "리서치 검증 후 전부 적용, 끝까지, 허락받지말고". `docs/ROADMAP_TO_SOFTWARE_100.md`의
 8분야 중 상승폭 큰 5개를 모듈→검증→커밋. 전체 진척 **~22%→~37%**. 45→49 테스트.
