@@ -30,7 +30,7 @@ angle-of-attack / static-stiffness feedback. Feeding back
 
 makes Kq add pitch DAMPING and Ktheta add pitch STIFFNESS (frequency) directly:
     omega_cl^2      = omega_sp^2 + M_de*Ktheta
-    2 zeta_cl omega_cl = 2 zeta_sp omega_sp - M_de*Kq
+    2 zeta_cl omega_cl = 2 zeta_sp omega_sp + M_de*Kq   (A_cl[1,1] = M_q - M_de*Kq, M_q<0)
 
 Design method — pole placement (`scipy.signal.place_poles`, the Kautsky-Nichols
 algorithm) onto a Level-1 target pole pair; an LQR alternative

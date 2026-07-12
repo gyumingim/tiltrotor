@@ -64,7 +64,14 @@ def test_delta3_helps_monotonically():
     if not a["clears_bare_design"]:
         assert a["delta3_required_to_clear"]
         assert a["min_abs_delta3_that_clears_deg"] is not None
-        assert a["clears_with_realistic_delta3"]            # -15 deg clears this design
+    # the verdict TEXT must be consistent with the clears-with-realistic-delta3 BOOLEAN
+    # (regression guard for the fixed bug where it hard-claimed "-15 suffices" even when
+    # the minimum clearing delta-3 exceeded 15 deg)
+    if not a["clears_bare_design"] and a["min_abs_delta3_that_clears_deg"] is not None:
+        if a["clears_with_realistic_delta3"]:
+            assert "suffices" in a["verdict"]
+        else:
+            assert "short" in a["verdict"]
 
 
 if __name__ == "__main__":

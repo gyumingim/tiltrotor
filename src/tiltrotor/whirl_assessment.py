@@ -193,20 +193,29 @@ def whirl_assessment(dv, inp, res) -> dict:
 
     # one-line honest conclusion, assembled from the computed numbers ----------
     if clears_bare_design:
+        assumed_clause = (f"the assumed nu=1.1 falsely failed at {v_flap_assumed:.1f}"
+                          if v_flap_assumed < v_req else
+                          f"the assumed nu=1.1 gave {v_flap_assumed:.1f}")
         verdict = (
             f"CLEARS on the real blade stiffness alone: with the COMPUTED flap "
             f"nu={nu_real:.2f} the gimbal whirl speed is {v_flap_real:.1f} m/s "
-            f">= required {v_req:.1f} m/s (the assumed nu=1.1 falsely failed at "
-            f"{v_flap_assumed:.1f}); delta-3 adds margin."
+            f">= required {v_req:.1f} m/s ({assumed_clause}); delta-3 adds margin."
         )
     elif min_abs_delta3_clear is not None:
+        # only claim the realistic -15 deg "suffices" if it ACTUALLY clears (min |d3| <= 15)
+        realistic_clause = (
+            f"the realistic -15 deg (XV-15/V-22) suffices ({v_d3_realistic:.1f} m/s)"
+            if clears_with_realistic_delta3 else
+            f"but the realistic -15 deg only reaches {v_d3_realistic:.1f} m/s (still short of "
+            f"{v_req:.1f}) -> needs |delta-3| >= {min_abs_delta3_clear:.0f} deg, or lower tip "
+            f"speed / a stiffer pylon mount"
+        )
         verdict = (
             f"Does NOT clear bare: even with the REAL blade nu={nu_real:.2f} the "
             f"gimbal whirl speed is {v_flap_real:.1f} m/s < required {v_req:.1f} m/s. "
-            f"Clears only with the real blade stiffness AND delta-3 <= "
-            f"-{min_abs_delta3_clear:.1f} deg; the realistic -15 deg (XV-15/V-22) "
-            f"suffices ({v_d3_realistic:.1f} m/s). The rigid baseline ({v_rigid:.1f} "
-            f"m/s) is a false pass (it ignores blade flap)."
+            f"Clears with the real blade stiffness AND delta-3 <= -{min_abs_delta3_clear:.1f} deg; "
+            f"{realistic_clause}. The rigid baseline ({v_rigid:.1f} m/s) is a false pass "
+            f"(it ignores blade flap)."
         )
     else:
         verdict = (
