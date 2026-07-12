@@ -317,6 +317,15 @@ def main():
                   f"{bd['gimbal_freq_ratio_assumed']:.2f} -> real blade stiffer, eases whirl flutter]")
             except Exception as e:
                 w(f"  blade dynamics: skipped ({type(e).__name__})")
+            try:                                   # ground / air resonance (Coleman-Feingold)
+                from tiltrotor.ground_resonance import ground_resonance
+                gr = ground_resonance(dv, inp, r)
+                w(f"  ground/air resonance: {gr['inplane_class']}-inplane (lag {gr['lag_freq_per_rev']:.1f}/rev), "
+                  f"regressing-lag {gr['regressing_lag_freq_Hz']:.0f}Hz vs support {gr['support_freq_Hz']:.0f}Hz "
+                  f"({gr['separation_ratio_operating']:.0f}x apart), safe={gr['ground_resonance_safe']} "
+                  f"[stiff-inplane -> inherently immune]")
+            except Exception as e:
+                w(f"  ground resonance: skipped ({type(e).__name__})")
             try:                                   # tiltrotor conversion corridor
                 from tiltrotor.conversion_corridor import conversion_corridor
                 cc = conversion_corridor(dv, inp, r)
