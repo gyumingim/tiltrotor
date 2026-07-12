@@ -190,35 +190,40 @@ def compute_composite(dv: DesignVars, inp: DesignInputs, res: Result,
     N_x = F_cap / w_cap                             # in-plane running load (N/m)
 
     # --- CLT: membrane strain from ABD, then per-ply material-axis stress -------
+    # BOTH caps must be checked: the bending couple puts the top cap in COMPRESSION and
+    # the bottom in TENSION. CFRP is weaker in fibre compression (Xc<Xt), so the 0-deg
+    # plies typically fail first in the COMPRESSION cap — checking only tension is
+    # non-conservative (can call a failing laminate safe). Evaluate +N_x and -N_x, keep
+    # the worse (highest failure index / lowest strength ratio).
     ABD, A, B, D, z, Qbars = build_abd(stackup, ply_thickness_mm, ply)
-    load = np.array([N_x, 0.0, 0.0, 0.0, 0.0, 0.0])   # [Nx,Ny,Nxy,Mx,My,Mxy]
-    defo = np.linalg.solve(ABD, load)
-    eps0 = defo[:3]                                  # midplane strain [ex,ey,gxy]
-    kappa = defo[3:]                                 # curvatures (~0 for symmetric)
-
-    plies = []
     Q = _Q_material(ply)
-    crit_i, crit_fi = -1, -1.0
-    min_R = float("inf")
-    for k, ang in enumerate(stackup):
-        z_mid = 0.5 * (z[k] + z[k + 1])
-        eps_xy = eps0 + z_mid * kappa               # strain at this ply (global axes)
-        eps_m = _strain_to_material(eps_xy, ang)    # -> material axes
-        sig = Q @ eps_m                             # material-axis stress [s1,s2,t12]
-        s1, s2, t12 = float(sig[0]), float(sig[1]), float(sig[2])
-        tw_lhs, R = _tsai_wu(s1, s2, t12, ply)
-        fi = 1.0 / R if R > 0 else float("inf")     # Tsai-Wu failure index (>0, fail>=1)
-        ms_index = _max_stress(s1, s2, t12, ply)
-        plies.append(dict(ply=k, angle_deg=ang,
-                          sigma1_MPa=s1 / 1e6, sigma2_MPa=s2 / 1e6, tau12_MPa=t12 / 1e6,
-                          tsai_wu_index=fi,           # 1/R: always positive, fails at >=1
-                          tsai_wu_quadratic=tw_lhs,   # raw criterion LHS (may be <0, see _tsai_wu)
-                          strength_ratio=R, max_stress_index=ms_index))
-        if fi > crit_fi:                             # most critical = highest failure index
-            crit_fi, crit_i = fi, k
-        min_R = min(min_R, R)
 
-    margin_of_safety = min_R - 1.0                  # governed by the critical ply
+    def _eval_cap(nx_signed):
+        defo = np.linalg.solve(ABD, np.array([nx_signed, 0.0, 0.0, 0.0, 0.0, 0.0]))
+        eps0_c, kappa_c = defo[:3], defo[3:]
+        rows, ci, cfi, mR = [], -1, -1.0, float("inf")
+        for k, ang in enumerate(stackup):
+            eps_m = _strain_to_material(eps0_c + 0.5 * (z[k] + z[k + 1]) * kappa_c, ang)
+            sig = Q @ eps_m
+            s1, s2, t12 = float(sig[0]), float(sig[1]), float(sig[2])
+            tw_lhs, R = _tsai_wu(s1, s2, t12, ply)
+            fi = 1.0 / R if R > 0 else float("inf")
+            rows.append(dict(ply=k, angle_deg=ang, sigma1_MPa=s1 / 1e6, sigma2_MPa=s2 / 1e6,
+                             tau12_MPa=t12 / 1e6, tsai_wu_index=fi, tsai_wu_quadratic=tw_lhs,
+                             strength_ratio=R, max_stress_index=_max_stress(s1, s2, t12, ply)))
+            if fi > cfi:
+                cfi, ci = fi, k
+            mR = min(mR, R)
+        return dict(eps0=eps0_c, plies=rows, crit_i=ci, crit_fi=cfi, min_R=mR)
+
+    tension, compression = _eval_cap(N_x), _eval_cap(-N_x)
+    worst = compression if compression["crit_fi"] >= tension["crit_fi"] else tension
+    which_cap = "compression" if worst is compression else "tension"
+    eps0 = worst["eps0"]
+    plies = worst["plies"]
+    crit_i, crit_fi, min_R = worst["crit_i"], worst["crit_fi"], worst["min_R"]
+
+    margin_of_safety = min_R - 1.0                  # governed by the critical ply (worst cap)
     ply_safe = bool(crit_fi < 1.0)
 
     return dict(
@@ -242,6 +247,9 @@ def compute_composite(dv: DesignVars, inp: DesignInputs, res: Result,
         critical_ply_angle_deg=stackup[crit_i],
         critical_tsai_wu=float(crit_fi),            # Tsai-Wu failure index at the critical ply
         critical_max_stress=float(plies[crit_i]["max_stress_index"]),
+        governing_cap=which_cap,                    # 'tension' or 'compression' (which side governs)
+        tension_crit_tsai_wu=float(tension["crit_fi"]),
+        compression_crit_tsai_wu=float(compression["crit_fi"]),
         margin_of_safety=float(margin_of_safety),
         ply_safe=ply_safe,
     )

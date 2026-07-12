@@ -200,7 +200,10 @@ def wing_buckling(dv, inp, res, load_factor: float = 3.5, n_modes: int = 4) -> d
         encoding="utf-8")
     _run_ccx(work)
     factors = _parse_buckling(work / "job.dat")
-    crit = min((abs(f) for f in factors), default=0.0)       # first (lowest) buckling factor
+    # critical = smallest POSITIVE eigenvalue (the applied-load buckling factor);
+    # CalculiX can also return negative eigenvalues = buckling under REVERSED load, which
+    # must not be mistaken for a low positive margin.
+    crit = min((f for f in factors if f > 0), default=0.0)
     return {
         "buckling_factors": factors,
         "critical_factor": crit,                             # x the n-g load

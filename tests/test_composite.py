@@ -46,10 +46,13 @@ def test_critical_ply_identified():
     assert 0 <= ci < len(r["stackup_deg"])
     worst = max(p["tsai_wu_index"] for p in r["ply_failure"])
     assert abs(r["critical_tsai_wu"] - worst) < 1e-9
-    # The 0-deg plies carry huge fibre-tension but Tsai-Wu FAVOURS tension there;
-    # the matrix/shear-loaded +-45 plies actually govern first-ply failure.
-    assert abs(r["critical_ply_angle_deg"]) == 45.0
-    # critical index must equal the smallest strength ratio: FI = 1/R
+    # Both caps are checked: the bending couple compresses the top cap. CFRP is weaker
+    # in fibre compression (Xc<Xt), so the 0-deg plies govern first-ply failure in the
+    # COMPRESSION cap, and its index exceeds the tension cap's.
+    assert r["governing_cap"] == "compression"
+    assert abs(r["critical_ply_angle_deg"]) == 0.0
+    assert r["compression_crit_tsai_wu"] >= r["tension_crit_tsai_wu"]
+    # critical index must equal the smallest strength ratio (in the governing cap): FI = 1/R
     min_R = min(p["strength_ratio"] for p in r["ply_failure"])
     assert abs(r["critical_tsai_wu"] - 1.0 / min_R) < 1e-9
 

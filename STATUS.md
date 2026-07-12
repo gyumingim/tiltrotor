@@ -20,7 +20,7 @@
 ## 했던 일 (완료)
 
 ### 병렬 확장 (2026-07-12) — 5 에이전트 동시 + 세션 후반 보강
-세션 후반: 좌굴(CalculiX \*BUCKLE, 임계 327x), Dryden 돌풍+피치홀드 FCS(피치RMS -97%),
+세션 후반: 좌굴(CalculiX \*BUCKLE, 임계 327x), Dryden 돌풍+피치홀드 FCS(난류 피치RMS -82%, 표류분리),
 전이 심층진단(y+·Tu 스윕→LM gamma 동결=솔버벽)+GCI 메시수렴(p3.68,2.95%), V&V 신뢰성
 평가(NASA-STD-7009B). 이어 **서브에이전트 5개 병렬**(각 새 파일만, 격리 커밋):
 - **조종성**(`handling_qualities.py`): CAP·MIL-STD-1797A 등급. CAP 13→단주기 Level3(소형UAV 과민피치).

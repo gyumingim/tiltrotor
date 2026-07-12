@@ -71,7 +71,15 @@ def aerostructural_optimize(dv, inp, res, n_y=11) -> dict:
 
     rho, a = 1.225, 340.3
     V = float(inp.mission.cruise_speed_ms)
-    W0 = float(res.mtow_kg)                       # everything but the wing structure
+    # W0 must be "everything EXCEPT the wing structure" — OpenAeroStruct adds its OWN
+    # computed spar/wing mass to form the total for the L=W constraint. Subtract the
+    # tool's wing structural estimate so the wing mass is not double-counted.
+    from . import weights
+    try:
+        wing_struct_kg = float(weights.wing_mass_kg(dv))
+    except Exception:
+        wing_struct_kg = 0.0
+    W0 = max(float(res.mtow_kg) - wing_struct_kg, 0.5 * float(res.mtow_kg))
     mac = dv.wing_area_m2 / dv.span_m
 
     prob = om.Problem(reports=False)     # don't litter the project with report dirs

@@ -131,15 +131,15 @@ def thermal_analysis(dv, inp, res) -> dict:
         rho = 1.225
 
     # ---------------- MOTOR ----------------
-    # Loss = copper (I^2*R, current-driven) + iron/mechanical, the latter estimated
-    # from the shaft power and the motor efficiency: P_iron ~= (1-eta)*P_shaft.
-    # P_shaft = eta*P_elec, so copper is modelled explicitly and the remaining
-    # (mostly speed-dependent) losses come from the efficiency the sizing loop uses.
+    # ETA_MOTOR is the TOTAL motor efficiency, so the total heat is (1-eta)*P_elec —
+    # this ALREADY includes copper. Modelling copper as an extra I^2*R on top would
+    # double-count it. So take the total from eta, and split copper out for reporting
+    # (iron/mechanical = the remainder). If the explicit copper estimate exceeds the
+    # eta-implied total, use it as the floor (the resistance estimate then dominates).
     eta_motor = propulsion.ETA_MOTOR
     p_copper = i_motor ** 2 * R_MOTOR_OHM
-    p_shaft = eta_motor * p_elec_motor
-    p_iron = (1.0 - eta_motor) * p_shaft
-    p_loss_motor = p_copper + p_iron
+    p_loss_motor = max((1.0 - eta_motor) * p_elec_motor, p_copper)
+    p_iron = p_loss_motor - p_copper
 
     group_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, n) / n   # per-rotor motor+ESC+prop
     m_motor = MOTOR_MASS_FRAC * group_kg

@@ -156,19 +156,16 @@ def _extract_mode(t, y):
     return float(omega_n), float(max(0.0, min(zeta, 1.0)))
 
 
-def simulate_gust_response(dv, inp, res, severity: int = 4, with_fcs: bool = True,
-                           dt: float = 1 / 120, t_max: float = 25.0) -> dict:
-    """Response to Dryden (MIL-spec) atmospheric turbulence, with an optional
-    pitch-attitude-hold autopilot (a real FCS channel, closed in the loop). Returns the
-    RMS/peak load-factor and pitch excursions. Engaging the FCS should REDUCE them vs
-    elevator-fixed — the demonstrable value of a flight-control system in turbulence."""
+def _gust_run(dv, inp, res, severity, with_fcs, dt, t_max):
+    """One time-march at a given turbulence severity; returns (t, pitch_deg, nz) arrays.
+    theta_ref is the initial attitude; the elevator holds its initial value when the FCS
+    is off, or adds a pitch-attitude-hold correction when on."""
     import jsbsim
     der = _derivatives(dv, inp, res)
     root = Path(tempfile.mkdtemp(prefix="jsbg_"))
     acdir = root / "aircraft" / "tiltrotor"
     acdir.mkdir(parents=True)
     (acdir / "tiltrotor.xml").write_text(_aircraft_xml(dv, inp, res, der), encoding="utf-8")
-
     fdm = jsbsim.FGFDMExec(str(root))
     fdm.set_debug_level(0)
     fdm.load_model("tiltrotor")
@@ -180,33 +177,45 @@ def simulate_gust_response(dv, inp, res, severity: int = 4, with_fcs: bool = Tru
     fdm["ic/theta-deg"] = 2.0
     fdm.run_ic()
     fdm.set_dt(dt)
-
     fdm["atmosphere/turb-type"] = 3                    # ttMilspec = Dryden spectrum
-    fdm["atmosphere/turbulence/milspec/severity"] = float(severity)          # 0(none)..7(severe)
-    fdm["atmosphere/turbulence/milspec/windspeed_at_20ft_AGL-fps"] = 12.0     # keep in the linear regime
-
+    fdm["atmosphere/turbulence/milspec/severity"] = float(severity)          # 0(none)..7
+    fdm["atmosphere/turbulence/milspec/windspeed_at_20ft_AGL-fps"] = 12.0
     theta_ref = fdm["attitude/theta-deg"]
-    # pitch-attitude hold: Cmde<0, so a POSITIVE elevator cmd gives nose-down moment ->
-    # to correct nose-high (err>0) or nose-up rate (q>0) the command is POSITIVE.
-    Kp, Kd = 0.10, 0.4                                 # gains (cmd-norm per deg, per rad/s)
-    nz, dth = [], []
-    n = int(t_max / dt)
-    for _ in range(n):
-        if with_fcs:                                   # closed-loop pitch-attitude hold
-            err = fdm["attitude/theta-deg"] - theta_ref
-            cmd = Kp * err + Kd * fdm["velocities/q-rad_sec"]
-            fdm["fcs/elevator-cmd-norm"] = max(-1.0, min(1.0, cmd))
+    elev0 = fdm["fcs/elevator-cmd-norm"]
+    Kp, Kd = 0.10, 0.4                                 # cmd-norm per deg, per rad/s
+    ts, pit, nz = [], [], []
+    for _ in range(int(t_max / dt)):
+        if with_fcs:                                   # Cmde<0 -> +cmd = nose-down = stabilizing
+            cmd = elev0 + Kp * (fdm["attitude/theta-deg"] - theta_ref) + Kd * fdm["velocities/q-rad_sec"]
+        else:
+            cmd = elev0
+        fdm["fcs/elevator-cmd-norm"] = max(-1.0, min(1.0, cmd))
         if not fdm.run():
             break
+        ts.append(fdm.get_sim_time())
+        pit.append(fdm["attitude/theta-deg"] - theta_ref)
         nz.append(fdm["forces/load-factor"])
-        dth.append(fdm["attitude/theta-deg"] - theta_ref)
+    return np.array(ts), np.array(pit), np.array(nz)
 
-    nz = np.array(nz)
-    dth = np.array(dth)
+
+def simulate_gust_response(dv, inp, res, severity: int = 4, with_fcs: bool = True,
+                           dt: float = 1 / 120, t_max: float = 25.0) -> dict:
+    """Response to Dryden (MIL-spec) atmospheric turbulence, with an optional
+    pitch-attitude-hold autopilot. The model has no thrust, so an untrimmed run DRIFTS
+    (decelerating glide) — that drift, not the gust, would otherwise dominate. So the
+    turbulence response is ISOLATED by subtracting the identical no-turbulence run
+    (same config): the deterministic drift cancels, leaving the gust-induced excursion.
+    Engaging the FCS should reduce that isolated response — the value of the FCS."""
+    _, pit_turb, nz_turb = _gust_run(dv, inp, res, severity, with_fcs, dt, t_max)
+    _, pit_ref, nz_ref = _gust_run(dv, inp, res, 0, with_fcs, dt, t_max)     # no-turbulence drift
+    m = min(len(pit_turb), len(pit_ref))
+    d_pitch = pit_turb[:m] - pit_ref[:m]              # turbulence-isolated pitch excursion
+    d_nz = nz_turb[:m] - nz_ref[:m]
     return {
-        "severity": severity, "with_fcs": with_fcs, "n_steps": len(nz),
-        "rms_load_factor_g": float(np.std(nz)) if len(nz) else 0.0,
-        "peak_load_factor_g": float(np.max(np.abs(nz))) if len(nz) else 0.0,
-        "rms_pitch_deg": float(np.std(dth)) if len(dth) else 0.0,
-        "peak_pitch_deg": float(np.max(np.abs(dth))) if len(dth) else 0.0,
+        "severity": severity, "with_fcs": with_fcs, "n_steps": int(m),
+        "isolation": "turbulence response = turbulent run minus matched no-turbulence run",
+        "rms_load_factor_g": float(np.std(d_nz)) if m else 0.0,
+        "peak_load_factor_g": float(np.max(np.abs(d_nz))) if m else 0.0,
+        "rms_pitch_deg": float(np.std(d_pitch)) if m else 0.0,
+        "peak_pitch_deg": float(np.max(np.abs(d_pitch))) if m else 0.0,
     }
