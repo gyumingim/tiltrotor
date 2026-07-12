@@ -42,6 +42,22 @@ generate thorough에 4종(조종성·복합재·열·음향) 통합. 사용자 �
 - **로터 다운로드 CFD**: disk-ON 1케이스(8.5N)까지, 기준·정규화는 백그라운드-solve 패턴으로 2회 미완결(정직기록).
 generate thorough에 플러터·테일러링 추가.
 
+**4차: 종합·제어·엔벨로프 + 적대적 리뷰 (2026-07-12):**
+- **적대적 코드리뷰 2건**(타인시선, 수치검증): 신규 9모듈 감사 → **실버그 5개 수정**. 최대 소득:
+  돌풍/FCS "−97%"가 무추력 미트림 활공 표류 아티팩트였음 → 무난류 궤적 차감으로 정직한 **−83%**.
+  composite 인장캡만 봄→압축캡(CFRP Xc<Xt) 추가로 0° 지배·MoS↓. 좌굴 min(abs)→min(양수).
+  thermal 구리 이중계상 제거. oas W0 날개질량 이중계상 제거. (flutter/tailoring/handling/acoustics는 clean)
+- **비행 엔벨로프**(`flight_envelope.py`): V-n 선도 종합(스톨·구조 ±n·Pratt 돌풍 + 플러터/발산 오버레이).
+  V_stall 13.5/V_A 25/V_D 28, 플러터 125>>28, binding=dive. 정직: FAR 유인돌풍선 7.1g>3.5g(소형엔 보수적).
+- **종축 SAS 제어설계**(`control_design.py`): 극배치로 단주기 **Level 3→1**(ζ 0.39→0.70, CAP 13→1.0,
+  정착 2s) — 맨몸 과민피치(Level 3) 발견을 SAS로 해결.
+- **로터 다운로드 CFD 완결**: disk-ON −9.95N / disk-OFF 0(호버=무자유류, 물리적 옳은 기준) →
+  다운로드 9.95N. 완전노출 상한 ~63%, 부분노출 실값 툴의 5~15%대.
+- **북극성 검증**: `generate.py thorough` 단일 실행 = STEP/STL/PDF4/BOM/param/viewer +
+  **고충실도 14종**(UQ·JSBSim·돌풍FCS·OAS·3D FEM·좌굴·복합재·핸들링·열·음향·플러터·테일러링·엔벨로프·SAS)
+  SUMMARY 일괄. 커밋마다 push(사용자 지시). 신규 테스트 파일 6개(composite/handling/thermal/acoustics/
+  envelope/control/flutter/tailoring) 전부 통과.
+
 ### 소프트웨어 천장 로드맵 5기둥 (2026-07-12) — "100%까지" 자율 구현
 사용자 "리서치 검증 후 전부 적용, 끝까지, 허락받지말고". `docs/ROADMAP_TO_SOFTWARE_100.md`의
 8분야 중 상승폭 큰 5개를 모듈→검증→커밋. 전체 진척 **~22%→~37%**. 45→49 테스트.
