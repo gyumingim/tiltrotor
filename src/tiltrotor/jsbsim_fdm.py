@@ -36,7 +36,8 @@ def _derivatives(dv, inp, res):
     sm = max(res.static_margin, 0.05)
     Cma = -CLa * sm                                           # pitch stiffness from static margin
     Cmq = -2.0 * CLa * (0.5 + 2.0 * sm)                       # pitch damping (tail + wing), est.
-    return {"CLa": CLa, "CL0": CL0, "CD0": CD0, "k": k, "Cma": Cma, "Cmq": Cmq}
+    Cmde = -0.5                                               # elevator power per unit cmd-norm (est.)
+    return {"CLa": CLa, "CL0": CL0, "CD0": CD0, "k": k, "Cma": Cma, "Cmq": Cmq, "Cmde": Cmde}
 
 
 def _aircraft_xml(dv, inp, res, der) -> str:
@@ -83,6 +84,8 @@ def _aircraft_xml(dv, inp, res, der) -> str:
     <property>aero/qbar-psf</property><property>metrics/Sw-sqft</property><property>metrics/cbarw-ft</property><property>aero/alpha-rad</property><value>{der['Cma']:.4f}</value></product></function>
    <function name="aero/coefficient/Cmq"><product>
     <property>aero/qbar-psf</property><property>metrics/Sw-sqft</property><property>metrics/cbarw-ft</property><property>aero/ci2vel</property><property>velocities/q-aero-rad_sec</property><value>{der['Cmq']:.4f}</value></product></function>
+   <function name="aero/coefficient/Cmde"><product>
+    <property>aero/qbar-psf</property><property>metrics/Sw-sqft</property><property>metrics/cbarw-ft</property><property>fcs/elevator-cmd-norm</property><value>{der['Cmde']:.4f}</value></product></function>
   </axis>
  </aerodynamics>
 </fdm_config>
@@ -151,3 +154,59 @@ def _extract_mode(t, y):
         zeta = 0.0
     omega_n = omega_d / math.sqrt(1 - zeta ** 2) if zeta < 1 else omega_d
     return float(omega_n), float(max(0.0, min(zeta, 1.0)))
+
+
+def simulate_gust_response(dv, inp, res, severity: int = 4, with_fcs: bool = True,
+                           dt: float = 1 / 120, t_max: float = 25.0) -> dict:
+    """Response to Dryden (MIL-spec) atmospheric turbulence, with an optional
+    pitch-attitude-hold autopilot (a real FCS channel, closed in the loop). Returns the
+    RMS/peak load-factor and pitch excursions. Engaging the FCS should REDUCE them vs
+    elevator-fixed — the demonstrable value of a flight-control system in turbulence."""
+    import jsbsim
+    der = _derivatives(dv, inp, res)
+    root = Path(tempfile.mkdtemp(prefix="jsbg_"))
+    acdir = root / "aircraft" / "tiltrotor"
+    acdir.mkdir(parents=True)
+    (acdir / "tiltrotor.xml").write_text(_aircraft_xml(dv, inp, res, der), encoding="utf-8")
+
+    fdm = jsbsim.FGFDMExec(str(root))
+    fdm.set_debug_level(0)
+    fdm.load_model("tiltrotor")
+    V = inp.mission.cruise_speed_ms
+    fdm["ic/h-sl-ft"] = inp.mission.altitude_m * FT
+    fdm["ic/vt-fps"] = V * FT
+    fdm["ic/gamma-deg"] = 0.0
+    fdm["ic/alpha-deg"] = 2.0
+    fdm["ic/theta-deg"] = 2.0
+    fdm.run_ic()
+    fdm.set_dt(dt)
+
+    fdm["atmosphere/turb-type"] = 3                    # ttMilspec = Dryden spectrum
+    fdm["atmosphere/turbulence/milspec/severity"] = float(severity)          # 0(none)..7(severe)
+    fdm["atmosphere/turbulence/milspec/windspeed_at_20ft_AGL-fps"] = 12.0     # keep in the linear regime
+
+    theta_ref = fdm["attitude/theta-deg"]
+    # pitch-attitude hold: Cmde<0, so a POSITIVE elevator cmd gives nose-down moment ->
+    # to correct nose-high (err>0) or nose-up rate (q>0) the command is POSITIVE.
+    Kp, Kd = 0.10, 0.4                                 # gains (cmd-norm per deg, per rad/s)
+    nz, dth = [], []
+    n = int(t_max / dt)
+    for _ in range(n):
+        if with_fcs:                                   # closed-loop pitch-attitude hold
+            err = fdm["attitude/theta-deg"] - theta_ref
+            cmd = Kp * err + Kd * fdm["velocities/q-rad_sec"]
+            fdm["fcs/elevator-cmd-norm"] = max(-1.0, min(1.0, cmd))
+        if not fdm.run():
+            break
+        nz.append(fdm["forces/load-factor"])
+        dth.append(fdm["attitude/theta-deg"] - theta_ref)
+
+    nz = np.array(nz)
+    dth = np.array(dth)
+    return {
+        "severity": severity, "with_fcs": with_fcs, "n_steps": len(nz),
+        "rms_load_factor_g": float(np.std(nz)) if len(nz) else 0.0,
+        "peak_load_factor_g": float(np.max(np.abs(nz))) if len(nz) else 0.0,
+        "rms_pitch_deg": float(np.std(dth)) if len(dth) else 0.0,
+        "peak_pitch_deg": float(np.max(np.abs(dth))) if len(dth) else 0.0,
+    }

@@ -453,6 +453,17 @@ def test_oas_aerostructural():
     assert len(o["twist_opt_deg"]) == 3
 
 
+def test_gust_fcs():
+    """Dryden turbulence + pitch-hold FCS (JSBSim): the autopilot cuts pitch excursions."""
+    from tiltrotor.jsbsim_fdm import simulate_gust_response
+    inp = DesignInputs()
+    off = simulate_gust_response(DV, inp, evaluate(DV, inp), severity=3, with_fcs=False)
+    on = simulate_gust_response(DV, inp, evaluate(DV, inp), severity=3, with_fcs=True)
+    assert off["n_steps"] > 100 and on["n_steps"] > 100
+    assert on["rms_pitch_deg"] < off["rms_pitch_deg"]        # FCS reduces pitch wander
+    assert on["rms_pitch_deg"] >= 0
+
+
 def test_uncertainty_analysis():
     """UQ: input uncertainty -> output distribution + Sobol sensitivity (SALib)."""
     from tiltrotor.uq import uncertainty_analysis

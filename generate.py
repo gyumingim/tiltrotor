@@ -168,11 +168,17 @@ def main():
             except Exception as e:
                 w(f"  UQ: skipped ({type(e).__name__})")
             try:                                   # nonlinear 6-DOF (JSBSim)
-                from tiltrotor.jsbsim_fdm import simulate_flight
+                from tiltrotor.jsbsim_fdm import simulate_flight, simulate_gust_response
                 s = simulate_flight(dv, inp, r)
                 w(f"  6-DOF nonlinear (JSBSim): short-period w={s['short_period_omega_rad_s']:.1f}rad/s "
                   f"z={s['short_period_zeta']:.2f}, disturbance settles={s['settled']} "
                   f"[cross-checks the linear modes above]")
+                g_off = simulate_gust_response(dv, inp, r, severity=3, with_fcs=False)
+                g_on = simulate_gust_response(dv, inp, r, severity=3, with_fcs=True)
+                red = 100 * (1 - g_on["rms_pitch_deg"] / g_off["rms_pitch_deg"]) if g_off["rms_pitch_deg"] else 0
+                w(f"  Dryden gust + pitch-hold FCS: pitch RMS {g_off['rms_pitch_deg']:.1f}deg "
+                  f"-> {g_on['rms_pitch_deg']:.1f}deg with autopilot (-{red:.0f}%), "
+                  f"load-factor RMS {g_off['rms_load_factor_g']:.2f}g -> {g_on['rms_load_factor_g']:.2f}g")
             except Exception as e:
                 w(f"  6-DOF nonlinear: skipped ({type(e).__name__})")
             try:                                   # coupled aero-structural MDO (OpenAeroStruct)
