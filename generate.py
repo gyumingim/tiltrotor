@@ -181,16 +181,21 @@ def main():
                   f"(P {rl['governing_P']:.0%}) [probabilistic margins vs input uncertainty]")
             except Exception as e:
                 w(f"  reliability: skipped ({type(e).__name__})")
-            try:                                   # mission performance + payload-range
-                from tiltrotor.performance import mission_profile, payload_range
+            try:                                   # mission energy profile (independent of payload-range)
+                from tiltrotor.performance import mission_profile
                 mp = mission_profile(dv, inp, r)
+                w(f"  mission profile: {mp['total_energy_Wh']:.0f}Wh / {mp['usable_energy_Wh']:.0f}Wh usable "
+                  f"(SOC end {mp['soc_end']*100:.0f}%, fits={mp['fits_battery']})")
+            except Exception as e:
+                w(f"  mission profile: skipped ({type(e).__name__})")
+            try:                                   # payload-range (independent of the profile above)
+                from tiltrotor.performance import payload_range
                 pr = payload_range(dv, inp, r)
                 max_range = max(pr["range_km"]) if pr.get("range_km") else 0.0
-                w(f"  mission performance: {mp['total_energy_Wh']:.0f}Wh / {mp['usable_energy_Wh']:.0f}Wh usable "
-                  f"(SOC end {mp['soc_end']*100:.0f}%, fits={mp['fits_battery']}); payload-range corner "
-                  f"{pr['corner_payload_kg']:.1f}kg, ferry range {max_range:.0f}km")
+                w(f"  payload-range: corner {pr['corner_payload_kg']:.1f}kg, ferry range {max_range:.0f}km "
+                  f"(usable {pr['usable_energy_full_batt_Wh']:.0f}Wh full batt)")
             except Exception as e:
-                w(f"  mission performance: skipped ({type(e).__name__})")
+                w(f"  payload-range: skipped ({type(e).__name__})")
             try:                                   # power-loss survivability (HV diagram + glide)
                 from tiltrotor.survivability import power_loss_survivability
                 sv = power_loss_survivability(dv, inp, r)
