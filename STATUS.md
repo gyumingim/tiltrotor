@@ -114,6 +114,19 @@ generate에 쉘FEM·flap훨·게인스케줄 통합. 신규 테스트 fem_shell/
 - **게인스케줄 SAS·페이로드-항속·복합재 쉘FEM(1.83배 유연)·훨-flap RBDO(박스한계)** 등 포함. generate 통합.
 전 신규 테스트 그린(62 src모듈, 23 테스트파일). 커밋마다 push, pathspec 커밋으로 레이스 방지.
 
+**10차: 충실도 전파 + 작동/안전 + capstone (2026-07-13):**
+- **쉘 유연 날개 플러터**(`flutter_shell.py`): 실제 얇은벽 모달로 p-k. 정직한 nuance — 굽힘 8.7→12.2Hz(오히려
+  상승, 폐airfoil이 EI유지+질량↓), 비틀림 83→47Hz(하락, 단일셀 GJ↓)=플러터 구동 → V_flutter 130→71m/s
+  (여유 4.0→2.2×). 절반 났지만 **여전히 cleared** — 날개플러터는 여유, **훨플러터만 marginal 공탄성 제약**.
+- **전환 코리도**(`conversion_corridor.py`): 나셀 틸트각별 안전밴드(저=스톨/로터borne, 고=min(훨,V_D,동력)).
+  연속 코리도 존재, 최협 비행기모드 14.5m/s(binding 구조), 훨 30.7 근소차 2위=whirl-marginal.
+- **파워손실 생존성**(`survivability.py`): 활공 14.6:1(300m서 4.4km, 벨리랜딩 가능), HV 회피 1.9-14.8m,
+  고정피치 오토로테이션 불가(AI 0.09). failure_modes(N-1)의 여집합=총 동력상실.
+- **설계 dossier v2**(`dossier.py`): 9페이지 종합 — 훨 확정 progression 강조·전환코리도·게인스케줄·페이로드항속·
+  쉘FEM, 8분야 스코어카드+Top Recommendations, **NO-GO**(신뢰성 β−1.01 gust_load; 권고: δ₃≥15°·robust·열제한).
+- 품질: 신규 회전-공탄성 모듈 적대적 리뷰 → **훨 false-pass 실버그 수정**(전속도 불안정→clear=True 오판정).
+  순수-파이썬 18 테스트파일 전부 GREEN. generate에 훨확정·블레이드·코리도·성능·생존성 통합.
+
 ### 소프트웨어 천장 로드맵 5기둥 (2026-07-12) — "100%까지" 자율 구현
 사용자 "리서치 검증 후 전부 적용, 끝까지, 허락받지말고". `docs/ROADMAP_TO_SOFTWARE_100.md`의
 8분야 중 상승폭 큰 5개를 모듈→검증→커밋. 전체 진척 **~22%→~37%**. 45→49 테스트.
