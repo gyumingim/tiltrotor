@@ -87,8 +87,11 @@ def _station_geometry(ids, xyz, n_span_bins: int, F_total: float):
         if len(sel) < 2:
             continue
         xs = xyz[sel, 0]
-        le = int(sel[int(np.argmin(xs))])   # leading edge  (min x)
-        te = int(sel[int(np.argmax(xs))])   # trailing edge (max x)
+        # sel holds POSITIONS into ids/xyz; the CalculiX .dat is keyed by NODE ID, so
+        # store the real node IDs (ids[position]) for the LE/TE twist sensors — otherwise
+        # the displacement lookup reads spatially-arbitrary nodes and the twist is garbage.
+        le = int(ids[sel[int(np.argmin(xs))]])   # leading edge  (min x)
+        te = int(ids[sel[int(np.argmax(xs))]])   # trailing edge (max x)
         stations.append({
             "sel": sel, "le": le, "te": te,
             "chord_mm": max(float(xs.max() - xs.min()), 1e-6),
