@@ -311,6 +311,12 @@ def main():
                       f"improved={sas['improved']}")
                 else:
                     w("  pitch SAS design: skipped (no AVL/XFOIL for modes)")
+                from tiltrotor.control_schedule import gain_schedule
+                gs = gain_schedule(dv, inp, r)
+                if gs.get("available"):
+                    w(f"  gain-scheduled SAS (envelope): {len(gs['speeds_ms'])} pts stall->dive, "
+                      f"all Level 1={gs['all_level1']} (bare L{gs['worst_bare_level']}), smooth={gs['schedule_smooth']} "
+                      f"[fixed cruise gains -> L{gs['fixed_gain_comparison'].get('worst_fixed_level','?')} at off-design]")
             except Exception as e:
                 w(f"  pitch SAS design: skipped ({type(e).__name__})")
 

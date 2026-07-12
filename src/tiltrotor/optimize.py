@@ -94,35 +94,54 @@ CRUISE_CL_SEPARATION_LIMIT = 0.75
 
 
 # --- ROBUST (RBDO-lite) DESIGN BUFFERS ----------------------------------------------
-# Applied ONLY when optimize(..., robust=True). Closing the loop from the two new
+# Applied ONLY when optimize(..., robust=True). Closing the loop from the new
 # analyses: reliability.py showed the deterministic optimum is only ~7-20% reliable,
 # GOVERNED (least-reliable constraint) by the HOVER THERMAL limit, then the structural
 # SAFETY FACTOR, then the GUST LOAD — every one sitting right on its deterministic
-# gate, so any input perturbation tips it. whirl_flutter.py adds the proprotor
-# instability the deterministic loop never checked. The buffers below raise the margin
-# the optimizer must meet on exactly those governing constraints (RBDO-lite: buy
-# probabilistic reliability with deterministic headroom) and add a whirl-flutter
-# clearance floor. They push toward a stiffer/beefier wing and a cooler (bigger) rotor
-# — a genuinely more reliable, whirl-safe design at some MTOW cost. The default
-# (robust=False) path is byte-for-byte unchanged.
+# gate, so any input perturbation tips it. whirl_flutter.py adds the RIGID proprotor
+# instability the deterministic loop never checked, and whirl_flutter_flap.py adds the
+# higher-fidelity GIMBALLED / FLAPPING-proprotor whirl flutter — the flap-regressing
+# mode that is the REAL tiltrotor design driver (XV-15 / V-22 class) and binds far
+# lower than the rigid model predicts. The buffers below raise the margin the optimizer
+# must meet on exactly those governing constraints (RBDO-lite: buy probabilistic
+# reliability with deterministic headroom) and add BOTH whirl-flutter clearance floors.
+# They push toward a stiffer/beefier wing and a cooler (bigger) rotor — a genuinely
+# more reliable, whirl-safer design at some MTOW/L-D cost. The default (robust=False)
+# path is byte-for-byte unchanged.
 ROBUST_SF_BUFFER = 0.20            # require SF >= MIN_SAFETY_FACTOR + this (1.6 -> 1.8)
 ROBUST_GUST_DESIGN_MS = 11.0       # size the wing to an 11 m/s design gust (vs 9 m/s deterministic)
 ROBUST_GUST_HEADROOM = 0.15        # require max_survivable_gust >= (1+this) * 9 m/s design gust
 ROBUST_THERMAL_HOVER_FACTOR = 1.5  # stay hover-thermally safe for 1.5x the hover-time budget
-WHIRL_MARGIN_TARGET = 1.25         # robust: V_whirl_flutter >= this * V_required (FAR-23.629 x buffer)
-WHIRL_PENALTY_WEIGHT = 6.0         # penalty weight on the whirl-margin shortfall
+WHIRL_MARGIN_TARGET = 1.25         # robust: RIGID V_whirl >= this * V_required (FAR-23.629 x buffer)
+WHIRL_PENALTY_WEIGHT = 6.0         # penalty weight on the rigid-whirl-margin shortfall
+# FLAP (gimballed-proprotor) whirl flutter is the BINDING tiltrotor driver — the
+# flap-regressing mode couples to the pylon whirl and goes unstable well below the
+# rigid prediction. It is folded in here as the primary whirl floor. HONEST FINDING
+# (A/B sweep of the whole design box, see tests/test_whirl_rbdo.py): for EVERY feasible
+# design the flap-regressing mode caps V_flutter at ~17-18 m/s (margin ~0.53-0.56 << 1),
+# i.e. the current design box CANNOT clear flap whirl flutter — pylon stiffening (wing
+# EI/GJ) and a smaller rotor raise it only marginally (ceiling ~0.56) at a steep MTOW/L-D
+# cost. So the flap floor is a GRADED penalty that drives toward the achievable frontier
+# (stiffer low-AR wing, smallest feasible rotor) rather than a satisfiable hard gate;
+# outright clearance needs a dedicated stiff pylon mount / a gimbal-spring (delta-3)
+# design / a lower cruise speed — all outside the current design variables. The flap
+# evaluation is analytic (~6 ms) so it runs every objective evaluation.
+FLAP_WHIRL_MARGIN_TARGET = 1.15    # robust: FLAP V_whirl >= this * V_required (the real driver)
+FLAP_WHIRL_PENALTY_WEIGHT = 8.0    # penalty weight on the flap-whirl-margin shortfall
 
 
 def _robust_penalty(dv: DesignVars, inp: DesignInputs, res: Result, gust: dict) -> float:
     """RBDO-lite headroom on the reliability-GOVERNING constraints (gust load, hover
-    thermal) plus the proprotor WHIRL-FLUTTER clearance the deterministic loop omits.
+    thermal) plus the proprotor WHIRL-FLUTTER clearance the deterministic loop omits —
+    now covering BOTH the rigid and the higher-fidelity gimballed/flapping model.
 
-    Each term mirrors the corresponding limit-state in reliability.py / whirl_flutter.py
-    (single source, no re-derivation) but demands an extra buffer, so the probabilistic
-    system reliability rises. ``gust`` is the pratt_gust_load dict already computed by
-    the caller (max_survivable_gust is independent of the design-gust speed used)."""
+    Each term mirrors the corresponding limit-state in reliability.py /
+    whirl_flutter{,_flap}.py (single source, no re-derivation) but demands an extra
+    buffer, so the probabilistic system reliability rises. ``gust`` is the
+    pratt_gust_load dict already computed by the caller (max_survivable_gust is
+    independent of the design-gust speed used)."""
     from .thermal import thermal_analysis
-    from .whirl_flutter import whirl_flutter
+    from .whirl_flutter_flap import whirl_flutter_flap
     pen = 0.0
     # (1) GUST-LOAD headroom: the largest survivable gust must clear the 9 m/s design
     #     gust by a buffer (mirrors reliability.gust_load's g = u_surv/9 - 1, +margin).
@@ -136,13 +155,22 @@ def _robust_penalty(dv: DesignVars, inp: DesignInputs, res: Result, gust: dict) 
     limit_min = th["hover_thermal_limit_min"]      # +inf if steady-state safe
     if math.isfinite(limit_min) and limit_min < req_min:
         pen += 2.0 * (req_min - limit_min) / req_min          # graded shortfall (0..2)
-    # (3) PROPROTOR WHIRL FLUTTER: V_whirl must clear WHIRL_MARGIN_TARGET * V_required.
-    #     Houbolt-Reed screen is analytic (~few ms) => safe per-eval; pushes to a
-    #     stiffer wing / smaller-overhang pylon (higher GJ/EI, smaller rotor).
-    wf = whirl_flutter(dv, inp, res)
-    m = wf["margin_vs_required"]
-    if math.isfinite(m) and m < WHIRL_MARGIN_TARGET:
-        pen += WHIRL_PENALTY_WEIGHT * (WHIRL_MARGIN_TARGET - m)
+    # (3) PROPROTOR WHIRL FLUTTER — RIGID **and** FLAP.  A single whirl_flutter_flap
+    #     call yields BOTH the higher-fidelity flap-regressing (gimbal) margin AND the
+    #     rigid Houbolt-Reed baseline (it runs the rigid model internally), so we get
+    #     both clearance floors for the price of one ~6 ms analytic eval.
+    #       - RIGID floor: keep the original optimistic screen (>= WHIRL_MARGIN_TARGET).
+    #       - FLAP floor (the BINDING tiltrotor driver): the flap-regressing mode must
+    #         clear FLAP_WHIRL_MARGIN_TARGET * V_required.  Graded, because the design
+    #         box cannot fully clear it (see the constant's note) — this pushes toward
+    #         the stiffest achievable low-AR wing and the smallest feasible rotor.
+    wff = whirl_flutter_flap(dv, inp, res)
+    m_flap = wff["margin_vs_required"]
+    m_rigid = wff["rigid_baseline"]["margin_vs_required"]
+    if math.isfinite(m_rigid) and m_rigid < WHIRL_MARGIN_TARGET:
+        pen += WHIRL_PENALTY_WEIGHT * (WHIRL_MARGIN_TARGET - m_rigid)
+    if math.isfinite(m_flap) and m_flap < FLAP_WHIRL_MARGIN_TARGET:
+        pen += FLAP_WHIRL_PENALTY_WEIGHT * (FLAP_WHIRL_MARGIN_TARGET - m_flap)
     return pen
 
 
@@ -246,18 +274,21 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
 def compare_designs(inp: DesignInputs, budget: str = "fast", n_rel: int = 256,
                     seed: int = 0, verbose: bool = True) -> dict:
     """CLOSE-THE-LOOP before/after: baseline ``optimize(inp)`` vs robust
-    ``optimize(inp, robust=True)``. For EACH design it runs the proprotor whirl-flutter
-    screen and the Monte-Carlo reliability analysis, and (verbose) prints a comparison
-    table — MTOW, L/D, whirl margin, system reliability, governing constraint — so the
-    reliability/whirl-flutter feedback into the optimizer is quantified. Returns the raw
-    numbers as a dict {"baseline": {...}, "robust": {...}}."""
-    from .whirl_flutter import whirl_flutter
+    ``optimize(inp, robust=True)``. For EACH design it runs BOTH proprotor whirl-flutter
+    screens (rigid Houbolt-Reed AND the higher-fidelity gimballed/flapping model) and
+    the Monte-Carlo reliability analysis, and (verbose) prints a comparison table —
+    MTOW, L/D, rigid vs FLAP whirl margin, system reliability, governing constraint — so
+    the reliability/whirl-flutter feedback into the optimizer is quantified. The FLAP
+    row is the binding tiltrotor driver; the rigid row is the optimistic legacy screen.
+    Returns the raw numbers as a dict {"baseline": {...}, "robust": {...}}."""
+    from .whirl_flutter_flap import whirl_flutter_flap
     from .reliability import reliability_analysis
 
     def _assess(tag: str, robust: bool) -> dict:
         opt = optimize(inp, budget=budget, seed=seed, robust=robust)
         dv, r = opt.design, opt.result
-        wf = whirl_flutter(dv, inp, r)
+        wff = whirl_flutter_flap(dv, inp, r)          # flap model (runs rigid internally)
+        wf = wff["rigid_baseline"]
         rel = reliability_analysis(dv, inp, n=n_rel, seed=seed)
         return {
             "tag": tag, "design": dv, "result": r,
@@ -266,6 +297,9 @@ def compare_designs(inp: DesignInputs, budget: str = "fast", n_rel: int = 256,
             "aspect_ratio": dv.aspect_ratio, "airfoil": dv.airfoil,
             "whirl_V_ms": wf["V_whirl_flutter_ms"],
             "whirl_margin": wf["margin_vs_required"], "whirl_clear": wf["clear"],
+            "flap_whirl_V_ms": wff["V_whirl_flutter_flap_ms"],
+            "flap_whirl_margin": wff["margin_vs_required"],
+            "flap_whirl_clear": wff["clear"],
             "system_reliability": rel["system_reliability"],
             "system_beta": rel["system_beta"],
             "governing": rel["governing_constraint"],
@@ -277,18 +311,24 @@ def compare_designs(inp: DesignInputs, budget: str = "fast", n_rel: int = 256,
 
     if verbose:
         print("\n  RBDO BEFORE/AFTER  (budget=%s, reliability n=%d)" % (budget, n_rel))
-        print("  %-24s %13s %13s" % ("metric", "baseline", "robust"))
-        print("  " + "-" * 52)
+        print("  %-26s %13s %13s" % ("metric", "baseline", "robust"))
+        print("  " + "-" * 54)
         for label, fmt, key in [
-            ("MTOW (kg)",            "%.3f", "mtow_kg"),
-            ("cruise L/D",           "%.2f", "cruise_LD"),
-            ("rotor radius (m)",     "%.3f", "rotor_radius_m"),
-            ("whirl V_flutter (m/s)", "%.1f", "whirl_V_ms"),
-            ("whirl margin",         "%.3f", "whirl_margin"),
-            ("system reliability",   "%.3f", "system_reliability"),
-            ("system beta",          "%.2f", "system_beta"),
+            ("MTOW (kg)",              "%.3f", "mtow_kg"),
+            ("cruise L/D",             "%.2f", "cruise_LD"),
+            ("rotor radius (m)",       "%.3f", "rotor_radius_m"),
+            ("RIGID whirl V (m/s)",    "%.1f", "whirl_V_ms"),
+            ("RIGID whirl margin",     "%.3f", "whirl_margin"),
+            ("FLAP whirl V (m/s)",     "%.1f", "flap_whirl_V_ms"),
+            ("FLAP whirl margin",      "%.3f", "flap_whirl_margin"),
+            ("system reliability",     "%.3f", "system_reliability"),
+            ("system beta",            "%.2f", "system_beta"),
         ]:
-            print("  %-24s %13s %13s" % (label, fmt % base[key], fmt % rob[key]))
-        print("  %-24s %13s %13s" % ("governing constraint", base["governing"],
+            print("  %-26s %13s %13s" % (label, fmt % base[key], fmt % rob[key]))
+        print("  %-26s %13s %13s" % ("RIGID whirl clears?", base["whirl_clear"],
+                                     rob["whirl_clear"]))
+        print("  %-26s %13s %13s" % ("FLAP whirl clears?", base["flap_whirl_clear"],
+                                     rob["flap_whirl_clear"]))
+        print("  %-26s %13s %13s" % ("governing constraint", base["governing"],
                                      rob["governing"]))
     return {"baseline": base, "robust": rob}
