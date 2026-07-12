@@ -141,7 +141,7 @@ tests/test_smoke.py  코어 회귀 테스트 + 분야별 test_*.py 24종
 | **V&V/UQ** | `uq.py`·`reliability.py`·`dossier.py` | Sobol UQ·신뢰성 β·NASA-STD-7009B 신뢰성척도·9페이지 설계 dossier |
 | **작동·안전·시스템** | `conversion_corridor.py`·`survivability.py`·`thermal.py`·`acoustics.py`·`flight_envelope.py` | 전환 코리도·파워손실 생존성·열해석·음향/피탐·V-n 엔벨로프·페이로드-항속 |
 
-상세 로드맵·진척: `docs/ROADMAP_TO_SOFTWARE_100.md`, `STATUS.md`. V&V 신뢰성: `docs/VV_CREDIBILITY.md`.
+상세 로드맵·진척: `docs/ROADMAP_TO_SOFTWARE_100.md`, `STATUS.md`. V&V 신뢰성: `docs/VV_CREDIBILITY.md`. **실기 검증(XV-15/V-22 문헌값 대조, 호버FM 2-3%·훨플러터 방법 검증)**: `docs/VALIDATION_XV15.md`.
 
 ## 테스트
 
