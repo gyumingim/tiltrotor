@@ -167,6 +167,14 @@ def main():
                   f"(Sobol {dom[1]:.0%})")
             except Exception as e:
                 w(f"  UQ: skipped ({type(e).__name__})")
+            try:                                   # reliability-based margins (Monte Carlo)
+                from tiltrotor.reliability import reliability_analysis
+                rl = reliability_analysis(dv, inp, n=256)
+                w(f"  reliability (Monte Carlo): system {rl['system_reliability']*100:.0f}% "
+                  f"(beta {rl['system_beta']:.2f}), governing {rl['governing_constraint']} "
+                  f"(P {rl['governing_P']:.0%}) [probabilistic margins vs input uncertainty]")
+            except Exception as e:
+                w(f"  reliability: skipped ({type(e).__name__})")
             try:                                   # nonlinear 6-DOF (JSBSim)
                 from tiltrotor.jsbsim_fdm import simulate_flight, simulate_gust_response
                 s = simulate_flight(dv, inp, r)
@@ -252,6 +260,15 @@ def main():
                   f"[washout bend-twist coupling]")
             except Exception as e:
                 w(f"  aeroelastic tailoring: skipped ({type(e).__name__})")
+            try:                                   # proprotor whirl flutter (tiltrotor-defining)
+                from tiltrotor.whirl_flutter import whirl_flutter
+                wf = whirl_flutter(dv, inp, r)
+                w(f"  whirl flutter (Houbolt-Reed): V_whirl {wf['V_whirl_flutter_ms']:.0f}m/s "
+                  f"({wf['whirl_direction']}, {wf['whirl_frequency_Hz']:.0f}Hz), margin {wf['margin_vs_required']:.2f} "
+                  f"vs required {wf['V_required_ms']:.0f}m/s, clear={wf['clear']} "
+                  f"[proprotor whirl = the tiltrotor-defining instability; drives lower than wing flutter]")
+            except Exception as e:
+                w(f"  whirl flutter: skipped ({type(e).__name__})")
             try:                                   # flight envelope (V-n synthesis)
                 from tiltrotor.flight_envelope import flight_envelope
                 fe = flight_envelope(dv, inp, r)
