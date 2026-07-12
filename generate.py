@@ -181,6 +181,16 @@ def main():
                   f"(P {rl['governing_P']:.0%}) [probabilistic margins vs input uncertainty]")
             except Exception as e:
                 w(f"  reliability: skipped ({type(e).__name__})")
+            try:                                   # mission performance + payload-range
+                from tiltrotor.performance import mission_profile, payload_range
+                mp = mission_profile(dv, inp, r)
+                pr = payload_range(dv, inp, r)
+                max_range = max(pr["range_km"]) if pr.get("range_km") else 0.0
+                w(f"  mission performance: {mp['total_energy_Wh']:.0f}Wh / {mp['usable_energy_Wh']:.0f}Wh usable "
+                  f"(SOC end {mp['soc_end']*100:.0f}%, fits={mp['fits_battery']}); payload-range corner "
+                  f"{pr['corner_payload_kg']:.1f}kg, ferry range {max_range:.0f}km")
+            except Exception as e:
+                w(f"  mission performance: skipped ({type(e).__name__})")
             try:                                   # nonlinear 6-DOF (JSBSim)
                 from tiltrotor.jsbsim_fdm import simulate_flight, simulate_gust_response
                 s = simulate_flight(dv, inp, r)
