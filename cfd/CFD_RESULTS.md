@@ -101,6 +101,37 @@ Caveats: fully-turbulent (no transition -> over-predicts friction at this low Re
 moderate mesh (2 M cells, wall-function y+); no stopped rotors/booms in the CFD
 geometry. Reproduce: `cfd/openfoam/aircraft` + `docker run opencfd/openfoam-default`.
 
+## 6. Transition modelling — γ-Reθ (LM) & BCM vs fully-turbulent vs XFOIL
+
+At Re 150k a laminar run precedes transition, so a *fully-turbulent* RANS over-predicts
+skin friction (hence CD). The roadmap fix is a transition model. I ran four SU2 v8.5
+configs on the same sd7037 mesh (AoA 5°) and compared to the transition-resolved
+XFOIL/NeuralFoil reference (eN, CD=0.01348, L/D 67):
+
+| case | CD | CL | L/D | CD vs XFOIL |
+|---|---|---|---|---|
+| SA fully-turbulent | 0.02570 | 0.866 | 33.7 | +91% |
+| SST fully-turbulent | 0.02483 | 0.881 | 35.5 | +84% |
+| SST + LM (γ-Reθ) | 0.02458 | 0.877 | 35.7 | +82% |
+| SA + BCM (algebraic) | 0.02423 | 0.878 | 36.2 | +80% |
+
+**Honest finding:** both transition models (LM and BCM — independent formulations)
+move CD only **2–6%**, nowhere near the ~47% drop needed to reach the transition-
+resolved reference. Inspecting the LM intermittency field, `gamma` stays pinned at
+0.01–0.13 over the whole surface (never the 0→1 switch) — the γ-Reθ model is **not
+producing a valid transitional boundary layer on this mesh**. Two independent models
+agreeing that the reduction is small points at the **mesh**, not the model: γ-Reθ needs
+a dedicated y+<1, streamwise-resolved boundary-layer grid, which the SA-tuned mesh here
+is not. Building that 2-D BL mesh is the remaining work to *close* this item.
+
+**Consequence for the tool (this is the useful part):** a fully-turbulent RANS is the
+*wrong* low-Re section-drag tool — it is ~80–90% high. **XFOIL/NeuralFoil (with their eN
+transition) remain the trustworthy section-drag predictors at this scale**, which is
+exactly what the design tool already uses. The 3-D RANS stays valuable for what it is
+good at — attached whole-aircraft L/D and the separation limit (§5) — not section CD.
+
+Reproduce: `cfd/su2_cases/sd7037_transition/` (four `.cfg`, then `python summarize.py`).
+
 ## Reproduce
 ```
 python cfd/run_airfoil_su2.py sd7037 150000 0.15 5      # mesh + solve + parse

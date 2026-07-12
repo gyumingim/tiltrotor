@@ -11,7 +11,12 @@ bin/
 # generated deliverables (run: python generate.py)
 outputs/
 # CFD: keep the scripts + results doc, ignore heavy meshes/solutions + generated recipe
-cfd/su2_cases/
+cfd/su2_cases/*
+# but track the transition-study recipe (small .cfg + summary script), not its outputs
+!cfd/su2_cases/sd7037_transition/
+cfd/su2_cases/sd7037_transition/*
+!cfd/su2_cases/sd7037_transition/*.cfg
+!cfd/su2_cases/sd7037_transition/*.py
 cfd/README.md
 
 # OpenFOAM: keep case dicts + README + results, ignore meshes/solutions/logs/STL
