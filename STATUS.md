@@ -89,6 +89,18 @@ generate thorough 고충실도 **16종**으로 확장(둘 다 통합).
 - **robust 배선**: `python generate.py thorough robust` → RBDO 강건설계(신뢰성 99.6%) 직접 산출.
 generate 산출물에 dossier.pdf 추가. 신규 테스트 fsi_twoway/dossier 통과.
 
+**8차: 충실도 격상 + 클래스급 발견 (2026-07-12 밤, 자율):**
+- **복합재 쉘 FEM**(`fem_shell.py`): solid-PLA(과대강성) 교체 — 얇은벽 PLA스킨+카본스파캡 쉘.
+  팁 44mm vs solid 24mm(**1.83배**) = 실제 유연 날개. solid이 여러 분석 왜곡하던 최대 갭 메움.
+- **고충실도 훨플러터(gimbal/flap)**(`whirl_flutter_flap.py`): 강체 39m/s(CLEAR)였으나 gimbal flap
+  포함시 **17m/s로 FAIL**(flap-regressing 저주파). 저충실도가 숨긴 진짜 문제 = V-22급.
+- **훨-flap RBDO**(`optimize.py robust`): **클래스급 발견** — flap 훨플러터는 설계박스 내 **어떤 설계로도
+  못 넘음**(모든 실현가능설계서 V~17-18m/s 고착, required 32.2, 순항 20보다도 낮음). 강건모드가 신뢰성
+  0.20→1.0은 고쳤으나 flap훨은 박스한계 — delta-3/전용 강성파일런/저순항속도 필요(현 설계변수 밖).
+- **게인스케줄 SAS**(`control_schedule.py`): stall→dive 전 속도 aug Level 1, 고정순항게인은 dive서 L3 붕괴.
+- (진행) 페이로드-항속 선도, delta-3 pitch-flap 훨 해법(표준 XV-15/V-22 cure가 통하는지).
+generate에 쉘FEM·flap훨·게인스케줄 통합. 신규 테스트 fem_shell/whirl_flap/whirl_rbdo/schedule 통과.
+
 ### 소프트웨어 천장 로드맵 5기둥 (2026-07-12) — "100%까지" 자율 구현
 사용자 "리서치 검증 후 전부 적용, 끝까지, 허락받지말고". `docs/ROADMAP_TO_SOFTWARE_100.md`의
 8분야 중 상승폭 큰 5개를 모듈→검증→커밋. 전체 진척 **~22%→~37%**. 45→49 테스트.
