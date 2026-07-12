@@ -235,6 +235,14 @@ def main():
                   f"{ac['reference_distances_m'][0]:.0f}m, detection range {ac['detection_range_m']:.0f}m")
             except Exception as e:
                 w(f"  acoustics: skipped ({type(e).__name__})")
+            try:                                   # modal p-k flutter (Theodorsen unsteady)
+                from tiltrotor.flutter_modal import flutter_pk
+                fl = flutter_pk(dv, inp, r, modal={"available": False})   # fast analytical-freq path
+                w(f"  p-k flutter (Theodorsen): V_f {fl['V_flutter_ms']:.0f}m/s ({fl['flutter_mode']}), "
+                  f"margin {fl['flutter_margin']:.1f} vs required {fl['V_required_ms']:.0f}m/s, "
+                  f"clear={fl['clear']} [unsteady C(k); vs typical-section {fl['typical_section']['V_flutter_ms']:.0f}m/s]")
+            except Exception as e:
+                w(f"  p-k flutter: skipped ({type(e).__name__})")
 
     print("[+] flight-dynamics analysis charts (analysis_report.pdf) ...", flush=True)
     from tiltrotor import analysis_report
