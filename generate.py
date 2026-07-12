@@ -231,8 +231,8 @@ def main():
             try:                                   # acoustic signature (detectability)
                 from tiltrotor.acoustics import acoustic_signature
                 ac = acoustic_signature(dv, inp, r)
-                w(f"  acoustics: tip Mach {ac['tip_Mach']:.2f}, {ac['SPL_dBA'][0]:.0f}dBA @ "
-                  f"{ac['reference_distances_m'][0]:.0f}m, detection range {ac['detection_range_m']:.0f}m")
+                w(f"  acoustics: tip Mach {ac['tip_Mach']:.2f}, {ac['spl_dBA_10m']:.0f}dBA @ 10m, "
+                  f"detection range {ac['detection_range_m']:.0f}m")
             except Exception as e:
                 w(f"  acoustics: skipped ({type(e).__name__})")
             try:                                   # modal p-k flutter (Theodorsen unsteady)
@@ -252,6 +252,27 @@ def main():
                   f"[washout bend-twist coupling]")
             except Exception as e:
                 w(f"  aeroelastic tailoring: skipped ({type(e).__name__})")
+            try:                                   # flight envelope (V-n synthesis)
+                from tiltrotor.flight_envelope import flight_envelope
+                fe = flight_envelope(dv, inp, r)
+                sp, co = fe["speeds"], fe["corners"]
+                w(f"  flight envelope (V-n): V_stall {sp['V_stall']:.0f} / V_A {sp['V_A']:.0f} / "
+                  f"V_D {sp['V_D']:.0f} m/s, n {co['neg_corner'][1]:.1f}..{co['pos_corner'][1]:.1f}, "
+                  f"binding {fe['binding_limit']['name']}, ok={fe['envelope_ok']}")
+            except Exception as e:
+                w(f"  flight envelope: skipped ({type(e).__name__})")
+            try:                                   # pitch SAS control design
+                from tiltrotor.control_design import design_pitch_sas
+                sas = design_pitch_sas(dv, inp, r)
+                if sas.get("available", True):
+                    b, au = sas["bare"], sas["augmented"]
+                    w(f"  pitch SAS design: short-period Level {b['level']}->{au['level']} "
+                      f"(zeta {b['zeta']:.2f}->{au['zeta']:.2f}, CAP {b['CAP']:.1f}->{au['CAP']:.1f}), "
+                      f"improved={sas['improved']}")
+                else:
+                    w("  pitch SAS design: skipped (no AVL/XFOIL for modes)")
+            except Exception as e:
+                w(f"  pitch SAS design: skipped ({type(e).__name__})")
 
     print("[+] flight-dynamics analysis charts (analysis_report.pdf) ...", flush=True)
     from tiltrotor import analysis_report
