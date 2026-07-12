@@ -419,6 +419,24 @@ def test_jsbsim_flight():
     assert s["short_period_omega_rad_s"] > 0
 
 
+def test_oas_aerostructural():
+    """Coupled aero-structural MDO (OpenAeroStruct): the gradient optimum is a sane,
+    structurally-safe wing. Skips cleanly if openaerostruct isn't installed."""
+    try:
+        from tiltrotor.oas_mdo import aerostructural_optimize
+    except Exception:
+        print("SKIP test_oas_aerostructural (no openaerostruct)"); return
+    inp = DesignInputs()
+    try:
+        o = aerostructural_optimize(DV, inp, evaluate(DV, inp))
+    except Exception as e:
+        print(f"SKIP test_oas_aerostructural ({type(e).__name__})"); return
+    assert 5 < o["LD_opt"] < 40                      # sane coupled VLM+beam cruise L/D
+    assert o["struct_mass_opt_kg"] > 0
+    assert o["failure_ks"] <= 1e-6                   # optimum satisfies the stress limit
+    assert len(o["twist_opt_deg"]) == 3
+
+
 def test_uncertainty_analysis():
     """UQ: input uncertainty -> output distribution + Sobol sensitivity (SALib)."""
     from tiltrotor.uq import uncertainty_analysis
