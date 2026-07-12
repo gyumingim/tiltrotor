@@ -308,6 +308,16 @@ def main():
                   f"{bd['gimbal_freq_ratio_assumed']:.2f} -> real blade stiffer, eases whirl flutter]")
             except Exception as e:
                 w(f"  blade dynamics: skipped ({type(e).__name__})")
+            try:                                   # tiltrotor conversion corridor
+                from tiltrotor.conversion_corridor import conversion_corridor
+                cc = conversion_corridor(dv, inp, r)
+                nz = cc["narrowest"]
+                w(f"  conversion corridor: exists={cc['corridor_exists']}, narrowest at tilt "
+                  f"{nz['tilt_deg']:.0f}deg width {nz['width_ms']:.0f}m/s "
+                  f"({nz['V_low_ms']:.0f}-{nz['V_high_ms']:.0f}, binding {nz['binding_limit']}) "
+                  f"[whirl onset {cc['V_whirl_flutter_ms']:.0f} close 2nd -> whirl-marginal]")
+            except Exception as e:
+                w(f"  conversion corridor: skipped ({type(e).__name__})")
             try:                                   # flight envelope (V-n synthesis)
                 from tiltrotor.flight_envelope import flight_envelope
                 fe = flight_envelope(dv, inp, r)
