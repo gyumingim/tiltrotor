@@ -273,7 +273,13 @@ def whirl_flutter(dv, inp, res, v_max: float = 160.0, v_step: float = 1.0,
         prev_g, prev_V = g, float(V)
 
     no_flutter = not math.isfinite(v_flutter)
-    if no_flutter:                               # report the least-stable mode at v_max
+    if no_flutter and damping_low is not None and damping_low >= 0.0:
+        # already unstable at the lowest swept speed: a RISING zero-crossing never occurs,
+        # so the design flutters at/below the minimum speed -> must NOT read as flutter-free.
+        v_flutter = max(v_step, 1.0)
+        f_flutter, direction = last_freq, last_dir
+        no_flutter = False
+    elif no_flutter:                             # genuinely flutter-free: report mode at v_max
         f_flutter = last_freq
         direction = last_dir
 

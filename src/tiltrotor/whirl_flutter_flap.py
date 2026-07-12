@@ -310,7 +310,13 @@ def whirl_flutter_flap(dv, inp, res, gimbal_freq_ratio: float = 1.05,
         prev_g, prev_V = g, float(V)
 
     no_flutter = not math.isfinite(v_flutter)
-    if no_flutter:
+    if no_flutter and damping_low is not None and damping_low >= 0.0:
+        # unstable already at the lowest swept speed -> flutters at/below it; a rising
+        # zero-crossing never fires, so guard against a false "clear" verdict.
+        v_flutter = max(v_step, 0.5)
+        f_flutter, direction = last_freq, last_dir
+        no_flutter = False
+    elif no_flutter:
         f_flutter = last_freq
         direction = last_dir
 
