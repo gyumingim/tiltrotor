@@ -164,6 +164,51 @@ SU2_CFD sst_gci_coarse.cfg; SU2_CFD sst_gci_med.cfg; SU2_CFD sst_gci_fine.cfg
 python gci.py
 ```
 
+### 6c. Independent cross-check — OpenFOAM's *own* γ-Reθ transition model (kOmegaSSTLM)
+
+SU2 v8.5's LM intermittency stayed frozen (§6/6a). Is that a bug in SU2's build, or does the
+γ-Reθ **model** itself stall on this problem? To separate the two I re-ran the identical case in a
+**completely independent code** — OpenFOAM v2512's `kOmegaSSTLM` (its native γ-Reθ SST) — on a
+fresh wall-resolved mesh, same airfoil/Re/AoA. New case: `cfd/openfoam/airfoil_transition/`
+(2-D sd7037, Re 150k, AoA 5°; gmsh boundary-layer mesh extruded 1-cell-thick, blunt TE, **y+ ≈
+0.31 avg** / 3.9 max; incompressible `simpleFoam`; freestream Tu 0.1% ≈ XFOIL Ncrit ~8).
+
+| case (OpenFOAM v2512) | CD | CL | L/D | CD vs XFOIL 0.01348 |
+|---|---|---|---|---|
+| kOmegaSST (fully turbulent) | 0.02462 | 0.927 | 37.7 | +83% |
+| **kOmegaSSTLM (γ-Reθ), Tu 0.1%** | **0.02234** | 0.915 | 41.0 | **+66%** |
+| kOmegaSSTLM (γ-Reθ), Tu 2.0% | 0.02190 | 0.916 | 41.8 | +62% |
+
+Sanity check: OpenFOAM fully-turbulent CD **0.02462** vs SU2 fully-turbulent SST **0.02483** —
+the two codes agree to **<1%**, so the meshes/BCs are consistent and the comparison is fair.
+
+**Did the intermittency transition (gammaInt 0→1)?** Sampled on the airfoil wall it does **not**.
+It sits pinned at the model's laminar floor (**gammaInt ≈ 0.02**) from the LE back to ~40% chord,
+creeps to only ~0.5 at the **suction-side trailing edge**, and the pressure side stays fully laminar
+(≤0.17). gammaInt only reaches 1 out in the *freestream* (that is just the inlet value). Crucially,
+a **20× freestream-turbulence change (Tu 0.1%→2%) moves the wall distribution essentially nothing**
+and CD by <2% — the same insensitivity SU2 showed to a 20× Tu change and to mesh refinement (§6a).
+
+**Verdict — OpenFOAM's independent γ-Reθ hit the *same wall* SU2 did.** Two unrelated LM
+implementations both fail to complete transition on this low-Re airfoil: the near-wall intermittency
+stays at the laminar floor, transition never fires, and CD lands **+66–83% over the eN/XFOIL
+reference**. OpenFOAM's LM is marginally *more* alive than SU2's — it shifts CD ~9% (vs SU2's 2–6%)
+and its intermittency reaches ~0.5 near the TE (vs SU2's ~0.13 ceiling) — but the qualitative outcome
+is identical: **the γ-Reθ (LM) family, not just one code's build, is the wall here.** This is not a
+solver bug to chase; it is a known limitation of RANS transition closures at chord-Re ~10⁵ with a
+laminar separation bubble, which is exactly the regime eN/XFOIL is built for. Conclusion of §6
+stands and is now *model-independent*: **XFOIL/NeuralFoil (eN) remain the trustworthy section-drag
+predictors at this scale; RANS transition models do not close the gap.** Honest negative result,
+confirmed twice.
+
+Reproduce (`cfd/openfoam/airfoil_transition/`, needs Docker + the OpenFOAM image):
+```
+python genmesh.py                     # host venv (gmsh+aerosandbox) -> sd7037.msh, y+<1 blunt-TE mesh
+# then in the container (mount cfd/openfoam -> /work):
+#   source .../etc/bashrc ; cd /work/airfoil_transition ; ./Allrun
+# Allrun converts the mesh + runs BOTH kOmegaSST and kOmegaSSTLM, prints CD/CL, gammaInt min/max, y+.
+```
+
 ## Reproduce
 ```
 python cfd/run_airfoil_su2.py sd7037 150000 0.15 5      # mesh + solve + parse

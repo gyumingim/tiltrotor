@@ -1,0 +1,15 @@
+/*--------------------------------*- C++ -*----------------------------------*/
+FoamFile { version 2.0; format ascii; class volVectorField; object U; }
+// Re 150k, chord 1, nu 1.5e-5 -> |U| = 2.25 m/s ; AoA 5 deg
+dimensions      [0 1 -1 0 0 0 0];
+internalField   uniform (2.24143 0.196100 0);
+
+boundaryField
+{
+    airfoil      { type noSlip; }
+    farfield     { type freestreamVelocity; freestreamValue uniform (2.24143 0.196100 0); }
+    defaultFaces { type empty; }
+}
+
+
+// ************************************************************************* //
