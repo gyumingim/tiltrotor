@@ -308,6 +308,16 @@ def main():
                   f"[realistic -15deg alone insufficient -> needs delta-3 + lower tip speed / stiffer pylon]")
             except Exception as e:
                 w(f"  whirl flutter: skipped ({type(e).__name__})")
+            try:                                   # rotor blade structural dynamics
+                from tiltrotor.blade_structure import blade_dynamics
+                bd = blade_dynamics(dv, inp, r)
+                w(f"  blade dynamics: flap {bd['flap_freq_per_rev']:.2f}/rev (lag {bd['lag_freq_per_rev']:.1f}, "
+                  f"torsion {bd['torsion_freq_per_rev']:.1f}), CF tension {bd['root_tension_N']:.0f}N, "
+                  f"stress MoS {bd['margin_of_safety']:.1f}, safe={bd['blade_safe']} "
+                  f"[computed flap nu {bd['gimbal_freq_ratio_computed']:.2f} vs whirl-model assumed "
+                  f"{bd['gimbal_freq_ratio_assumed']:.2f} -> real blade stiffer, eases whirl flutter]")
+            except Exception as e:
+                w(f"  blade dynamics: skipped ({type(e).__name__})")
             try:                                   # flight envelope (V-n synthesis)
                 from tiltrotor.flight_envelope import flight_envelope
                 fe = flight_envelope(dv, inp, r)
