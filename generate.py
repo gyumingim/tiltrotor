@@ -201,6 +201,40 @@ def main():
                   f"[solid section -> thin-wall buckling non-driving]")
             except Exception as e:
                 w(f"  3-D FEM: skipped ({type(e).__name__})")
+            try:                                   # composite ply-level (CLT + Tsai-Wu)
+                from tiltrotor.composite import compute_composite
+                cp = compute_composite(dv, inp, r)
+                w(f"  composite spar (CLT + Tsai-Wu): critical {cp['critical_ply_angle_deg']:.0f}deg ply "
+                  f"Tsai-Wu {cp['critical_tsai_wu']:.2f} (fail>=1), MoS {cp['margin_of_safety']:.2f}, "
+                  f"ply_safe={cp['ply_safe']} [Ex {cp['Ex_eff_GPa']:.0f}GPa]")
+            except Exception as e:
+                w(f"  composite ply-level: skipped ({type(e).__name__})")
+            try:                                   # handling qualities (MIL-STD-1797A)
+                from tiltrotor.handling_qualities import handling_qualities
+                hq = handling_qualities(dv, inp, r)
+                if hq.get("available"):
+                    w(f"  handling qualities (MIL-STD-1797A): CAP {hq['CAP']:.1f}, "
+                      f"short-period Level {hq['short_period']['level']}, overall Level {hq['level']}, "
+                      f"flyable={hq['flyable']}")
+                else:
+                    w("  handling qualities: skipped (no AVL/XFOIL for modes)")
+            except Exception as e:
+                w(f"  handling qualities: skipped ({type(e).__name__})")
+            try:                                   # thermal (motor/ESC/battery)
+                from tiltrotor.thermal import thermal_analysis
+                th = thermal_analysis(dv, inp, r)
+                w(f"  thermal (0-D): limiting = {th['limiting_component']} at "
+                  f"{th['limiting_T_steady_C']:.0f}C, hover thermal limit "
+                  f"{th['hover_thermal_limit_min']:.1f}min, thermal_ok={th['thermal_ok']}")
+            except Exception as e:
+                w(f"  thermal: skipped ({type(e).__name__})")
+            try:                                   # acoustic signature (detectability)
+                from tiltrotor.acoustics import acoustic_signature
+                ac = acoustic_signature(dv, inp, r)
+                w(f"  acoustics: tip Mach {ac['tip_Mach']:.2f}, {ac['SPL_dBA'][0]:.0f}dBA @ "
+                  f"{ac['reference_distances_m'][0]:.0f}m, detection range {ac['detection_range_m']:.0f}m")
+            except Exception as e:
+                w(f"  acoustics: skipped ({type(e).__name__})")
 
     print("[+] flight-dynamics analysis charts (analysis_report.pdf) ...", flush=True)
     from tiltrotor import analysis_report
