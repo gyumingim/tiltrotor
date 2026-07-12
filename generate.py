@@ -184,11 +184,15 @@ def main():
             except Exception as e:
                 w(f"  coupled MDO: skipped ({type(e).__name__})")
             try:                                   # 3-D solid FEM (CalculiX, needs Docker)
-                from tiltrotor.fem3d import wing_fem3d
+                from tiltrotor.fem3d import wing_fem3d, wing_buckling
                 f3 = wing_fem3d(dv, inp, r)
                 w(f"  3-D FEM (CalculiX, {f3['n_nodes']} nodes): maneuver {f3['load_factor']:.1f}g "
                   f"tip {f3['tip_deflection_mm']:.0f}mm / vM {f3['max_vm_MPa']:.1f}MPa "
                   f"[1-D beam {f3['beam_tip_mm']:.0f}mm; solid-PLA model]")
+                bk = wing_buckling(dv, inp, r)
+                w(f"  3-D buckling (CalculiX eig): critical factor {bk['critical_factor']:.0f}x "
+                  f"the {bk['load_factor']:.1f}g load, safe={bk['buckling_safe']} "
+                  f"[solid section -> thin-wall buckling non-driving]")
             except Exception as e:
                 w(f"  3-D FEM: skipped ({type(e).__name__})")
 

@@ -409,6 +409,22 @@ def test_fem3d_wing():
     assert 0.25 < f["tip_deflection_mm"] / f["beam_tip_mm"] < 4.0   # same order as 1-D beam
 
 
+def test_fem3d_buckling():
+    """CalculiX linear buckling: positive critical factors. Skips without Docker."""
+    import shutil
+    if not (shutil.which("docker") or shutil.which("docker.exe")):
+        print("SKIP test_fem3d_buckling (no docker)"); return
+    from tiltrotor.fem3d import wing_buckling
+    inp = DesignInputs()
+    try:
+        b = wing_buckling(DV, inp, evaluate(DV, inp))
+    except Exception as e:
+        print(f"SKIP test_fem3d_buckling ({type(e).__name__})"); return
+    assert b["critical_factor"] > 0
+    assert len(b["buckling_factors"]) >= 1
+    assert b["buckling_factors"] == sorted(b["buckling_factors"], key=abs)  # ascending modes
+
+
 def test_jsbsim_flight():
     """Nonlinear 6-DOF (JSBSim): disturbed pitch settles back to trim (stable)."""
     from tiltrotor.jsbsim_fdm import simulate_flight

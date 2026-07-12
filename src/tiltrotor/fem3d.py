@@ -109,23 +109,35 @@ def math_vm(sx, sy, sz, sxy, sxz, syz):
             + 6 * (sxy ** 2 + sxz ** 2 + syz ** 2)) ** 0.5 / 2 ** 0.5
 
 
-def wing_fem3d(dv, inp, res, load_factor: float = 3.5) -> dict:
+def _prep(dv, inp, res, load_factor: float, size_max: float = 14.0):
+    """Shared mesh + boundary conditions + body-force magnitude for the wing FEM.
+    The wing is symmetric about y=0 -> ROOT = the centre plane (attaches to the
+    fuselage), TIPS = the two ends. (Fixing an end instead leaves a rigid mode.)"""
     work = Path(tempfile.mkdtemp(prefix="fem3d_"))
-    V_mm3 = _mesh_wing_inp(dv, inp, res, work)
+    V_mm3 = _mesh_wing_inp(dv, inp, res, work, size_max=size_max)
     ids, xyz = _parse_nodes(work / "mesh.inp")
-    # the wing is symmetric about y=0 (both halves) -> ROOT = the centre plane (attaches
-    # to the fuselage), TIPS = the two ends. (Fixing an end instead leaves a rigid mode.)
     ymin, ymax = xyz[:, 1].min(), xyz[:, 1].max()
     yc = 0.5 * (ymin + ymax)
     half = ymax - yc
     root = ids[np.abs(xyz[:, 1] - yc) < 3.0]
     tip = ids[np.abs(xyz[:, 1] - yc) > half - 3.0]
-
     # distributed body force whose TOTAL equals the maneuver lift n*W*g:
     # F = rho * V * accel  ->  accel = n*W*9.81 / (rho * V)   (N-mm-t-s)
     F_N = load_factor * res.mtow_kg * 9.81
     accel = F_N / (PLA_RHO_T_MM3 * V_mm3)                    # mm/s^2
+    return work, ids, root, tip, accel, V_mm3
 
+
+def _run_ccx(work: Path):
+    import shutil
+    docker = shutil.which("docker") or shutil.which("docker.exe") or "docker"
+    vol = str(work).replace("\\", "/")                       # docker wants forward slashes
+    subprocess.run([docker, "run", "--rm", "-v", f"{vol}:/data", CCX_IMAGE, "ccx", "job"],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def wing_fem3d(dv, inp, res, load_factor: float = 3.5) -> dict:
+    work, ids, root, tip, accel, V_mm3 = _prep(dv, inp, res, load_factor)
     job = work / "job.inp"
     job.write_text(
         "*INCLUDE, INPUT=mesh.inp\n"
@@ -137,11 +149,7 @@ def wing_fem3d(dv, inp, res, load_factor: float = 3.5) -> dict:
         + "*NODE PRINT, NSET=TIP\nU\n*EL PRINT, ELSET=EALL\nS\n*END STEP\n",
         encoding="utf-8")
 
-    import shutil
-    docker = shutil.which("docker") or shutil.which("docker.exe") or "docker"
-    vol = str(work).replace("\\", "/")                       # docker wants forward slashes
-    subprocess.run([docker, "run", "--rm", "-v", f"{vol}:/data", CCX_IMAGE, "ccx", "job"],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _run_ccx(work)
     r = _parse_results(work / "job.dat")
 
     from .fem import fem_beam
@@ -149,3 +157,57 @@ def wing_fem3d(dv, inp, res, load_factor: float = 3.5) -> dict:
     r.update(n_nodes=len(ids), wing_volume_mm3=V_mm3, load_factor=load_factor,
              beam_tip_mm=beam.tip_deflection_mm, note="solid-PLA 3-D FEM (stiffer than infill+spar)")
     return r
+
+
+def _parse_buckling(dat: Path):
+    """CalculiX *BUCKLE writes 'B U C K L I N G   F A C T O R' then a table of
+    (mode, eigenvalue). The eigenvalue is the multiplier on the applied load at
+    which the structure buckles."""
+    txt = dat.read_text()
+    factors, grab = [], False
+    for line in txt.splitlines():
+        squashed = "".join(line.lower().split())        # CalculiX spaces out header letters
+        if "bucklingfactor" in squashed:
+            grab = True
+            continue
+        if grab:
+            p = line.split()
+            if len(p) >= 2:
+                try:
+                    factors.append(float(p[1]))
+                except ValueError:
+                    if factors:                          # numbers ended -> table done
+                        break
+    return factors
+
+
+def wing_buckling(dv, inp, res, load_factor: float = 3.5, n_modes: int = 4) -> dict:
+    """Linear buckling (eigenvalue) analysis of the wing under the maneuver load — the
+    thin-walled failure mode a stress-only check misses. Returns the critical buckling
+    load factors (multipliers on the n-g reference load); lambda_crit > 1.5 (ultimate)
+    means buckling-safe at ultimate load."""
+    # buckling FACTORS are insensitive to mesh density -> a coarser mesh keeps the
+    # eigenvalue solve tractable (the static run keeps the fine mesh for stress).
+    work, ids, root, tip, accel, V_mm3 = _prep(dv, inp, res, load_factor, size_max=24.0)
+    job = work / "job.inp"
+    job.write_text(
+        "*INCLUDE, INPUT=mesh.inp\n"
+        + _nset("ROOT", root) + _nset("TIP", tip)
+        + f"*MATERIAL, NAME=PLA\n*ELASTIC\n{PLA_E_MPA},{PLA_NU}\n*DENSITY\n{PLA_RHO_T_MM3}\n"
+        + "*SOLID SECTION, ELSET=EALL, MATERIAL=PLA\n"
+        + f"*STEP\n*BUCKLE\n{n_modes}\n*BOUNDARY\nROOT,1,3\n"
+        + f"*DLOAD\nEALL,GRAV,{accel:.6g},0,0,1\n*END STEP\n",
+        encoding="utf-8")
+    _run_ccx(work)
+    factors = _parse_buckling(work / "job.dat")
+    crit = min((abs(f) for f in factors), default=0.0)       # first (lowest) buckling factor
+    return {
+        "buckling_factors": factors,
+        "critical_factor": crit,                             # x the n-g load
+        "load_factor": load_factor,
+        "ultimate_margin": crit / 1.5 if crit else 0.0,      # >1 => safe at 1.5x ultimate
+        "buckling_safe": crit > 1.5,
+        "n_nodes": len(ids),
+        "note": "solid-section model: buckling is a thin-wall mode, so a solid wing is "
+                "trivially safe; the real infill+skin structure needs a shell model.",
+    }
