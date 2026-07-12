@@ -139,6 +139,15 @@ generate에 쉘FEM·flap훨·게인스케줄 통합. 신규 테스트 fem_shell/
   좌굴음수고유치·열구리이중계상·oas W0·자동회전서술 등). 전 산출물 무영향·판정 무오염 확인.
 소프트웨어 천장 ~55%(고충실도·검증·품질까지). 남은 상한(preCICE FSI·MACH-Aero)은 고비용·저마진, 그 위는 실물(돈).
 
+**12차: 공탄성 세트 완결 + verdict 버그 (2026-07-13):**
+- **지상/공중공진**(`ground_resonance.py`, Coleman-Feingold): lag ν=6.24/rev=**stiff-inplane** → 회귀래그
+  327Hz vs 지지 9.8Hz(33배 이격, 교차 없음) → **본질적 면역**(safe). 물리적 ω_lag(Ω) 사용(naive |ν−1|Ω의
+  저rpm 허위교차 회피). **공탄성 불안정성 5종 완결**: 날개 플러터·프롭로터 훨플러터·발산·테일러링·지상공진.
+- **whirl_assessment verdict 실버그 수정**(6번째 리뷰): min|δ₃|>15°여도 "현실 −15°면 충분"이라 무조건 주장
+  → boolean과 모순(리포트 노출). 실제 clears_with_realistic에 게이트, 테스트를 verdict↔boolean 일관성으로 강화.
+  control_design 독스트링 부호(+M_de·Kq) 정정. review clean: fsi·fem_shell·dossier.
+공탄성·구조·비행역학·MDO·V&V·추진·시스템·작동안전 전 분야 심화 + 6회 적대적 리뷰 하드닝 완료.
+
 ### 소프트웨어 천장 로드맵 5기둥 (2026-07-12) — "100%까지" 자율 구현
 사용자 "리서치 검증 후 전부 적용, 끝까지, 허락받지말고". `docs/ROADMAP_TO_SOFTWARE_100.md`의
 8분야 중 상승폭 큰 5개를 모듈→검증→커밋. 전체 진척 **~22%→~37%**. 45→49 테스트.
