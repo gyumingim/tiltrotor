@@ -1,0 +1,52 @@
+FoamFile { version 2.0; format ascii; class dictionary; object fvSolution; }
+solvers
+{
+    p
+    {
+        solver          GAMG;
+        smoother        GaussSeidel;
+        tolerance       1e-7;
+        relTol          0.01;
+    }
+    U
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       1e-8;
+        relTol          0.1;
+        nSweeps         1;
+    }
+    "(k|omega)"
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       1e-8;
+        relTol          0.1;
+        nSweeps         1;
+    }
+}
+
+SIMPLE
+{
+    nNonOrthogonalCorrectors 1;
+    consistent      yes;
+    residualControl
+    {
+        p       1e-4;
+        U       1e-4;
+        "(k|omega)" 1e-4;
+    }
+}
+
+// Hover jet impingement is a stiff recirculating problem -> conservative relax
+relaxationFactors
+{
+    equations
+    {
+        U       0.3;
+        k       0.3;
+        omega   0.3;
+    }
+}
+
+cache { grad(U); }

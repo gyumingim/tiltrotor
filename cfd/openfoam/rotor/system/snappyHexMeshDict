@@ -1,0 +1,51 @@
+FoamFile { version 2.0; format ascii; class dictionary; object snappyHexMeshDict; }
+castellatedMesh true;
+snap            true;
+addLayers       false;   // download is pressure-dominated; skip fragile prism layers
+
+geometry
+{
+    wing.stl { type triSurfaceMesh; name wing; }
+    // refine the wing + rotor slipstream region
+    refineBox { type box; min (-0.62 -0.6 -0.55); max (0.62 0.6 0.5); }
+}
+
+castellatedMeshControls
+{
+    maxLocalCells 2000000;
+    maxGlobalCells 8000000;
+    minRefinementCells 10;
+    maxLoadUnbalance 0.10;
+    nCellsBetweenLevels 3;
+    features ( { file "wing.eMesh"; level 3; } );
+    refinementSurfaces { wing { level (2 3); patchInfo { type wall; } } }
+    resolveFeatureAngle 30;
+    refinementRegions { refineBox { mode inside; levels ((1e15 1)); } }
+    locationInMesh (0.7 0.1 0.5);   // in fluid, clear of wing & disk
+    allowFreeStandingZoneFaces true;
+}
+
+snapControls
+{
+    nSmoothPatch 3; tolerance 2.0; nSolveIter 50; nRelaxIter 5;
+    nFeatureSnapIter 10; implicitFeatureSnap false; explicitFeatureSnap true; multiRegionFeatureSnap false;
+}
+
+addLayersControls
+{
+    relativeSizes true;
+    layers {}
+    expansionRatio 1.2;
+    finalLayerThickness 0.5;
+    minThickness 0.1;
+    nGrow 0;
+    featureAngle 60;
+    nRelaxIter 5;
+    nSmoothSurfaceNormals 1; nSmoothNormals 3; nSmoothThickness 10;
+    maxFaceThicknessRatio 0.5; maxThicknessToMedialRatio 0.6;
+    minMedialAxisAngle 70; nBufferCellsNoExtrude 0; nLayerIter 50;
+}
+
+meshQualityControls { #include "meshQualityDict" }
+writeFlags ( scalarLevels );
+mergeTolerance 1e-6;

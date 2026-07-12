@@ -1,0 +1,28 @@
+FoamFile { version 2.0; format ascii; class dictionary; object fvOptions; }
+// ---------------------------------------------------------------------------
+// Actuator disk = FIXED momentum source (hover thrust).
+//
+// The built-in actuationDiskSource (Froude / variableScaling) sets thrust from
+// the *incoming* velocity (T ~ rho A U_inf^2). In hover U_inf = 0, so it is
+// ill-posed (zero forcing). Instead we prescribe the disk as a fixed body
+// force over a thin cylindrical cellZone (diskZone, made by topoSet).
+//
+// In an incompressible solver the momentum source is kinematic, so the
+// physical force is  F = rho * Su_absolute  [N].
+//   T (per rotor, hover) = MTOW*g/4 = 6.4557*9.81/4 = 15.83 N
+//   rho = 1.225 kg/m3
+//   Su_z = -T/rho = -15.83/1.225 = -12.924  (downward: air pushed down -> lift up)
+// Toggle disk OFF for the baseline:  foamDictionary -entry disk/active -set false
+// ---------------------------------------------------------------------------
+disk
+{
+    type            vectorSemiImplicitSource;
+    active          true;
+    selectionMode   cellZone;
+    cellZone        diskZone;
+    volumeMode      absolute;
+    sources
+    {
+        U ( (0 0 -12.924) 0 );   // (vector Su , scalar Sp) ; Sp=0 => velocity-independent
+    }
+}
