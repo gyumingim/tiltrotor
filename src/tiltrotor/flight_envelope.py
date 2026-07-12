@@ -1,0 +1,268 @@
+"""Flight envelope — the certified-style V-n (velocity-load-factor) diagram.
+
+This is a SYNTHESIS module: it does not invent new physics, it wires together the
+limit analyses the tool already computes into the one picture a military/CS-23
+substantiation puts at the front of the loads chapter — the operating envelope.
+
+What it assembles (all reused, single source per discipline):
+
+  * Maneuver envelope — the aerodynamic stall boundary  n = q S CLmax / W  curved
+    up to the structural limit load factor, and its negative-lift mirror.  The
+    structural +n/-n caps are the SAME limit load factors ``loadcases.py`` uses to
+    substantiate the wing (+3.5g / -1.5g maneuver cases).
+  * Gust envelope — the discrete-gust load-factor lines  n = 1 +/- dn  at the gust
+    reference speeds V_B, V_C, V_D, reusing the Pratt-Walker gust-alleviation
+    factor K_g and mass ratio mu from ``gust.py`` (FAR/CS-23.341).
+  * Key speeds — V_stall (n=1), the maneuver corner V_A = V_stall*sqrt(n_max),
+    design cruise V_C and dive V_D, and the AEROELASTIC speed limits: divergence
+    (``aeroelasticity.divergence_speed``) and flutter (``flutter_modal.flutter_pk``
+    in its fast Docker-free fallback).  The envelope is only meaningful if flutter
+    and divergence clear V_D (FAR 23.629 asks for a 1.15*V_D margin).
+
+References
+----------
+* FAR/CS-23  §23.333 (flight envelope), §23.335 (design airspeeds V_A/V_B/V_C/V_D),
+  §23.337 (limit maneuvering load factors), §23.341 (gust loads, Pratt formula),
+  §23.629 (flutter/divergence clearance).
+* Raymer, "Aircraft Design: A Conceptual Approach", ch. 14 (V-n diagram).
+* Roskam, "Airplane Design" Part V, ch. 4 (the maneuver + gust V-n construction).
+* Pratt & Walker, NACA Report 1206 (the discrete-gust alleviation factor).
+
+Honest scope
+------------
+A CONCEPTUAL envelope at ONE weight (MTOW) and ONE altitude (mission altitude),
+SYMMETRIC maneuvers only.  No rolling/asymmetric cases, no flaps-extended envelope,
+no weight/CG sweep.  The negative-lift CLmax is taken as 0.6*CLmax (a standard
+conceptual assumption — a cambered low-Re section makes less lift inverted).  The
+FAR gust velocities (66/50/25 ft/s) are the manned light-aircraft design values and
+are conservative for a small UAV; they are reported as-is so a gust-critical result
+is visible rather than hidden.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+G = 9.81
+
+# --- Negative-lift capability (conceptual assumption; see module docstring). ---
+CLMAX_NEG_FRACTION = 0.60      # inverted CLmax ~ 0.6 * upright CLmax (cambered section)
+
+# --- Dive-speed rule: V_D = DIVE_FACTOR * V_C  (matches aeroelasticity.py). -----
+DIVE_FACTOR = 1.4             # V_dive / V_cruise (aeroelasticity.aeroelastic_summary)
+
+# --- FAR/CS-23.333(c) discrete design gust velocities U_de, sea level..20 kft. --
+FT_S = 0.3048                 # ft/s -> m/s
+U_DE_VB_MS = 66.0 * FT_S      # 20.12 m/s  rough-air / max-gust-intensity speed V_B
+U_DE_VC_MS = 50.0 * FT_S      # 15.24 m/s  design cruise V_C
+U_DE_VD_MS = 25.0 * FT_S      #  7.62 m/s  design dive V_D
+
+# Fallback structural limit load factors if loadcases.py cannot be parsed
+# (these are exactly the +3.5g / -1.5g maneuver cases loadcases.py substantiates).
+_N_MAX_FALLBACK = 3.5
+_N_MIN_FALLBACK = -1.5
+
+
+def _clmax(dv, inp) -> tuple[float, float]:
+    """Wing CLmax and reference area from the SAME AeroBuildup polar the rest of
+    the tool uses for the stall speed (see ``ardupilot._stall_speed``)."""
+    from . import aero
+    from .geometry import build_airplane
+    from .mission import _cruise_extra_CDA
+
+    ap = build_airplane(dv, n_wings=inp.n_wings)
+    polar = aero.cruise_polar(ap, inp.mission.cruise_speed_ms, inp.mission.altitude_m,
+                              _cruise_extra_CDA(dv, inp))
+    return float(np.max(polar["CL"])), float(polar["s_ref"])
+
+
+def _structural_limits(dv, inp, res) -> tuple[float, float]:
+    """Positive/negative LIMIT load factors, reused from ``loadcases.py`` so the
+    envelope caps match the wing substantiation exactly (no drift)."""
+    try:
+        from . import loadcases
+        rows = loadcases.margin_of_safety_table(dv, inp, res)["rows"]
+        pos = [r.load_factor for r in rows if r.name.startswith("maneuver +")]
+        neg = [r.load_factor for r in rows if r.name.startswith("maneuver -")]
+        n_max = max(pos) if pos else _N_MAX_FALLBACK
+        n_min = -max(neg) if neg else _N_MIN_FALLBACK
+        return float(n_max), float(n_min)
+    except Exception:                                  # pragma: no cover - defensive
+        return _N_MAX_FALLBACK, _N_MIN_FALLBACK
+
+
+def _gust_slope(dv, inp, res, rho: float, WS: float) -> dict:
+    """Pratt discrete-gust load-factor SLOPE  dn/(U_de*V) = K_g*rho*a/(2 W/S),
+    reusing ``gust.pratt_gust_load``'s alleviation factor K_g, mass ratio mu and
+    3-D lift-curve slope a.  The slope is independent of U_de and V, so one Pratt
+    call gives every gust line."""
+    from . import gust
+    pr = gust.pratt_gust_load(dv, inp, res, U_de_ms=U_DE_VC_MS)
+    Kg = pr["gust_alleviation_Kg"]
+    a = pr["lift_slope_per_rad"]
+    slope = Kg * rho * a / (2.0 * WS)                  # dn per (U_de[m/s] * V[m/s])
+    return {"slope": slope, "Kg": Kg, "mu": pr["mass_ratio_mu"], "a": a}
+
+
+def flight_envelope(dv, inp, res) -> dict:
+    """Assemble the V-n flight envelope (maneuver + gust) with the aeroelastic
+    speed limits overlaid.  See module docstring for scope and references.
+
+    Returns a dict with the corner speeds, +/-n limits, sampled boundary arrays
+    (plottable), the gust lines, the aeroelastic clearances, the binding speed
+    limit, and an ``envelope_ok`` bool.
+    """
+    from . import aeroelasticity as ae
+    from .flutter_modal import flutter_pk
+
+    # --- reference conditions (one weight, one altitude) ---------------------
+    import aerosandbox as asb
+    rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
+    W = res.mtow_kg * G
+    S = dv.wing_area_m2
+    WS = W / S
+
+    CLmax, s_ref = _clmax(dv, inp)
+    CLmax_neg = CLMAX_NEG_FRACTION * CLmax
+
+    # --- structural limit load factors (reused from loadcases.py) ------------
+    n_max, n_min = _structural_limits(dv, inp, res)
+
+    # --- key speeds ----------------------------------------------------------
+    # Stall speed at n=1 (upright and inverted), corner speeds, cruise, dive.
+    V_stall = math.sqrt(2.0 * W / (rho * S * CLmax))
+    V_stall_neg = math.sqrt(2.0 * W / (rho * S * CLmax_neg))
+    V_A = V_stall * math.sqrt(n_max)                   # +manoeuvre corner (geometric)
+    V_A_neg = V_stall_neg * math.sqrt(abs(n_min))      # -manoeuvre corner (geometric)
+    V_C = float(inp.mission.cruise_speed_ms)
+    V_D = DIVE_FACTOR * V_C                             # design dive speed
+
+    # --- gust envelope (Pratt lines at V_B, V_C, V_D) ------------------------
+    g = _gust_slope(dv, inp, res, rho, WS)
+    slope = g["slope"]
+
+    def _n_gust(V: float, U_de: float, up: bool = True) -> float:
+        dn = slope * U_de * V
+        return 1.0 + dn if up else 1.0 - dn
+
+    # V_B (design speed for max gust intensity, FAR 23.335(d)): not less than
+    # V_S1*sqrt(n_g at V_C), need not exceed V_C.
+    n_g_VC = _n_gust(V_C, U_DE_VC_MS, up=True)
+    V_B = min(V_C, V_stall * math.sqrt(max(n_g_VC, 1.0)))
+
+    gust_lines = []
+    for name, V_ref, U_de in (("V_B", V_B, U_DE_VB_MS),
+                              ("V_C", V_C, U_DE_VC_MS),
+                              ("V_D", V_D, U_DE_VD_MS)):
+        gust_lines.append({
+            "name": name, "V_ms": V_ref, "U_de_ms": U_de,
+            "n_up": _n_gust(V_ref, U_de, up=True),
+            "n_dn": _n_gust(V_ref, U_de, up=False),
+        })
+    n_gust_max = max(l["n_up"] for l in gust_lines)
+    n_gust_min = min(l["n_dn"] for l in gust_lines)
+
+    # --- aeroelastic speed limits (reused, Docker-free) ----------------------
+    V_div = float(ae.divergence_speed(dv, inp, res)["V_divergence_ms"])
+    fl = flutter_pk(dv, inp, res, modal={"available": False})   # fast fallback path
+    V_flutter = float(fl["V_flutter_ms"])
+    flutter_clear = V_flutter > V_D
+    divergence_clear = V_div > V_D
+
+    # --- sampled MANEUVER boundary (closed polygon, within +/-n limits) ------
+    # Positive limit(V):  min(n_max, (V/V_stall)^2)   [stall parabola -> flat top]
+    # Negative limit(V):  stall parabola (capped at n_min) up to V_C, then a linear
+    #                     ramp back to 0 at V_D (the negative dive line).
+    Vgrid = np.linspace(0.0, V_D, 240)
+
+    def _pos_limit(V):
+        return min(n_max, (V / V_stall) ** 2)
+
+    def _neg_limit(V):
+        stall_n = max(n_min, -((V / V_stall_neg) ** 2))
+        if V <= V_C:
+            return stall_n
+        n_at_VC = max(n_min, -((V_C / V_stall_neg) ** 2))
+        return n_at_VC * (V_D - V) / (V_D - V_C)       # ramp to 0 at V_D
+
+    pos_n = np.array([_pos_limit(v) for v in Vgrid])
+    neg_n = np.array([_neg_limit(v) for v in Vgrid])
+    # up the positive edge, across the dive line, back down the negative edge:
+    man_V = np.concatenate([Vgrid, Vgrid[::-1]])
+    man_n = np.concatenate([pos_n, neg_n[::-1]])
+
+    # --- sampled GUST boundary (piecewise by gust reference speed) -----------
+    # Upper boundary uses the roughest gust up to V_B, then the V_C gust, then the
+    # V_D gust (U_de decreases with speed, so the envelope narrows).
+    def _gust_U(V):
+        if V <= V_B:
+            return U_DE_VB_MS
+        if V <= V_C:
+            return U_DE_VC_MS
+        return U_DE_VD_MS
+
+    gust_up = np.array([_n_gust(v, _gust_U(v), up=True) for v in Vgrid])
+    gust_dn = np.array([_n_gust(v, _gust_U(v), up=False) for v in Vgrid])
+    gust_V = np.concatenate([Vgrid, Vgrid[::-1]])
+    gust_n = np.concatenate([gust_up, gust_dn[::-1]])
+
+    # --- combined operating envelope = outer hull of maneuver + gust ----------
+    comb_up = np.maximum(pos_n, gust_up)
+    comb_dn = np.minimum(neg_n, gust_dn)
+    comb_V = np.concatenate([Vgrid, Vgrid[::-1]])
+    comb_n = np.concatenate([comb_up, comb_dn[::-1]])
+
+    # --- binding speed limit: the lowest of dive / flutter / divergence -------
+    limit_speeds = {"V_D (dive)": V_D, "V_flutter": V_flutter, "V_divergence": V_div}
+    binding_name = min(limit_speeds, key=limit_speeds.get)
+    binding_speed = limit_speeds[binding_name]
+
+    gust_governs = n_gust_max > n_max                  # gust load exceeds maneuver limit
+
+    # --- overall verdict ------------------------------------------------------
+    speeds_sane = (V_stall < V_A) and (V_stall < V_C <= V_D) and (V_A <= V_D) \
+        and (n_max > 1.0) and (n_min < 0.0)
+    envelope_ok = bool(flutter_clear and divergence_clear and speeds_sane)
+
+    return {
+        "speeds": {
+            "V_stall": V_stall, "V_stall_neg": V_stall_neg,
+            "V_A": V_A, "V_A_neg": V_A_neg,
+            "V_B": V_B, "V_C": V_C, "V_D": V_D,
+        },
+        "load_factors": {
+            "n_max": n_max, "n_min": n_min,
+            "n_gust_max": n_gust_max, "n_gust_min": n_gust_min,
+            "CLmax": CLmax, "CLmax_neg": CLmax_neg,
+        },
+        "gust": {
+            "lines": gust_lines, "slope_per_msq": slope,
+            "Kg": g["Kg"], "mu": g["mu"], "lift_slope_per_rad": g["a"],
+            "governs": gust_governs,
+        },
+        "aeroelastic": {
+            "V_divergence_ms": V_div, "V_flutter_ms": V_flutter,
+            "flutter_source": fl.get("source"),
+            "flutter_clear": flutter_clear, "divergence_clear": divergence_clear,
+        },
+        "binding_limit": {"name": binding_name, "speed_ms": binding_speed},
+        "maneuver_boundary": {"V": man_V, "n": man_n},
+        "gust_boundary": {"V": gust_V, "n": gust_n},
+        "combined_boundary": {"V": comb_V, "n": comb_n},
+        "corners": {
+            "pos_stall_1g": (V_stall, 1.0),
+            "pos_corner": (min(V_A, V_D), _pos_limit(min(V_A, V_D))),
+            "pos_dive": (V_D, _pos_limit(V_D)),
+            "neg_dive": (V_D, _neg_limit(V_D)),
+            "neg_corner": (min(V_A_neg, V_C), _neg_limit(min(V_A_neg, V_C))),
+        },
+        "conditions": {
+            "weight_N": W, "wing_area_m2": S, "wing_loading_Nm2": WS,
+            "rho_kg_m3": rho, "altitude_m": inp.mission.altitude_m,
+        },
+        "envelope_ok": envelope_ok,
+        "method": ("Conceptual symmetric V-n envelope at MTOW / mission altitude; "
+                   "maneuver (stall+structural) & Pratt gust lines + aeroelastic limits"),
+        "references": "FAR/CS-23 §333/335/337/341/629; Raymer ch.14; Roskam Pt.V ch.4",
+    }
