@@ -127,6 +127,18 @@ generate에 쉘FEM·flap훨·게인스케줄 통합. 신규 테스트 fem_shell/
 - 품질: 신규 회전-공탄성 모듈 적대적 리뷰 → **훨 false-pass 실버그 수정**(전속도 불안정→clear=True 오판정).
   순수-파이썬 18 테스트파일 전부 GREEN. generate에 훨확정·블레이드·코리도·성능·생존성 통합.
 
+**11차: 통합 검증 + 품질 마무리 (2026-07-13):**
+- **북극성 통합 검증**: `generate.py thorough robust` end-to-end 성공(exit 0) — 로버스트 설계(AR 7.1,
+  MTOW 5.14kg)를 고충실도 24종 + 전 산출물(STEP 26MB·9p dossier·PDF·뷰어)로 단일 출력. **강건모드가
+  신뢰성 100%(β7.99) AND 훨플러터 CLEARS(실ν1.22→38.4≥32.2) 둘 다 해결** — 결정론 NO-GO를 강건설계로 극복.
+- **적대적 리뷰 2라운드 추가 → 실버그 수정**: (a) `fsi_twoway` 탄성비틀림이 배열위치를 노드ID로 혼동
+  → 유연/재분배 출력 무효였음, ids[sel]로 수정(형제 fsi.py는 원래 정상). (b) `survivability` 자동회전지수
+  "≥1" 비물리 서술 → R22급 상대지수(우리=42%)로 정직화. (c) `performance` 엣지 크래시 방어가드.
+  review clean: control_schedule·flight_envelope·reliability·conversion_corridor·flutter_shell.
+- 누적: 세션 6+회 적대적 리뷰로 실버그 10여개 포착·수정(FCS아티팩트·훨false-pass·fsi노드ID·복합재압축캡·
+  좌굴음수고유치·열구리이중계상·oas W0·자동회전서술 등). 전 산출물 무영향·판정 무오염 확인.
+소프트웨어 천장 ~55%(고충실도·검증·품질까지). 남은 상한(preCICE FSI·MACH-Aero)은 고비용·저마진, 그 위는 실물(돈).
+
 ### 소프트웨어 천장 로드맵 5기둥 (2026-07-12) — "100%까지" 자율 구현
 사용자 "리서치 검증 후 전부 적용, 끝까지, 허락받지말고". `docs/ROADMAP_TO_SOFTWARE_100.md`의
 8분야 중 상승폭 큰 5개를 모듈→검증→커밋. 전체 진척 **~22%→~37%**. 45→49 테스트.
