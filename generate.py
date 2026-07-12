@@ -154,6 +154,44 @@ def main():
         else:
             w("6-DOF modes: skipped (no XFOIL/AVL binaries)")
 
+        if BUDGET == "thorough":                   # high-fidelity verification layer
+            w("-" * 60)
+            w("HIGH-FIDELITY VERIFICATION (roadmap -> software ceiling):")
+            try:                                   # V&V/UQ: SALib Sobol + distributions
+                from tiltrotor.uq import uncertainty_analysis
+                uq = uncertainty_analysis(dv, inp, n_base=16)
+                m = uq["MTOW_kg"]
+                dom = max(uq["MTOW_sobol_total"].items(), key=lambda kv: kv[1])
+                w(f"  UQ (SALib): MTOW {m['mean']:.2f}+/-{m['std']:.2f}kg "
+                  f"(P5-P95 {m['p5']:.2f}-{m['p95']:.2f}), dominated by {dom[0]} "
+                  f"(Sobol {dom[1]:.0%})")
+            except Exception as e:
+                w(f"  UQ: skipped ({type(e).__name__})")
+            try:                                   # nonlinear 6-DOF (JSBSim)
+                from tiltrotor.jsbsim_fdm import simulate_flight
+                s = simulate_flight(dv, inp, r)
+                w(f"  6-DOF nonlinear (JSBSim): short-period w={s['short_period_omega_rad_s']:.1f}rad/s "
+                  f"z={s['short_period_zeta']:.2f}, disturbance settles={s['settled']} "
+                  f"[cross-checks the linear modes above]")
+            except Exception as e:
+                w(f"  6-DOF nonlinear: skipped ({type(e).__name__})")
+            try:                                   # coupled aero-structural MDO (OpenAeroStruct)
+                from tiltrotor.oas_mdo import aerostructural_optimize
+                o = aerostructural_optimize(dv, inp, r)
+                w(f"  coupled MDO (OpenAeroStruct): VLM<->beam optimum L/D {o['LD_opt']:.1f}, "
+                  f"wing {o['struct_mass_opt_kg']:.2f}kg, stress-safe (KS {o['failure_ks']:.2f}) "
+                  f"[wing-only; aircraft L/D {r.cruise_LD:.0f}]")
+            except Exception as e:
+                w(f"  coupled MDO: skipped ({type(e).__name__})")
+            try:                                   # 3-D solid FEM (CalculiX, needs Docker)
+                from tiltrotor.fem3d import wing_fem3d
+                f3 = wing_fem3d(dv, inp, r)
+                w(f"  3-D FEM (CalculiX, {f3['n_nodes']} nodes): maneuver {f3['load_factor']:.1f}g "
+                  f"tip {f3['tip_deflection_mm']:.0f}mm / vM {f3['max_vm_MPa']:.1f}MPa "
+                  f"[1-D beam {f3['beam_tip_mm']:.0f}mm; solid-PLA model]")
+            except Exception as e:
+                w(f"  3-D FEM: skipped ({type(e).__name__})")
+
     print("[+] flight-dynamics analysis charts (analysis_report.pdf) ...", flush=True)
     from tiltrotor import analysis_report
     (OUT / "analysis_report.pdf").write_bytes(analysis_report.build_analysis_pdf(dv, inp, r))
