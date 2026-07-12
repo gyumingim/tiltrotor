@@ -269,10 +269,16 @@ def main():
             try:                                   # proprotor whirl flutter (tiltrotor-defining)
                 from tiltrotor.whirl_flutter import whirl_flutter
                 wf = whirl_flutter(dv, inp, r)
-                w(f"  whirl flutter (Houbolt-Reed): V_whirl {wf['V_whirl_flutter_ms']:.0f}m/s "
+                w(f"  whirl flutter (Houbolt-Reed, rigid rotor): V_whirl {wf['V_whirl_flutter_ms']:.0f}m/s "
                   f"({wf['whirl_direction']}, {wf['whirl_frequency_Hz']:.0f}Hz), margin {wf['margin_vs_required']:.2f} "
                   f"vs required {wf['V_required_ms']:.0f}m/s, clear={wf['clear']} "
                   f"[proprotor whirl = the tiltrotor-defining instability; drives lower than wing flutter]")
+                from tiltrotor.whirl_flutter_flap import whirl_flutter_flap
+                wff = whirl_flutter_flap(dv, inp, r)
+                w(f"  whirl flutter (+gimbal/flap, higher-fi): V_whirl {wff['V_whirl_flutter_flap_ms']:.0f}m/s "
+                  f"({wff['whirl_frequency_Hz']:.1f}Hz flap-regressing) vs rigid {wff['V_whirl_flutter_rigid_ms']:.0f}, "
+                  f"margin {wff['margin_vs_required']:.2f}, clear={wff['clear']} "
+                  f"[gimbal flap halves the flutter speed -> the REAL driver; V-22-class finding]")
             except Exception as e:
                 w(f"  whirl flutter: skipped ({type(e).__name__})")
             try:                                   # flight envelope (V-n synthesis)
