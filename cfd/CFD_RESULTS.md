@@ -115,22 +115,54 @@ XFOIL/NeuralFoil reference (eN, CD=0.01348, L/D 67):
 | SST + LM (γ-Reθ) | 0.02458 | 0.877 | 35.7 | +82% |
 | SA + BCM (algebraic) | 0.02423 | 0.878 | 36.2 | +80% |
 
-**Honest finding:** both transition models (LM and BCM — independent formulations)
-move CD only **2–6%**, nowhere near the ~47% drop needed to reach the transition-
-resolved reference. Inspecting the LM intermittency field, `gamma` stays pinned at
-0.01–0.13 over the whole surface (never the 0→1 switch) — the γ-Reθ model is **not
-producing a valid transitional boundary layer on this mesh**. Two independent models
-agreeing that the reduction is small points at the **mesh**, not the model: γ-Reθ needs
-a dedicated y+<1, streamwise-resolved boundary-layer grid, which the SA-tuned mesh here
-is not. Building that 2-D BL mesh is the remaining work to *close* this item.
+Both transition models (LM and BCM — independent formulations) move CD only **2–6%**,
+nowhere near the ~47% drop needed to reach the transition-resolved reference.
 
-**Consequence for the tool (this is the useful part):** a fully-turbulent RANS is the
-*wrong* low-Re section-drag tool — it is ~80–90% high. **XFOIL/NeuralFoil (with their eN
-transition) remain the trustworthy section-drag predictors at this scale**, which is
-exactly what the design tool already uses. The 3-D RANS stays valuable for what it is
-good at — attached whole-aircraft L/D and the separation limit (§5) — not section CD.
+**Is it the mesh or the model? — I chased this down.** I regenerated the boundary-layer
+mesh at **y+≈0.7** (first-cell 1.2e-4 c, `gen_airfoil_mesh.py` now takes a `y_plus`
+target) and swept the freestream turbulence **Tu 0.1% → 2%**. Across every combination the
+LM intermittency `gamma` stays **frozen at 0.01–0.13** — it never approaches the 0→1
+transition switch, and CD stays turbulent-like (0.024–0.028). gamma not responding to
+either mesh refinement *or* a 20× turbulence change means this is **not** a mesh-resolution
+problem — SU2 v8.5's LM intermittency source term simply isn't driving transition in this
+build/config. (Meshes finer than y+≈0.6 also diverged — gmsh's `BoundaryLayer` field makes
+high-aspect-ratio cells a dedicated hyperbolic C-mesh generator, e.g. `construct2d`, would
+avoid.) **Verdict: the transition half is a solver wall, honestly logged, not closed.**
 
-Reproduce: `cfd/su2_cases/sd7037_transition/` (four `.cfg`, then `python summarize.py`).
+### 6b. Mesh-convergence (GCI) — the numerics ARE verified
+
+To prove the +80% gap is *physics*, not a coarse grid, I ran a formal **ASME V&V-20 grid-
+convergence study** on the robust fully-turbulent SST: three meshes, surface cell size
+÷√2 each step (r=1.43), Richardson extrapolation (`gci.py`):
+
+| mesh | nodes | CD |
+|---|---|---|
+| coarse | 15070 | 0.030492 |
+| medium | 20769 | 0.025024 |
+| fine | 26735 | 0.023537 |
+
+- observed order **p = 3.68**, asymptotic-range check **0.94** (~1 ⇒ converged)
+- grid-independent CD (h→0) = **0.02298**, fine-mesh **GCI = 2.95%** (numerical uncertainty)
+
+The grid is converged to ~3%, yet CD is still **+70%** over XFOIL/NeuralFoil (0.01348). So
+the gap is **definitively the fully-turbulent assumption**, not numerics.
+
+**Consequence for the tool (the useful part):** a fully-turbulent RANS is the *wrong* low-Re
+section-drag tool — 70–90% high, mesh-converged and all. **XFOIL/NeuralFoil (eN transition)
+remain the trustworthy section-drag predictors at this scale**, which is exactly what the
+design tool already uses. The 3-D RANS stays valuable for what it is good at — attached
+whole-aircraft L/D and the separation limit (§5) — not section CD.
+
+Reproduce (`cfd/su2_cases/sd7037_transition/`):
+```
+# 4-model comparison (coarse mesh):
+python ../../gen_airfoil_mesh.py sd7037 150000 mesh.su2   # or reuse ../sd7037/mesh.su2
+SU2_CFD sst_fullturb.cfg; SU2_CFD sst_transition.cfg; SU2_CFD sa_bc_transition.cfg
+python summarize.py
+# GCI study: gen 3 meshes (size_min 0.0057/0.0040/0.0028, y_plus=1) -> mesh_gci_{coarse,med,fine}.su2
+SU2_CFD sst_gci_coarse.cfg; SU2_CFD sst_gci_med.cfg; SU2_CFD sst_gci_fine.cfg
+python gci.py
+```
 
 ## Reproduce
 ```

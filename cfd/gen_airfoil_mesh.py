@@ -20,7 +20,12 @@ def _recluster(coords, n: int = 240):
 
 
 def gen_mesh(airfoil_name: str, Re: float, out_path: str,
-             farfield_radius: float = 20.0, n_bl: int = 35, bl_ratio: float = 1.18):
+             farfield_radius: float = 20.0, n_bl: int = 35, bl_ratio: float = 1.18,
+             y_plus: float = 1.0, size_min: float = 0.004, n_surf: int = 240):
+    """y_plus: target wall y+ (use ~0.5 for the gamma-Re_theta transition model, which
+    needs y+<1). size_min: surface cell size (smaller -> finer streamwise resolution,
+    needed to capture the transition onset). n_surf: surface spline resample count.
+    Defaults reproduce the original fully-turbulent SA mesh."""
     import gmsh
     import aerosandbox as asb
 
@@ -28,11 +33,11 @@ def gen_mesh(airfoil_name: str, Re: float, out_path: str,
     # drop a duplicate closing point if present
     if np.allclose(coords[0], coords[-1]):
         coords = coords[:-1]
-    y1 = 6.0 * Re ** (-7.0 / 8.0)                      # first-layer height for y+~1 (unit chord)
+    y1 = y_plus * 6.0 * Re ** (-7.0 / 8.0)            # first-layer height, scaled to y+ target
     bl_thickness = min(0.08, y1 * (bl_ratio ** n_bl - 1) / (bl_ratio - 1))
 
     # resample the surface with cosine clustering at LE & TE (resolves the suction peak)
-    coords = _recluster(coords, n=240)
+    coords = _recluster(coords, n=n_surf)
 
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
@@ -58,7 +63,7 @@ def gen_mesh(airfoil_name: str, Re: float, out_path: str,
     gmsh.model.mesh.field.setNumber(df, "Sampling", 400)
     tf = gmsh.model.mesh.field.add("Threshold")
     gmsh.model.mesh.field.setNumber(tf, "InField", df)
-    gmsh.model.mesh.field.setNumber(tf, "SizeMin", 0.004)      # ~250 pts around airfoil
+    gmsh.model.mesh.field.setNumber(tf, "SizeMin", size_min)   # surface streamwise cell size
     gmsh.model.mesh.field.setNumber(tf, "SizeMax", R * 0.12)
     gmsh.model.mesh.field.setNumber(tf, "DistMin", 0.02)
     gmsh.model.mesh.field.setNumber(tf, "DistMax", R * 0.5)
