@@ -191,6 +191,15 @@ def main():
                   f"{pr['corner_payload_kg']:.1f}kg, ferry range {max_range:.0f}km")
             except Exception as e:
                 w(f"  mission performance: skipped ({type(e).__name__})")
+            try:                                   # power-loss survivability (HV diagram + glide)
+                from tiltrotor.survivability import power_loss_survivability
+                sv = power_loss_survivability(dv, inp, r)
+                w(f"  survivability (total power loss): glide {sv['glide_ratio']:.0f}:1 -> "
+                  f"{sv['glide_range_from_300m_m']/1000:.1f}km from 300m, airplane belly-land "
+                  f"viable={sv['airplane_glide_landing_viable']}; HV avoid {sv['hv_knee_height_m']:.0f}-"
+                  f"{sv['recovery_height_m']:.0f}m (fixed-pitch, no autorotation, AI {sv['autorotation_index']:.2f})")
+            except Exception as e:
+                w(f"  survivability: skipped ({type(e).__name__})")
             try:                                   # nonlinear 6-DOF (JSBSim)
                 from tiltrotor.jsbsim_fdm import simulate_flight, simulate_gust_response
                 s = simulate_flight(dv, inp, r)
