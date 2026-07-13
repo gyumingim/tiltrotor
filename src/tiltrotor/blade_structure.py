@@ -97,7 +97,10 @@ BLADE_TC_RATIO = 0.12   # blade section thickness / chord (proprotor airfoil)
 SECTION_FILL = 0.5      # structural material fraction of the chord x thickness box
 BLADE_ALLOWABLE_MPA = 200.0  # working allowable of the smeared blade material [MPa]
 SOUTHWELL_K = 1.1       # fundamental-flap Southwell coefficient (~1.0-1.15)
-SOUTHWELL_K_LAG = 0.2   # weak in-plane (edgewise) centrifugal stiffening
+SOUTHWELL_K_LAG = 0.2   # PICKED: weak in-plane (edgewise) Southwell centrifugal-stiffening
+#                         coefficient. Edgewise stiffening is genuinely small (chordwise EI
+#                         >> flap), so the value is low; the ground-resonance conclusion is
+#                         stiff-inplane and robust to it. See PROVENANCE_AUDIT.md.
 CANTILEVER_B1L2 = 1.875104 ** 2   # (beta1*L)^2 = 3.5160, first cantilever mode
 SF_ULT = 1.5            # ultimate safety factor applied to the combined stress
 GRAVITY = 9.81

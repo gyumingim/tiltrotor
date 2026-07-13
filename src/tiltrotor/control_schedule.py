@@ -10,8 +10,8 @@ conditions and interpolate (schedule) them on a measured scheduling variable
 (here airspeed / dynamic pressure). This is the classic linear-parameter-varying
 autopilot design step (Rugh & Shamma 2000; Stevens, Lewis & Johnson ch. 4).
 
-WHY the plant moves with speed (the physics that forces scheduling)
-------------------------------------------------------------------
+WHY the plant moves with speed (the physics the schedule tracks)
+----------------------------------------------------------------
 For a fixed airframe the reduced short-period model scales with airspeed V as
 (quasi-steady, "frozen-derivative" dynamic-pressure scaling; q_bar = 1/2 rho V^2):
 
@@ -19,17 +19,23 @@ For a fixed airframe the reduced short-period model scales with airspeed V as
   * n/alpha   ~ V^2          (n/alpha = q_bar S CLalpha / W ~ V^2)  -> more g per rad
   * M_delta_e ~ V^2          (elevator moment power ~ q_bar)        -> 4x more control
                                                                        power stall->dive
-  * zeta_sp   ~ 1/V          (bare damping falls as the mode stiffens for a fixed
-                             aero; design-brief approximation — the true zeta_sp is
-                             roughly speed-invariant, so this is the conservative,
-                             lightly-damped-at-dive assumption)
+  * zeta_sp   = const        (frozen-derivative result: 2*zeta*omega = -(M_q +
+                             Z_alpha/u0 + M_alphadot); every term scales ~V just as
+                             omega_sp ~ V, so the BARE short-period damping ratio is
+                             speed-invariant — Nelson 2nd ed. sec. 4.4, Etkin & Reid
+                             sec. 6.3. NOT the old ~1/V approximation.)
 
 Because omega_sp ~ V and n/alpha ~ V^2, the bare CAP = omega_sp^2/(n/alpha) is
-~constant (the airframe is uniformly Level 3 — "over-abrupt" — across the box),
-but the CONTROL POWER M_delta_e swings 4:1 from stall to dive. A fixed Kq tuned
-at cruise therefore under-damps at high speed (too much authority: it cancels the
-natural damping and drives the short period nearly neutral) — exactly the failure
-this module quantifies and the schedule fixes.
+~constant AND (with zeta_sp const) the bare airframe sits at the SAME MIL level
+across the whole box — here uniformly Level 3 ("over-abrupt", CAP >> Level-1 band).
+So augmentation is needed everywhere. A SINGLE cruise-tuned gain set still keeps
+the reduced closed loop inside the wide Level-1 damping band [0.30, 2.0] across
+stall->dive (the honest result: no MIL-level is lost in this reduced model), but
+the closed-loop damping ratio DRIFTS off the 0.70 target at the off-design ends
+because M_delta_e (~V^2) and the natural damping (~V) scale differently. Gain
+SCHEDULING re-centres zeta = 0.70 at every speed: its benefit here is tighter
+damping regulation, not a Level rescue. This module computes BOTH effects (level
+and damping-error) honestly rather than asserting scheduling is mandatory.
 
 What this module does
 ---------------------
@@ -40,8 +46,10 @@ design (same Level-1 target zeta=0.70 / CAP=1.0, same Kautsky-Nichols
 `handling_qualities` MIL-STD-1797A grader (`_level_short_period`, `CAP_L1`) — it
 re-defines NO boundary numbers or targets. It records the gain schedule, checks it
 is smooth/monotonic with no sign flips, grades bare vs augmented at every point,
-and demonstrates the need for scheduling by applying the CRUISE gains at the stall
-and dive ends and showing the handling degrades there versus the scheduled gains.
+and quantifies what scheduling buys by applying the CRUISE gains at the stall and
+dive ends and reporting BOTH the MIL-level outcome (`scheduling_improves_level`)
+and the closed-loop damping-error vs the 0.70 target (`scheduling_tightens_damping`)
+against the scheduled gains — without presupposing that scheduling changes the level.
 
 Honest scope: linear reduced 2-state short-period model, quasi-steady
 ("frozen-derivative") dynamic-pressure scaling of the derivatives, NO actuator /
@@ -213,10 +221,18 @@ def gain_schedule(dv: DesignVars, inp: DesignInputs, res: Result,
     grid = np.sort(grid[grid > 0.0])
 
     def _scaled(V: float):
-        """Quasi-steady dynamic-pressure scaling of the short-period plant to V."""
+        """Quasi-steady dynamic-pressure scaling of the short-period plant to V.
+
+        Frozen-derivative result: every damping contribution scales the same way as
+        omega_sp, so the BARE short-period damping ratio is speed-invariant. Both
+        halves of 2*zeta*omega = -(M_q + Z_alpha/u0 + M_alphadot) scale ~V (M_q,
+        M_alphadot ~ qbar*(cbar/2V) ~ V; Z_alpha/u0 ~ qbar/V ~ V) while omega_sp ~ V,
+        so zeta_sp = const (Nelson 2nd ed. sec. 4.4; Etkin & Reid sec. 6.3). The
+        plant still MOVES with speed through omega_sp (~V), n/alpha (~V^2) and the
+        control power M_delta_e (~V^2) — that is what a fixed gain set must track."""
         s = V / V0
         w_sp = w0 * s                    # omega_sp ~ V
-        z_sp = z0 / s                    # zeta_sp ~ 1/V (design-brief approximation)
+        z_sp = z0                        # zeta_sp = const (frozen-derivative result)
         n_alpha = na0 * s * s            # n/alpha ~ V^2 (dynamic pressure)
         M_de = Mde0 * s * s              # elevator moment power ~ V^2
         return w_sp, z_sp, n_alpha, M_de
@@ -260,6 +276,11 @@ def gain_schedule(dv: DesignVars, inp: DesignInputs, res: Result,
     all_level1 = bool(worst_aug_level == 1)
 
     # --- WHY schedule? apply CRUISE gains at the stall & dive ends -----------
+    # Two honest, distinct benefits, both COMPUTED (not asserted): (a) LEVEL — does
+    # scheduling rescue a MIL level the fixed gains would lose? (often NO in this
+    # wide-band reduced model), and (b) DAMPING REGULATION — does it hold the target
+    # zeta tighter at the off-design ends? (the real, always-present benefit).
+    z_target = float(cd.ZETA_TARGET)
     fixed_points = []
     for V in (float(grid[0]), float(grid[-1])):        # stall end, dive end
         w_sp, z_sp, n_alpha, M_de = _scaled(V)
@@ -272,11 +293,22 @@ def gain_schedule(dv: DesignVars, inp: DesignInputs, res: Result,
             "scheduled_level": int(sched["aug_level"]),
             "scheduled_zeta": sched["aug_zeta"], "scheduled_CAP": sched["aug_CAP"],
             "level_penalty": int(fixed["aug_level"] - sched["aug_level"]),
+            "fixed_zeta_err": abs(fixed["aug_zeta"] - z_target),
+            "scheduled_zeta_err": abs(sched["aug_zeta"] - z_target),
         })
     worst_fixed_level = int(max(p["fixed_level"] for p in fixed_points))
     worst_sched_at_ends = int(max(p["scheduled_level"] for p in fixed_points))
-    scheduling_helps = bool(worst_sched_at_ends <= worst_fixed_level
-                            and any(p["level_penalty"] > 0 for p in fixed_points))
+    max_fixed_zeta_err = float(max(p["fixed_zeta_err"] for p in fixed_points))
+    max_sched_zeta_err = float(max(p["scheduled_zeta_err"] for p in fixed_points))
+    scheduling_never_worse = bool(
+        worst_sched_at_ends <= worst_fixed_level
+        and all(p["scheduled_level"] <= p["fixed_level"] for p in fixed_points))
+    scheduling_improves_level = bool(worst_sched_at_ends < worst_fixed_level)
+    scheduling_tightens_damping = bool(
+        all(p["scheduled_zeta_err"] <= p["fixed_zeta_err"] + 1e-9 for p in fixed_points)
+        and max_sched_zeta_err < max_fixed_zeta_err - 1e-6)
+    scheduling_helps = bool(scheduling_never_worse
+                            and (scheduling_improves_level or scheduling_tightens_damping))
 
     return {
         "available": True,
@@ -294,10 +326,17 @@ def gain_schedule(dv: DesignVars, inp: DesignInputs, res: Result,
             "points": fixed_points,
             "worst_fixed_level": worst_fixed_level,
             "worst_scheduled_level": worst_sched_at_ends,
+            "max_fixed_zeta_err": max_fixed_zeta_err,
+            "max_scheduled_zeta_err": max_sched_zeta_err,
+            "zeta_target": z_target,
+            "scheduling_never_worse": scheduling_never_worse,
+            "scheduling_improves_level": scheduling_improves_level,
+            "scheduling_tightens_damping": scheduling_tightens_damping,
             "scheduling_helps": scheduling_helps,
         },
         "scaling": ("quasi-steady dynamic-pressure scaling of the cruise anchor: "
-                    "omega_sp~V, n/alpha~V^2, M_delta_e~V^2, zeta_sp~1/V"),
+                    "omega_sp~V, n/alpha~V^2, M_delta_e~V^2, zeta_sp=const "
+                    "(frozen-derivative: bare short-period damping is speed-invariant)"),
         "note": ("Gain-scheduled pitch SAS on a reduced 2-state short-period model; "
                  "reuses control_design pole placement and MIL-STD-1797A grading from "
                  "handling_qualities. Linear, quasi-steady scaling, no actuator/sensor "

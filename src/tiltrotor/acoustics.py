@@ -54,7 +54,13 @@ N_HARMONICS = 10         # BPF harmonics summed for the tonal spectrum
 RE_FRAC = 0.8            # effective acoustic source radius, fraction of R
 BLADE_TC = 0.10          # blade thickness/chord (thin low-Re section)
 K_THICK = 1.0            # thickness compact-source constant (order 1, uncalibrated)
-K_BB = 1e-7             # broadband dipole acoustic efficiency (calibrated, ~1e-7)
+K_BB = 1e-7             # PICKED/CALIBRATED broadband dipole efficiency: tuned so broadband
+#                         sits ~10 dB below the tonal fundamental. The V^6 dipole SCALING
+#                         (Curle/Lighthill) is grounded, but this ABSOLUTE level is a fitted
+#                         constant, so detection_range_m inherits its uncertainty. A first-
+#                         principles replacement is Brooks-Pope-Marcolini self-noise (NASA
+#                         RP-1218) or the Schlegel-King-Mull vortex-noise SPL correlation
+#                         (USAAVLABS TR 66-4). See PROVENANCE_AUDIT.md.
 REF_DISTANCES_M = (10.0, 100.0)
 
 

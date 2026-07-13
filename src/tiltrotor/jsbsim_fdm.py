@@ -26,17 +26,43 @@ KG2SLUG = 0.06852177
 
 
 def _derivatives(dv, inp, res):
-    """Analytical longitudinal derivatives for the JSBSim aero model."""
+    """Analytical longitudinal derivatives for the JSBSim aero model.
+
+    Cma comes from the static margin (standard). Cmq and Cmde are the horizontal-
+    tail contributions computed from the tool's OWN sized tail geometry via the
+    tail volume coefficient V_H and arm l_t — pitch damping and elevator power are
+    tail-volume quantities, NOT functions of the wing lift slope. These are the
+    textbook tail-volume forms (Nelson, *Flight Stability & Automatic Control*,
+    2nd ed., eqs. 2.30 & 2.55), consistent with the AVL derivatives that
+    flightdynamics / control_design use elsewhere. (Previously Cmq and Cmde were
+    a fitted `-2*CLa*(0.5+2*sm)` correlation and a hand-set -0.5 — both removed.)
+    """
+    from .layout import compute_tail
     AR = dv.aspect_ratio
-    CLa = 2 * math.pi * AR / (2 + math.sqrt(4 + AR * AR))     # 3-D lift slope (per rad)
+    CLa = 2 * math.pi * AR / (2 + math.sqrt(4 + AR * AR))     # 3-D wing lift slope (per rad)
     CL0 = 0.25                                                # cambered-section zero-alpha lift
     cruise_CD = res.cruise_CL / res.cruise_LD if res.cruise_LD > 0 else 0.05
     k = 1.0 / (math.pi * 0.8 * AR)                            # induced-drag factor
     CD0 = max(cruise_CD - k * res.cruise_CL ** 2, 0.01)
     sm = max(res.static_margin, 0.05)
     Cma = -CLa * sm                                           # pitch stiffness from static margin
-    Cmq = -2.0 * CLa * (0.5 + 2.0 * sm)                       # pitch damping (tail + wing), est.
-    Cmde = -0.5                                               # elevator power per unit cmd-norm (est.)
+
+    # Horizontal-tail pitch damping & elevator power from the sized tail geometry.
+    tail = compute_tail(dv, sm)
+    ETA_T = 0.9                                               # tail dynamic-pressure ratio q_t/q
+    cbar = dv.mean_chord_m
+    l_t = tail.arm_mm / 1000.0                                # wing-AC -> tail-AC arm (m)
+    AR_h = (tail.b_h_mm / 1000.0) ** 2 / tail.S_h_m2 if tail.S_h_m2 > 0 else 4.0
+    a_t = 2 * math.pi * AR_h / (2 + math.sqrt(4 + AR_h * AR_h))   # tail 3-D lift slope (per rad)
+    de_da = 2.0 * CLa / (math.pi * AR)                        # downwash gradient d(eps)/d(alpha)
+    # Combined pitch damping Cmq* = Cmq + Cm_alphadot (Nelson eq. 2.55 & 2.63): in the
+    # decaying short period q ~ alphadot, so the reduced 6-DOF model carries both tail
+    # damping contributions in one derivative. The q term is -2 eta a_t V_H (l_t/cbar);
+    # the downwash-lag alphadot term multiplies it by (1 + d eps/d alpha).
+    Cmq = -2.0 * ETA_T * a_t * tail.V_H * (l_t / cbar) * (1.0 + de_da)
+    TAU_E = 0.5                                               # elevator effectiveness, ce/c~0.3 (Nelson fig. 2.21)
+    DELTA_E_MAX = math.radians(25.0)                          # full elevator-cmd-norm <-> 25 deg deflection
+    Cmde = -ETA_T * a_t * tail.V_H * TAU_E * DELTA_E_MAX      # per unit cmd-norm
     return {"CLa": CLa, "CL0": CL0, "CD0": CD0, "k": k, "Cma": Cma, "Cmq": Cmq, "Cmde": Cmde}
 
 

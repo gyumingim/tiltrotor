@@ -44,13 +44,20 @@ from .flight import G, transition_corridor
 # --- energy / survivability constants (all stated, none hand-tuned to a result) ---
 OSWALD_E = 0.8                    # Oswald efficiency (matches mission/flight modules)
 PROP_MASS_FRACTION = 0.20         # rotating prop share of the motor+ESC+prop group mass
-CUSHION_REALIZABLE_FRACTION = 0.10  # fixed-pitch: only a small part of rotor KE is usable
-#                                     as a flare cushion (no collective to dump it as thrust)
+CUSHION_REALIZABLE_FRACTION = 0.10  # PICKED (no citation): fraction of stored rotor KE a
+#                                     FIXED-PITCH rotor can trade into a flare cushion. With
+#                                     no collective the physically defensible value is ~0;
+#                                     0.10 is a small non-zero upper bound. Impact is limited
+#                                     (rotor KE is tiny here); reported band 0..0.15. See
+#                                     PROVENANCE_AUDIT.md. A collective-pitch autorotative
+#                                     flare energy balance (Leishman ch.5) would replace it.
 V_SURVIVABLE_TOUCHDOWN_MS = 5.0   # vertical impact a light-UAV structure/gear can absorb
 V_GLIDE_LANDING_MAX_MS = 20.0     # max flared (belly) touchdown speed survivable for a small UAV
-MIN_GLIDE_LD = 4.0                # below this the airframe mushes rather than glides
-RECOVERY_DIVE_MARGIN = 1.5        # height to nose-over/dive to wing-borne flight vs the ideal
-#                                   v_stall^2/2g (accounts for drag + flare, no free lunch)
+MIN_GLIDE_LD = 4.0                # PICKED classification cutoff: below this the airframe mushes
+#                                   rather than glides (bound, not a derived threshold)
+RECOVERY_DIVE_MARGIN = 1.5        # PICKED: height to nose-over/dive to wing-borne flight as a
+#                                   1.5x markup on the ideal v_stall^2/2g (a blanket drag+flare
+#                                   allowance, NOT a drag-integrated height). See PROVENANCE_AUDIT.md.
 
 
 def _drag_polar_coeffs(dv, res) -> tuple[float, float]:

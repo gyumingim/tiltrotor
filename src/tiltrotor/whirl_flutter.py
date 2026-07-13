@@ -71,15 +71,23 @@ import numpy as np
 
 # --- assumptions exposed as module constants (documented, easy to audit) ---
 STRUCTURAL_DAMPING_ZETA = 0.03   # assumed pylon structural damping ratio per mode
-NACELLE_STRUCT_FRACTION = 1.2    # nacelle shell + tilt actuator + bearings, x rotor group
+NACELLE_STRUCT_FRACTION = 1.2    # PICKED: nacelle shell + tilt actuator + bearings mass as a
+#                                  multiple of the rotor-group mass (order-of-magnitude). Sets
+#                                  the whirling pitch/yaw inertia; see PROVENANCE_AUDIT.md.
 BLADE_MASS_FRACTION = 0.30       # blades' share of the rotor-group mass (rest = motor/ESC)
 ROOT_CUTOUT = 0.15               # proprotor blade root cut-out (r/R), matches bemt.py
 
 
 def _pylon_overhang_m(dv) -> float:
-    """Pivot(wingtip)-to-disk distance a (m). The proprotor sits well ahead of the
-    wing on a tiltrotor nacelle; a is what turns a hub side force into a pivot
-    moment (the whirl lever arm). Geometry estimate from chord + rotor size."""
+    """Pivot-to-disk distance a (m) — the whirl lever arm that turns a hub side force
+    into a pivot moment. PICKED geometric estimate, anchored to real tiltrotor
+    practice: the rotor plane sits ~0.5 R ahead of the wing/pylon elastic axis on
+    the XV-15 (0.5*R term), plus a chord-scaled pivot-aft-of-LE offset (0.6*c term).
+    It is NOT read from the CAD here on purpose: in the quad-boom layout the fore/aft
+    rotor arms differ and the cruise (airplane-mode) shaft geometry is not the hover
+    CAD, so a config-representative ~1 R estimate is the honest screen-level value.
+    The whirl margin's sensitivity to this lever (and to R) is reported by the trade
+    study; see PROVENANCE_AUDIT.md for the value's basis and impact band."""
     return 0.6 * dv.mean_chord_m + 0.5 * dv.rotor_radius_m
 
 
@@ -97,13 +105,20 @@ def _proprotor_hub_derivatives(R, Nb, sigma, a0, Omega, V, rho,
 
     Derivation (windmilling => zero mean blade loading, c_l0 = 0):
       element chord c = sigma*pi*R/Nb; tangential speed U_T = Omega*r, axial U_P = V,
-      W = hypot(U_T, U_P). A shaft tilt modulates U_T at 1/rev, and the lift
-      perturbation reduces (windmill) to  dL' = 1/2 rho c a0 V^2 (harmonic in psi).
-      Resolving dL' into thrust (dL'*U_T/W) and in-plane (dL'*U_P/W) parts and
-      averaging the hub reactions over azimuth (<cos^2>=<sin^2>=1/2) gives:
+      W = hypot(U_T, U_P). A shaft tilt theta modulates U_T at 1/rev by V*theta*cos psi
+      (the in-plane component of the freestream), which perturbs the inflow angle and
+      hence the AoA by d(alpha) = (V^2/W^2)*theta*cos psi. The element lift is then
+      dL = (1/2 rho W^2 c a0) d(alpha) = 1/2 rho c a0 V^2 * theta*cos psi: the local
+      dynamic pressure W^2 CANCELS the V^2/W^2 tilt-to-AoA gain, leaving the FREESTREAM
+      dynamic pressure 1/2 rho V^2 (the "propeller-as-a-fin" side-force scaling ~rho V^2,
+      NOT rho (Omega R)^2). Resolving dL (perpendicular to W) into thrust (cos phi=U_T/W)
+      and in-plane (sin phi=U_P/W) parts and averaging over azimuth (<cos^2>=<sin^2>=1/2):
         Q_n = 1/2 * Nb * integral( (U_P/W) * K(r) ) dr      (normal force)
         Q_m = 1/2 * Nb * integral( r*(U_T/W) * K(r) ) dr    (thrust-asymmetry moment)
-      with K(r) = 1/2 rho c a0 V^2.  Both scale ~ rho V^2 (quasi-steady).
+      with K(r) = 1/2 rho c a0 V^2.  (Ribner NACA Rep. 820, propeller-in-yaw; Houbolt &
+      Reed 1962; Johnson, *Rotorcraft Aeromechanics* ch. 19.)  This is DELIBERATELY a
+      V^2 (not W^2) derivative — see the inline note; contrast whirl_delta3.M_theta,
+      whose W^2 is correct there because delta-3 is a direct feather (d alpha = d theta).
     """
     c = sigma * math.pi * R / Nb            # representative blade chord from solidity
     dr = (1.0 - root) * R / n_r
@@ -117,6 +132,18 @@ def _proprotor_hub_derivatives(R, Nb, sigma, a0, Omega, V, rho,
         W = math.hypot(U_T, U_P)
         if W < 1e-9:
             continue
+        # Lift perturbation per unit shaft-TILT angle. NOTE (do not "fix" to W^2):
+        # a shaft tilt is NOT a blade feather. It modulates the in-plane velocity by
+        # dU_T = V*theta*cos(psi), which perturbs the inflow angle and hence AoA by
+        # d(alpha) = -(U_P/W^2)*dU_T = (V^2/W^2)*theta*cos(psi). The element lift is
+        # dL = (1/2 rho W^2 c a0)*d(alpha) = (1/2 rho W^2 c a0)*(V^2/W^2)*theta =
+        # 1/2 rho c a0 V^2 * theta — the local dynamic pressure W^2 CANCELS against
+        # the V^2/W^2 tilt-to-AoA gain, leaving the freestream q = 1/2 rho V^2. This
+        # is the physically-correct "propeller-as-a-fin" side-force scaling ~rho V^2
+        # (Ribner, NACA Rep. 820, propeller-in-yaw; Houbolt & Reed 1962; Johnson,
+        # *Rotorcraft Aeromechanics* ch. 19). It is DELIBERATELY different from
+        # whirl_delta3.M_theta, which uses 1/2 rho W^2 because a delta-3 pitch-flap
+        # coupling IS a direct feather (d(alpha) = d(theta), no V^2/W^2 gain).
         K = 0.5 * rho * c * a0 * V * V       # lift-perturbation scale (per element)
         Q_n += (U_P / W) * K * dr
         Q_m += r * (U_T / W) * K * dr

@@ -1215,7 +1215,12 @@ def _page_flightdyn(dv, inp, res, D):
                 "cruise gains held FIXED at the ends:",
                 f"  worst fixed Level {fc['worst_fixed_level']} "
                 f"vs scheduled Level {fc['worst_scheduled_level']}",
-                f"  scheduling helps: {fc['scheduling_helps']}",
+                f"  max |zeta-{fc.get('zeta_target', 0.70):.2f}|: "
+                f"fixed {fc.get('max_fixed_zeta_err', 0):.2f} -> "
+                f"sched {fc.get('max_scheduled_zeta_err', 0):.2f}",
+                f"  scheduling helps: {fc['scheduling_helps']} "
+                f"(tightens damping: {fc.get('scheduling_tightens_damping', False)}, "
+                f"rescues level: {fc.get('scheduling_improves_level', False)})",
             ]
             axgt.text(0.0, 0.98, "3. GAIN-SCHEDULED SAS (full envelope)", fontsize=8.5,
                       weight="bold", va="top")

@@ -363,9 +363,11 @@ def main():
                 from tiltrotor.control_schedule import gain_schedule
                 gs = gain_schedule(dv, inp, r)
                 if gs.get("available"):
+                    fcmp = gs["fixed_gain_comparison"]
                     w(f"  gain-scheduled SAS (envelope): {len(gs['speeds_ms'])} pts stall->dive, "
                       f"all Level 1={gs['all_level1']} (bare L{gs['worst_bare_level']}), smooth={gs['schedule_smooth']} "
-                      f"[fixed cruise gains -> L{gs['fixed_gain_comparison'].get('worst_fixed_level','?')} at off-design]")
+                      f"[fixed cruise gains stay L{fcmp.get('worst_fixed_level','?')}; scheduling holds target "
+                      f"zeta tighter: max |zeta-0.70| {fcmp.get('max_fixed_zeta_err',0):.2f}->{fcmp.get('max_scheduled_zeta_err',0):.2f}]")
             except Exception as e:
                 w(f"  pitch SAS design: skipped ({type(e).__name__})")
 

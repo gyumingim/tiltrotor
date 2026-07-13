@@ -67,8 +67,11 @@ WING_SKIN_STACKUP = (0.0, 0.0, 90.0, 0.0, 0.0, 90.0, 0.0, 0.0)
 
 # Beam/divergence coupling-effectiveness eta (see module docstring). 0<eta<1 keeps
 # GJ_eff>0 over psi in (-1,1) and honestly discounts the laminate coupling to the
-# fraction that acts on the section's torsional divergence. 0.5 is a conservative,
-# clearly-documented modelling choice; the sign and trend do not depend on it.
+# fraction that acts on the section's torsional divergence. eta=0.5 is a PICKED,
+# clearly-documented screen-level value — NOT derived from a cross-section beam
+# model. The sign and trend (washout stabilises) do not depend on it; only the
+# magnitude does, and tailoring_sweep() reports that magnitude's eta-sensitivity
+# band explicitly so the picked value never silently drives the headline number.
 BEAM_COUPLING_EFFECTIVENESS = 0.5
 
 
@@ -161,6 +164,22 @@ def tailoring_sweep(dv, inp, res, ply_rotations=(-20, -10, 0, 10, 20),
 
     best = max(table, key=lambda r: r["V_divergence_ms"])
 
+    # --- eta-sensitivity band ------------------------------------------------
+    # The bend-twist coupling ratio psi = D16/sqrt(D11 D66) is grounded in CLT, but
+    # the map to an effective torsional stiffness GJ_eff = GJ(1 + eta*psi) carries a
+    # PICKED coupling-effectiveness eta (a beam-vs-plate reduction, not derived from a
+    # cross-section model here). To keep that choice honest we report how much the
+    # headline divergence gain moves across a plausible eta band [0.3, 0.7] rather
+    # than hiding the sensitivity behind the single eta=0.5 point value.
+    psi_best = best["psi"]
+    eta_band = (0.3, 0.5, 0.7)
+    gain_band = []
+    for e in eta_band:
+        gj_e = coupled_GJ_eff(GJ, psi_best, e)
+        v_e = v_div_uncoupled * math.sqrt(gj_e / GJ)
+        gain_band.append((e, float((v_e / v_base - 1.0) * 100.0)))
+    gains_only = [g for _, g in gain_band]
+
     return {
         "base_stackup": list(base_stackup),
         "eta": float(eta),
@@ -172,7 +191,18 @@ def tailoring_sweep(dv, inp, res, ply_rotations=(-20, -10, 0, 10, 20),
         "table": table,
         "best": best,
         "best_rotation_deg": best["rotation_deg"],
-        "divergence_gain_pct": best["delta_pct"],   # best V_div vs uncoupled baseline
+        "divergence_gain_pct": best["delta_pct"],   # best V_div vs uncoupled baseline (eta=0.5)
+        "eta_sensitivity": {
+            "eta_band": [e for e, _ in gain_band],
+            "divergence_gain_pct_band": gains_only,
+            "divergence_gain_pct_range": [min(gains_only), max(gains_only)],
+            "note": ("headline gain is at eta=0.5; the band shows the picked eta's "
+                     "impact — the SIGN/trend (washout stabilises) is eta-independent, "
+                     "only the magnitude scales with eta."),
+        },
         "method": ("simplified beam bend-twist coupling: laminate psi=D16/sqrt(D11 D66) "
-                   "-> GJ_eff=GJ(1+eta*psi) -> V_div~sqrt(GJ_eff). Not a 3-D anisotropic FEM."),
+                   "(CLT, grounded) -> GJ_eff=GJ(1+eta*psi) with a PICKED effectiveness "
+                   "eta -> V_div~sqrt(GJ_eff). Trend is robust; magnitude is screen-level "
+                   "(see eta_sensitivity). A cross-section-resolved coupled EI-GJ-K beam "
+                   "(Weisshaar 1981; Lottati 1985) or 3-D anisotropic FEM would fix eta."),
     }

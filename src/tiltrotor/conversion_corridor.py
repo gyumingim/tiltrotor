@@ -101,7 +101,12 @@ G = 9.81
 
 # --- documented model constants (easy to audit) --------------------------------
 DIVE_FACTOR = 1.4              # V_D / V_cruise (FAR/CS-23.629; matches aeroelasticity.py)
-CLMAX_TILT_LOSS = 0.20         # wing CLmax loss coefficient at 90 deg (rotor-wake immersion)
+CLMAX_TILT_LOSS = 0.20         # PICKED (no citation): wing CLmax loss at 90 deg from rotor-
+#                                wake immersion, applied as CLmax*(1 - 0.20*sin b). It sets the
+#                                LOW-speed corridor edge (a safety deliverable), so it is flagged
+#                                explicitly. A grounded replacement is a geometric immersed-area
+#                                lift loss (as propulsion.hover_download_factor does) or an
+#                                XV-15/V-22 wing-in-wake anchor. See PROVENANCE_AUDIT.md.
 PITCH_AUTHORITY_DEG = 15.0     # fuselage pitch that can redirect the nacelle thrust vector
 V_LOW_FLOOR_MS = 0.5           # nominal min translational speed (helicopter-mode low edge ~0)
 V_CEIL_FACTOR = 4.0            # power-sweep ceiling = this * V_cruise (well past every limit)
