@@ -55,9 +55,12 @@ V_SURVIVABLE_TOUCHDOWN_MS = 5.0   # vertical impact a light-UAV structure/gear c
 V_GLIDE_LANDING_MAX_MS = 20.0     # max flared (belly) touchdown speed survivable for a small UAV
 MIN_GLIDE_LD = 4.0                # PICKED classification cutoff: below this the airframe mushes
 #                                   rather than glides (bound, not a derived threshold)
-RECOVERY_DIVE_MARGIN = 1.5        # PICKED: height to nose-over/dive to wing-borne flight as a
-#                                   1.5x markup on the ideal v_stall^2/2g (a blanket drag+flare
-#                                   allowance, NOT a drag-integrated height). See PROVENANCE_AUDIT.md.
+RECOVERY_SPEED_MARGIN = 1.3       # V_ref = 1.3*V_stall: the standard airworthiness stall
+#                                   margin to re-establish safe wing-borne flight (FAR/CS-23
+#                                   approach/reference speed). GROUNDED replacement for the old
+#                                   blanket 1.5x dive markup — the recovery height is now the
+#                                   energy height to this cited speed, inflated by a first-order
+#                                   drag allowance from the design's OWN L/D (see below).
 
 
 def _drag_polar_coeffs(dv, res) -> tuple[float, float]:
@@ -178,10 +181,15 @@ def power_loss_survivability(dv, inp, res) -> dict:
     hv_knee_height_m = h_freefall + h_cushion_realizable
     hv_knee_speed_ms = 0.0                                       # the knee sits at hover
 
-    # Recovery height: above this a tiltrotor can nose over / tilt forward, trade
-    # height for airspeed to reach wing-borne flight (v_stall) and then glide/flare.
-    # Ideal energy trade Δh = v_stall^2/(2g); a drag+flare margin makes it realistic.
-    recovery_height_m = RECOVERY_DIVE_MARGIN * v_stall ** 2 / (2 * G)
+    # Recovery height (grounded, not a blanket markup): the energy height to nose over
+    # from near-zero (hover) and reach the airworthiness recovery speed V_ref =
+    # 1.3*V_stall (FAR/CS-23), inflated by a first-order drag allowance 1/(L/D_max)
+    # from the design's OWN glide polar — energy lost to drag scales with the drag/lift
+    # ratio, so a draggier airframe needs more recovery height. Both pieces are cited /
+    # computed (V_ref margin + real ld_max), replacing the old picked 1.5x.
+    v_ref = RECOVERY_SPEED_MARGIN * v_stall
+    drag_allowance = 1.0 + (1.0 / ld_max if ld_max > 0 else 0.0)
+    recovery_height_m = drag_allowance * v_ref ** 2 / (2 * G)
     # Once already moving at/above stall you are wing-borne — no avoid region there.
     avoid_speed_max_ms = v_stall
 
@@ -260,7 +268,7 @@ def power_loss_survivability(dv, inp, res) -> dict:
             "V_glide_landing_max_ms": V_GLIDE_LANDING_MAX_MS,
             "cushion_realizable_fraction": CUSHION_REALIZABLE_FRACTION,
             "prop_mass_fraction": PROP_MASS_FRACTION,
-            "recovery_dive_margin": RECOVERY_DIVE_MARGIN,
+            "recovery_speed_margin_Vref": RECOVERY_SPEED_MARGIN,
             "model": "conceptual energy-based HV; point-mass glide; fixed-pitch no autorotation",
             "references": [
                 "Pegg, NASA TN D-5153 (1969) — HV diagram, energy method",

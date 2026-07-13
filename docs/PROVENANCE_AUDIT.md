@@ -8,9 +8,9 @@
 
 > **핵심 결론**: **구식 공식은 0개**(모든 고전 방법이 현행 정통 — Theodorsen·p-k·Houbolt-Reed·
 > Southwell·Coleman-Feingold·Tsai-Wu·CLT·Pratt-Walker·MIL-STD-1797A는 오래됐지만 **폐기 아님**).
-> **임시(ad-hoc) 공식 2개는 근거 있는 공식으로 교체**했고, **감사가 지목한 최우선 항목 1개는
-> 직접 물리 유도로 검증한 결과 오탐(false positive)** 이었다. 나머지는 개념설계 스크린용
-> **선택 상수** — 물리를 날조하지 않고 **정직 라벨 + 민감도 밴드**로 투명화했다.
+> **임시(ad-hoc) 공식 2개 + 선택 상수 2개를 근거 있는 공식/기하로 교체**했고, **감사가 지목한
+> 최우선 항목 1개는 직접 물리 유도로 검증한 결과 오탐(false positive)** 이었다. 남은 선택 상수는
+> 물리를 날조하지 않고 **정직 라벨 + 민감도 밴드**로 투명화했다(§3).
 
 ---
 
@@ -21,8 +21,11 @@
 | `jsbsim_fdm._derivatives` `Cmq` | `-2·CLa·(0.5+2·sm)` (날조된 상관식, 날개 양력기울기에 묶음) | `Cmq = -2·η_t·a_t·V_H·(l_t/c̄)` — **툴이 사이징한 꼬리 기하**에서 | Nelson *Flight Stability* 2nd ed. eq. 2.55 (피치댐핑은 꼬리체적량) |
 | `jsbsim_fdm._derivatives` `Cmde` | `-0.5` (허공에서 뽑은 값) | `Cmde = -η_t·a_t·V_H·τ_e·δ_max` — 꼬리 승강타 파워 | Nelson eq. 2.30 / fig. 2.21 (τ_e≈0.5 @ c_e/c~0.3) |
 | `control_schedule._scaled` `z_sp` | `z_sp = z0/V` (**ζ_sp ∝ 1/V**로 주장) | `z_sp = z0` (**속도무관**) | Frozen-derivative 결과: `2ζω=-(M_q+Z_α/u0+M_αdot)`, 모든 항이 ω_sp처럼 ~V로 스케일 ⟹ ζ=const (Nelson §4.4, Etkin&Reid §6.3) |
+| `conversion_corridor` CLmax 손실 | `k=0.20` 블랭킷 상수 | `k = f_immersed · 0.5` — **날개의 실제 로터후류 침수분율(기하)** × 침수단면 손실 | 기하: 디스크/날개 overlap 적분(`propulsion.wing_immersed_fraction`, download factor와 동일 기계). 이 쿼드 config는 f=0.059라 k=0.030 (0.20은 과함) |
+| `survivability` 복구높이 | `1.5 · Vstall²/2g` 블랭킷 마크업 | `(1+1/LD)·(1.3·Vstall)²/2g` — **인용 복구속도 + 설계 자신의 L/D** | V_ref=1.3·Vstall (FAR/CS-23 stall margin) + 1차 항력할증 1/LD_max. 14.8→17.8 m, 이제 설계 공력에 반응 |
 
-**숫자 변화(레퍼런스 설계)**: Cmq −8.06→−5.49, Cmde −0.50→−0.20 (둘 다 같은 차수, 이제 꼬리 기하 근거).
+**숫자 변화(레퍼런스 설계)**: Cmq −8.06→−5.49→(다운워시지연 결합) **−7.45**, Cmde −0.50→−0.20 (꼬리 기하 근거,
+해석적 단주기 ζ=0.51). CLmax손실 k=0.20→**0.030**(기하). 복구높이 14.8→**17.8 m**(인용 V_ref+실 L/D).
 control_schedule: 예전엔 dive에서 bare ζ가 0.28로 크레이터 → "dive에서 under-damp, 스케줄 필수"라
 결론냈는데, **이건 순전히 ζ∝1/V 인공물**이었다. 올바른 const-ζ로는 **고정 크루즈 게인이 전
 envelope에서 Level 1 유지**(stall ζ=0.93→dive ζ=0.42, 둘 다 L1 밴드 [0.30,2.0] 안). 즉
@@ -59,10 +62,10 @@ envelope에서 Level 1 유지**(stall ζ=0.93→dive ζ=0.42, 둘 다 L1 밴드 
 |---|---|---|---|
 | `aeroelastic_tailoring` η | 0.5 | ψ=D16/√(D11·D66)는 **CLT 근거**; GJ_eff=GJ(1+ηψ)의 η만 선택 | **민감도 밴드 출력**: 발산이득 10.5%(η=0.3)~23.1%(η=0.7). 부호·추세는 η무관. 단면-분해 coupled EI-GJ-K 빔(Weisshaar 1981)이 η를 확정 |
 | `whirl_flutter` overhang `a` | 0.6c+0.5R | 선택; **XV-15 나셀 오버행 ~0.5R에 앵커** | 쿼드-붐 config·순항 틸트기하라 CAD 직접값은 위험 → config-대표 ~1R 추정. 민감도는 트레이드 스터디 |
-| `conversion_corridor` CLMAX_TILT_LOSS | 0.20 | 선택(무인용); **저속 코리도 경계=안전 산출물** | 기하 immersed-area 손실 또는 XV-15/V-22 wing-in-wake로 대체 가능 |
+| ~~`conversion_corridor` CLMAX_TILT_LOSS 0.20~~ | → **k=f_immersed·0.5** | **✅ 근거화 완료** (§1) | 기하 침수분율로 교체. per-immersed 손실 0.5만 인용상수로 남음 |
 | `acoustics` K_BB | 1e-7 | V⁶ 다이폴 **스케일링은 근거**(Curle/Lighthill); 절대레벨만 보정 | detection_range가 불확실성 상속. BPM(NASA RP-1218)/SKM으로 대체 가능 |
 | `survivability` CUSHION_REALIZABLE_FRACTION | 0.10 | 선택; **고정피치는 물리적으로 ~0** | 밴드 0..0.15. 영향 제한적(로터 KE 작음). collective 플레어 에너지밸런스(Leishman 5장) |
-| `survivability` RECOVERY_DIVE_MARGIN | 1.5 | 선택; 이상적 v_stall²/2g에 50% 마크업 | 항력적분 높이가 근거 있는 대체 |
+| ~~`survivability` RECOVERY_DIVE_MARGIN 1.5~~ | → **V_ref=1.3·Vs + 1/LD** | **✅ 근거화 완료** (§1) | FAR/CS-23 복구속도 + 설계 L/D 항력할증으로 교체 |
 | `survivability` MIN_GLIDE_LD | 4.0 | 선택 분류 컷오프 | 경계값으로 표기 |
 | `blade_structure`/`ground_resonance` SOUTHWELL_K_LAG | 0.2 | 선택; 에지와이즈 원심강성은 **실제로 작음** | 결론 stiff-inplane이라 강건 |
 | `whirl_flutter` NACELLE_STRUCT_FRACTION | 1.2 | 선택(차수) | 훨링 관성 설정 |

@@ -63,18 +63,16 @@ def cruise_power_W(drag_N: float, speed_ms: float) -> float:
 DOWNLOAD_CD = 0.5   # wing-in-downwash drag coefficient (partial, not full bluff)
 
 
-def hover_download_factor(dv, inp) -> float:
-    """Hover thrust penalty from rotor wake pressing on the wing (geometry only).
-
-    download/thrust = CD * S_overlap / S_disk_total, where S_overlap is the wing
-    planform area actually under the rotor disks (found numerically). The ratio is
-    thrust-independent (disk loading cancels). For a layout with rotors fore/aft of
-    the wing the overlap is small -> low download, which the fixed 1.05 missed.
+def _wing_wake_overlap(dv, inp):
+    """Shared geometry: the wing planform area under the rotor disks in the hover
+    (90 deg-tilt) orientation, by grid integration. Returns (s_overlap, s_wing,
+    s_disk) in m^2. Single source for both the hover download penalty and the
+    conversion-corridor CLmax knockdown, so they stay geometrically consistent.
     """
     import numpy as np
     from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
                          fuselage_dims_m, rotor_positions_m)
-    MAC, R, b2 = dv.mean_chord_m, dv.rotor_radius_m, dv.span_m / 2
+    R, b2 = dv.rotor_radius_m, dv.span_m / 2
     Cr, Ct = _root_tip_chords(dv)
     sx = b2 * np.tan(np.radians(dv.sweep_deg))
     v = (inp.mission.payload_kg / PAYLOAD_DENSITY + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
@@ -94,8 +92,33 @@ def hover_download_factor(dv, inp) -> float:
         under |= (X - rx) ** 2 + (Y - ry) ** 2 <= R ** 2
     cell = (xs[1] - xs[0]) * (ys[1] - ys[0])
     s_overlap = float(np.sum(in_wing & under) * cell)
+    s_wing = float(np.sum(in_wing) * cell)
     s_disk = inp.n_rotors * math.pi * R ** 2
+    return s_overlap, s_wing, s_disk
+
+
+def hover_download_factor(dv, inp) -> float:
+    """Hover thrust penalty from rotor wake pressing on the wing (geometry only).
+
+    download/thrust = CD * S_overlap / S_disk_total, where S_overlap is the wing
+    planform area actually under the rotor disks (found numerically). The ratio is
+    thrust-independent (disk loading cancels). For a layout with rotors fore/aft of
+    the wing the overlap is small -> low download, which the fixed 1.05 missed.
+    """
+    s_overlap, _, s_disk = _wing_wake_overlap(dv, inp)
     return 1.0 + DOWNLOAD_CD * s_overlap / s_disk
+
+
+def wing_immersed_fraction(dv, inp) -> float:
+    """Fraction (0..1) of the WING planform that sits under the rotor disks — the
+    geometric footprint of the rotor downwash on the wing in the hover / 90 deg-tilt
+    orientation. Grounds the conversion-corridor CLmax knockdown in real geometry:
+    a wing largely clear of the wake loses little CLmax, a mostly-immersed wing loses
+    a lot, and the number now RESPONDS to the rotor placement instead of a blanket
+    constant. Same overlap integration as hover_download_factor, normalised by the
+    wing area rather than the disk area."""
+    s_overlap, s_wing, _ = _wing_wake_overlap(dv, inp)
+    return s_overlap / s_wing if s_wing > 1e-9 else 0.0
 
 
 def _root_tip_chords(dv):

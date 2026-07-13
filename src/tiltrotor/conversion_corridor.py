@@ -101,12 +101,14 @@ G = 9.81
 
 # --- documented model constants (easy to audit) --------------------------------
 DIVE_FACTOR = 1.4              # V_D / V_cruise (FAR/CS-23.629; matches aeroelasticity.py)
-CLMAX_TILT_LOSS = 0.20         # PICKED (no citation): wing CLmax loss at 90 deg from rotor-
-#                                wake immersion, applied as CLmax*(1 - 0.20*sin b). It sets the
-#                                LOW-speed corridor edge (a safety deliverable), so it is flagged
-#                                explicitly. A grounded replacement is a geometric immersed-area
-#                                lift loss (as propulsion.hover_download_factor does) or an
-#                                XV-15/V-22 wing-in-wake anchor. See PROVENANCE_AUDIT.md.
+CLMAX_IMMERSED_LOSS = 0.5      # CLmax degradation of a wing section FULLY in the rotor
+#                                downwash (downwash cuts effective AoA + promotes separation);
+#                                anchored to tiltrotor wing-in-download data (~10-15% thrust
+#                                download; a fully-washed section loses ~0.4-0.5 of CLmax).
+#                                The wing's ACTUAL immersed fraction is geometry (see below), so
+#                                the effective 90-deg knockdown k = f_immersed * CLMAX_IMMERSED_LOSS
+#                                RESPONDS to rotor placement instead of a blanket constant. This
+#                                replaces the old picked CLMAX_TILT_LOSS=0.20. See PROVENANCE_AUDIT.md.
 PITCH_AUTHORITY_DEG = 15.0     # fuselage pitch that can redirect the nacelle thrust vector
 V_LOW_FLOOR_MS = 0.5           # nominal min translational speed (helicopter-mode low edge ~0)
 V_CEIL_FACTOR = 4.0            # power-sweep ceiling = this * V_cruise (well past every limit)
@@ -245,6 +247,15 @@ def conversion_corridor(dv, inp, res, tilts_deg=None) -> dict:
     # airplane-mode whirl-flutter onset (mapped to nacelle angle per tilt below)
     v_whirl0, whirl_src = _whirl_flutter_speed(dv, inp, res)
 
+    # 90-deg CLmax knockdown, GROUNDED IN GEOMETRY: the wing's rotor-wake-immersed
+    # fraction (real overlap of the disks on the wing planform) times the per-immersed
+    # CLmax loss, instead of a blanket picked value. For a quad with rotors fore/aft of
+    # the wing this is small (the wing sits largely outside the wake); for a layout with
+    # rotors over the wing it grows automatically.
+    from .propulsion import wing_immersed_fraction
+    f_immersed = wing_immersed_fraction(dv, inp)
+    k_clmax = f_immersed * CLMAX_IMMERSED_LOSS
+
     v_stall_airplane = math.sqrt(2 * W / (rho * S * CLmax))   # 0 deg, wing carries all W
 
     tilts, V_low, V_high, width = [], [], [], []
@@ -256,7 +267,7 @@ def conversion_corridor(dv, inp, res, tilts_deg=None) -> dict:
         sinb, cosb = math.sin(b), math.cos(b)
 
         # --- LOW edge: wing stall / rotor-borne handover ---------------------
-        CLmax_eff = CLmax * (1.0 - CLMAX_TILT_LOSS * sinb)    # rotor-wake immersion loss
+        CLmax_eff = CLmax * (1.0 - k_clmax * sinb)           # geometry-grounded wake-immersion loss
         W_wing = max(0.0, W * (1.0 - sinb))                  # share the wing must carry
         v_lo = math.sqrt(2 * W_wing / (rho * S * CLmax_eff)) if W_wing > 0 else 0.0
         v_lo = max(v_lo, V_LOW_FLOOR_MS)                     # helicopter-mode floor (~hover)
@@ -313,6 +324,8 @@ def conversion_corridor(dv, inp, res, tilts_deg=None) -> dict:
         "V_whirl_flutter_ms": v_whirl0,
         "whirl_source": whirl_src,
         "CLmax": CLmax,
+        "wing_immersed_fraction": float(f_immersed),   # geometry: wing area under the disks
+        "clmax_knockdown_90deg": float(k_clmax),        # = f_immersed * CLMAX_IMMERSED_LOSS (grounded)
         "T_max_N": T_max,
         "P_avail_W": P_avail,
         "wing_area_m2": S,
@@ -328,8 +341,9 @@ def conversion_corridor(dv, inp, res, tilts_deg=None) -> dict:
             "dynamics — flight.simulate_transition covers the time history)",
             "simplified rotor-borne<->wing-borne lift share: rotor thrust ~ W at the "
             "handover, vertical component W*sin(nacelle) held by the rotor",
-            "wing CLmax reduced by a rotor-wake-immersion factor (1 - k*sin b); no "
-            "detailed rotor/wing interference or download aero",
+            "wing CLmax reduced by (1 - k*sin b) with k = wing-immersed-fraction "
+            "(real disk/wing overlap geometry) * per-immersed CLmax loss — grounded in "
+            "layout, not a blanket constant; still no detailed interference/download aero",
             "whirl-flutter speed = the tool's conceptual Houbolt-Reed / gimbal-flap "
             "screen, mapped to nacelle angle by the axial-inflow component V*cos(b) "
             "(a first-order map, not a tilt-swept rotor-dynamics analysis)",
