@@ -173,6 +173,18 @@ def main():
                   f"(Sobol {dom[1]:.0%})")
             except Exception as e:
                 w(f"  UQ: skipped ({type(e).__name__})")
+            try:                                   # multi-fidelity UQ (MFMC): NeuralFoil<->XFOIL
+                from tiltrotor.mfmc_uq import airfoil_cd_mfmc
+                mf = airfoil_cd_mfmc(budget_hifi_equiv=20.0)
+                if mf is not None:
+                    w(f"  MFMC UQ (cruise cd): {mf['mean']:.5f}+/-{mf['ci95_halfwidth']:.5f} "
+                      f"(rho {mf['correlations'][1]:.3f}, {mf['m'][0]} XFOIL + {mf['m'][1]} NeuralFoil), "
+                      f"variance-reduced {mf['var_reduction_factor_realized']:.0f}x vs equal-cost "
+                      f"hi-fi MC (Peherstorfer-Willcox 2016)")
+                else:
+                    w("  MFMC UQ: skipped (no xfoil.exe for the hi-fi level)")
+            except Exception as e:
+                w(f"  MFMC UQ: skipped ({type(e).__name__})")
             try:                                   # reliability-based margins (Monte Carlo)
                 from tiltrotor.reliability import reliability_analysis
                 rl = reliability_analysis(dv, inp, n=256)
