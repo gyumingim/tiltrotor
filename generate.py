@@ -338,7 +338,8 @@ def main():
                 w(f"  conversion corridor: exists={cc['corridor_exists']}, narrowest at tilt "
                   f"{nz['tilt_deg']:.0f}deg width {nz['width_ms']:.0f}m/s "
                   f"({nz['V_low_ms']:.0f}-{nz['V_high_ms']:.0f}, binding {nz['binding_limit']}) "
-                  f"[whirl onset {cc['V_whirl_flutter_ms']:.0f} close 2nd -> whirl-marginal]")
+                  f"[whirl onset {cc['V_whirl_flutter_ms']:.0f} close 2nd -> whirl-marginal; "
+                  f"CLmax wake-knockdown {cc['clmax_knockdown_90deg']:.3f} from {cc['wing_immersed_fraction']:.2f} wing immersed]")
             except Exception as e:
                 w(f"  conversion corridor: skipped ({type(e).__name__})")
             try:                                   # flight envelope (V-n synthesis)
