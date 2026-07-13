@@ -63,7 +63,7 @@ envelope에서 Level 1 유지**(stall ζ=0.93→dive ζ=0.42, 둘 다 L1 밴드 
 | `aeroelastic_tailoring` η | 0.5 | ψ=D16/√(D11·D66)는 **CLT 근거**; GJ_eff=GJ(1+ηψ)의 η만 선택 | **민감도 밴드 출력**: 발산이득 10.5%(η=0.3)~23.1%(η=0.7). 부호·추세는 η무관. 단면-분해 coupled EI-GJ-K 빔(Weisshaar 1981)이 η를 확정 |
 | `whirl_flutter` overhang `a` | 0.6c+0.5R | 선택; **XV-15 나셀 오버행 ~0.5R에 앵커** | 쿼드-붐 config·순항 틸트기하라 CAD 직접값은 위험 → config-대표 ~1R 추정. 민감도는 트레이드 스터디 |
 | ~~`conversion_corridor` CLMAX_TILT_LOSS 0.20~~ | → **k=f_immersed·0.5** | **✅ 근거화 완료** (§1) | 기하 침수분율로 교체. per-immersed 손실 0.5만 인용상수로 남음 |
-| `acoustics` K_BB | 1e-7 | V⁶ 다이폴 **스케일링은 근거**(Curle/Lighthill); 절대레벨만 보정 | detection_range가 불확실성 상속. BPM(NASA RP-1218)/SKM으로 대체 가능 |
+| `acoustics` K_BB | 1e-7 | V⁶ 다이폴 **스케일링은 근거**(Curle/Lighthill); 절대레벨만 보정 | **의도적 유지**: SKM/BPM 경험상수를 정확히 재현 못 하면 "disclosed 보정"을 "권위 있어 보이는 틀린 공식"으로 바꾸는 꼴(§2 W² 교훈) → 정직 라벨 유지가 더 신뢰성 높음. 대체하려면 SKM(USAAVLABS TR 66-4) 원문 상수 필요 |
 | `survivability` CUSHION_REALIZABLE_FRACTION | 0.10 | 선택; **고정피치는 물리적으로 ~0** | 밴드 0..0.15. 영향 제한적(로터 KE 작음). collective 플레어 에너지밸런스(Leishman 5장) |
 | ~~`survivability` RECOVERY_DIVE_MARGIN 1.5~~ | → **V_ref=1.3·Vs + 1/LD** | **✅ 근거화 완료** (§1) | FAR/CS-23 복구속도 + 설계 L/D 항력할증으로 교체 |
 | `survivability` MIN_GLIDE_LD | 4.0 | 선택 분류 컷오프 | 경계값으로 표기 |
