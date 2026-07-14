@@ -87,7 +87,10 @@ def _wing_sheet(dv, inp, res, lay, date_str, designer, parts=None):
            [["Airfoil", dv.airfoil], ["Root chord Cr", f"{Cr:.1f} mm"],
             ["Tip chord Ct", f"{Ct:.1f} mm"], ["Full span b", f"{2*b2:.1f} mm"],
             ["Sweep LE", f"{dv.sweep_deg:.1f} deg"], ["Tip twist", f"{dv.twist_deg:.1f} deg"],
-            ["Taper", f"{dv.taper:.2f}"]])
+            ["Taper", f"{dv.taper:.2f}"],
+            ["Main spar socket", "8.0 mm carbon @ 30% chord"],
+            ["Anti-rotation pin", "3.0 mm carbon @ 68% chord"],
+            ["Panel retention", "M3 from underside into heat-set insert"]])
     _title_block(fig, dv, inp, res, date_str, designer)
     return fig
 

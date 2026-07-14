@@ -91,6 +91,8 @@ def export_parts_zip(dv, inp, res, bed_mm: float = DEFAULT_BED_MM) -> bytes:
             z.writestr(f"{name}.stl", export_stl_bytes(sol))
         z.writestr("PRINT_NOTES.txt",
                    "각 STL은 워터타이트 단일 솔리드입니다. 베드를 넘는 부품은 _segN 으로 분할됨.\n"
-                   "분할면은 접착/다웰로 접합하세요. 모터/프롭/전자부품은 구매품(미포함).\n"
+                   "출력용 세그먼트는 연속 카본 스파를 먼저 넣고 에폭시로 영구 접착하세요.\n"
+                   "동체에서 분리하는 날개는 8mm 카본 스파(30% chord), 3mm 후방 정렬핀,\n"
+                   "아랫면 M3 볼트/황동 열삽입너트 순서로 체결합니다. 모터/프롭/전자부품은 구매품(미포함).\n"
                    f"기준 프린트베드: {bed_mm:.0f} mm.\n")
     return buf.getvalue()

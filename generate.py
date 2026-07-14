@@ -103,6 +103,15 @@ def main():
         w(f"  structure: SF {st.safety_factor:.2f} (FEM {fm.safety_factor:.2f}), "
           f"tip defl {st.tip_deflection_mm:.0f}mm (FEM {fm.tip_deflection_mm:.0f}mm), "
           f"FEM/analytical root-moment {fm.moment_ratio:.2f}")
+        try:                                   # load-DERIVED plug-in wing joint sizing
+            from tiltrotor.joint_sizing import wing_joint_sizing
+            js = wing_joint_sizing(dv, inp, r)
+            w(f"  wing joint (load-derived): M_root {js['M_root_Nm']:.0f}Nm/T_root {js['T_root_Nm']:.1f}Nm "
+              f"-> spar socket {js['spar_engage_chosen_mm']:.0f}mm ({js['spar_governed_by']}, SF {js['spar_bearing_SF']:.1f}), "
+              f"pin {js['pin_diameter_chosen_mm']:.0f}mm x {js['pin_engage_chosen_mm']:.0f}mm "
+              f"({js['pin_engage_governed_by']}, shear SF {js['pin_shear_SF']:.0f}), bolt M3 SF {js['bolt_tension_SF']:.0f}")
+        except Exception as e:
+            w(f"  wing joint sizing: skipped ({type(e).__name__})")
         from tiltrotor import aeroelasticity as aero
         ae = aero.aeroelastic_summary(dv, inp, r)
         w(f"  aeroelastic: divergence {ae['divergence']['V_divergence_ms']:.0f}m/s, "
