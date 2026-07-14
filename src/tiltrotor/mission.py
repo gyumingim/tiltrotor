@@ -138,6 +138,22 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     climb_height = max(m.altitude_m, MIN_CLIMB_HEIGHT_M)
     climb_h = (climb_height / m.climb_rate_ms) / 3600
 
+    # Physical fuselage-GROUP mass (printed pod + carbon-boom sleeves) — geometry
+    # derived and MTOW-INDEPENDENT (pod from payload volume, booms from rotor spacing),
+    # so it breaks the old circular FUSELAGE_MASS_FRACTION*MTOW closure. Falls back to
+    # the statistical fraction if the geometry can't be sized.
+    try:
+        from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
+                             fuselage_dims_m, rotor_positions_m)
+        v_pay = 0.0 if m.payload_external else m.payload_kg / PAYLOAD_DENSITY
+        v_int = (v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
+        fL, fW, fH = fuselage_dims_m(v_int)
+        rx = [x for x, _ in rotor_positions_m(dv, fW)]
+        boom_len_m = (max(rx) - min(rx)) + 0.10 if len(rx) > 1 else fL
+        fuselage_kg = weights.fuselage_group_mass_kg(fL, fW, fH, boom_len_m, 2, inp.material)
+    except Exception:
+        fuselage_kg = None
+
     # Fixed-point on MTOW. Seed with a light guess and let it grow.
     mtow = m.payload_kg * 2.0 + 1.0
     batt_kg = 0.0
@@ -181,7 +197,8 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
                      + trans_P * trans_h + climb_P * climb_h)
         batt_kg = weights.battery_mass_kg(energy_Wh / (1 - m.reserve_fraction))  # (8) reserve
         new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg,
-                                   inp.material, tail_kg, inp.structure_calibration)
+                                   inp.material, tail_kg, inp.structure_calibration,
+                                   fuselage_kg=fuselage_kg)
 
         if abs(new_mtow - mtow) < tol:
             mtow = new_mtow

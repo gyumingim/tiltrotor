@@ -381,18 +381,20 @@ BOOM_WALL_MM = 2.5            # printed sleeve wall around the carbon tube
 
 
 def _booms(lay: Layout):
-    """Printed boom SLEEVE with a hidden internal channel for a carbon tube.
+    """Printed ROUND boom sleeve with a hidden internal channel for a carbon tube.
 
-    The carbon tube (BOOM_CARBON_OD_MM) is the real structure but is fully
-    enclosed by a thin printed sleeve, so nothing carbon shows on the outside;
-    you slide the tube into the channel. Outer size = OD + 2*wall."""
+    The carbon tube (BOOM_CARBON_OD_MM) is the real structure, fully enclosed by a
+    thin ROUND printed sleeve (outer diameter = OD + 2*wall) so the boom reads as an
+    actual carbon rod, not a boxy prism — you slide the tube into the channel and
+    nothing carbon shows on the outside."""
     xs = sorted({x for x, _ in lay.rotors_xy_mm})
     x_center = (xs[0] + xs[1]) / 2
     od = BOOM_CARBON_OD_MM
-    outer = od + 2 * BOOM_WALL_MM
+    outer_r = od / 2 + BOOM_WALL_MM
     solids = []
     for s in (1, -1):
-        body = bd.Box(lay.boom_len_mm, outer, outer)
+        # round sleeve lying along the boom (X) axis
+        body = bd.Rot(0, 90, 0) * bd.Cylinder(radius=outer_r, height=lay.boom_len_mm)
         # BLIND channel: capped ~15 mm each end so the carbon tube never shows outside
         channel = (bd.Rot(0, 90, 0)
                    * bd.Cylinder(radius=od / 2 + 0.2, height=max(lay.boom_len_mm - 30, 10)))
