@@ -53,19 +53,6 @@ SPAR_TUBE_DIAMETER_MM = CARBON_SPAR_DIAMETER_MM   # single source in config
 SPAR_TIP_INSET_MM = 25.0      # channel stops this far from each tip (carbon stays hidden)
 SPAR_SOCKET_CLEARANCE_MM = 0.25  # FDM clearance around the bought carbon tube
 
-# Removable-wing interface.  The spar is the PRIMARY load path; the rear pin only
-# prevents incidence/torsion play and the M3 bolt only retains the panel.  Keeping
-# these three jobs separate is important: a printed M3 hole must never be asked to
-# carry the wing-root bending moment.
-ALIGNMENT_PIN_DIAMETER_MM = 3.0
-ALIGNMENT_PIN_CLEARANCE_MM = 0.20
-ALIGNMENT_PIN_CHORD_FRAC = 0.68       # far aft of the 30%-chord main spar
-ALIGNMENT_PIN_ENGAGEMENT_MM = 90.0
-WING_BOLT_DIAMETER_MM = 3.2           # M3 clearance, not a self-tapping hole
-WING_BOLT_HEAD_DIAMETER_MM = 7.0      # recessed socket-head cap clearance
-WING_BOLT_OUTBOARD_MM = 14.0
-WING_LUG_WIDTH_MM = 30.0
-
 
 def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float, spar_channel: bool = True,
           lay: Layout | None = None, js: dict | None = None):
@@ -94,52 +81,6 @@ def _spar_rod(dv: DesignVars, area_m2: float, x_le_root_mm: float):
             * bd.Cylinder(radius=SPAR_TUBE_DIAMETER_MM / 2 - 0.15, height=ch_len))
 
 
-def _y_cylinder(x_mm: float, y_mm: float, z_mm: float, radius_mm: float,
-                length_mm: float, direction: int = 1):
-    """Cylinder whose axis is spanwise (+/-Y), starting at ``(x,y,z)``."""
-    return bd.Solid.make_cylinder(
-        radius_mm, length_mm,
-        bd.Plane(origin=(x_mm, y_mm, z_mm), z_dir=(0, direction, 0)),
-    )
-
-
-def _wing_joinery_cutters(dv: DesignVars, area_m2: float, x_le_root_mm: float,
-                          lay: Layout, js: dict | None = None):
-    """Bores used at each fuselage/wing-panel interface.
-
-    The model's full-span wing is still convenient for analysis, but these bores
-    make the printed root physically assemble like a plug-in RC wing: carbon tube
-    at 30% chord, one rear anti-rotation pin, then an underside-accessed M3 retainer.
-    The matching M3 hardpoint lives in ``_wing_mount_lugs`` below.
-    """
-    c_root = _trapezoid_chords(area_m2, dv.span_m, dv.taper)[0] * MM
-    half = dv.span_m / 2 * MM
-    pin_d = js["pin_diameter_chosen_mm"] if js else ALIGNMENT_PIN_DIAMETER_MM
-    pin_engage = js["pin_engage_chosen_mm"] if js else ALIGNMENT_PIN_ENGAGEMENT_MM
-    root_y = min(lay.fus_width_mm / 2, half - pin_engage - 5.0)
-    x_pin = x_le_root_mm + ALIGNMENT_PIN_CHORD_FRAC * c_root
-    x_bolt = x_le_root_mm + 0.50 * c_root
-    cutters = []
-    for sign in (1, -1):
-        # Pin bore crosses the future panel split and is blind at its outer end.
-        cutters.append(_y_cylinder(
-            x_pin, sign * max(root_y - 2.0, 0.0), 0.0,
-            pin_d / 2 + ALIGNMENT_PIN_CLEARANCE_MM,
-            pin_engage + 4.0, sign,
-        ))
-        # Vertical M3 clearance/counterbore: accessible from the wing underside.
-        y_bolt = sign * (root_y + WING_BOLT_OUTBOARD_MM)
-        cutters.append(bd.Solid.make_cylinder(
-            WING_BOLT_DIAMETER_MM / 2, 80.0,
-            bd.Plane(origin=(x_bolt, y_bolt, -40.0), z_dir=(0, 0, 1)),
-        ))
-        cutters.append(bd.Solid.make_cylinder(
-            WING_BOLT_HEAD_DIAMETER_MM / 2, 4.0,
-            bd.Plane(origin=(x_bolt, y_bolt, -40.0), z_dir=(0, 0, 1)),
-        ))
-    return cutters
-
-
 def _wing_with_channel(dv: DesignVars, wing, area_m2: float, x_le_root_mm: float,
                        lay: Layout | None = None, js: dict | None = None):
     # BLIND spanwise spar channel at 30% root chord: stops SPAR_TIP_INSET_MM short of
@@ -149,16 +90,9 @@ def _wing_with_channel(dv: DesignVars, wing, area_m2: float, x_le_root_mm: float
             * bd.Cylinder(radius=SPAR_TUBE_DIAMETER_MM / 2 + SPAR_SOCKET_CLEARANCE_MM,
                           height=ch_len))
     try:
-        out = wing - spar
+        return wing - spar          # only the buried carbon-spar channel; no external joinery
     except Exception:
-        out = wing
-    if lay is not None:
-        for cutter in _wing_joinery_cutters(dv, area_m2, x_le_root_mm, lay, js):
-            try:
-                out = out - cutter
-            except Exception:
-                pass
-    return out
+        return wing
 
 
 # Fuselage profile from a VERIFIED body-of-revolution formula (not hand-tuned):
@@ -269,85 +203,6 @@ def _wing_root_fairings(dv: DesignVars, lay: Layout):
     return bd.Compound(out) if out else None
 
 
-def _wing_mount_lugs(dv: DesignVars, area_m2: float, x_le_root_mm: float,
-                     lay: Layout):
-    """Printed root lugs with captive-nut pockets for the underside M3 retainers.
-
-    They deliberately sit *under* the wing at the fuselage flank.  Therefore the
-    bolt is accessible from below but the main spar is untouched.  A 4.6 mm x 6 mm
-    pocket accepts a common M3 heat-set insert after printing.
-    """
-    c_root = _trapezoid_chords(area_m2, dv.span_m, dv.taper)[0] * MM
-    x = x_le_root_mm + 0.50 * c_root
-    y_root = lay.fus_width_mm / 2
-    lugs = []
-    for sign in (1, -1):
-        y = sign * (y_root + WING_BOLT_OUTBOARD_MM)
-        # The inboard edge overlaps the pod by 1 mm; the top overlaps the wing skin.
-        lug = bd.Pos(x, y, -8.0) * bd.Box(24.0, WING_LUG_WIDTH_MM, 16.0)
-        through = bd.Solid.make_cylinder(
-            WING_BOLT_DIAMETER_MM / 2, 30.0,
-            bd.Plane(origin=(x, y, -24.0), z_dir=(0, 0, 1)),
-        )
-        insert = bd.Solid.make_cylinder(
-            2.3, 6.0,
-            bd.Plane(origin=(x, y, -18.0), z_dir=(0, 0, 1)),
-        )
-        try:
-            lugs.append(lug - through - insert)
-        except Exception:
-            lugs.append(lug)
-    return bd.Compound(lugs)
-
-
-WING_ROOT_POD_ENGAGE_MM = 15.0   # how far each panel root plugs INTO the pod flank
-
-
-def _remove_wing_center(wing, dv: DesignVars, lay: Layout):
-    """Split the full-span wing into two detachable panels that PLUG INTO the pod.
-
-    The centre cut is deliberately NARROWER than the fuselage: each panel root runs
-    ~WING_ROOT_POD_ENGAGE_MM past the pod surface into the flank, so in the assembly
-    the wing visibly seats into the fuselage (no floating gap) while still being two
-    separate print/assembly parts joined by the carbon spar + rear pin + M3 bolt.
-    (The earlier version cut fus_width+0.8, leaving the panels ~0.4 mm proud of the
-    pod — which read as a detached wing.)
-    """
-    c_root = dv.mean_chord_m * MM * 1.7
-    gap_w = max(lay.fus_width_mm - 2.0 * WING_ROOT_POD_ENGAGE_MM, 8.0)
-    cutter = bd.Pos(0.45 * c_root, 0, 0) * bd.Box(
-        3.0 * c_root, gap_w, 160.0,
-    )
-    try:
-        return wing - cutter
-    except Exception:
-        return wing
-
-
-def _fuselage_joinery_bores(fuselage, dv: DesignVars, area_m2: float,
-                            x_le_root_mm: float, lay: Layout, js: dict | None = None):
-    """Matching spar and anti-rotation-pin sockets inside the fuselage."""
-    x_spar, _ = _spar_channel_geom(dv, area_m2, x_le_root_mm)
-    c_root = _trapezoid_chords(area_m2, dv.span_m, dv.taper)[0] * MM
-    x_pin = x_le_root_mm + ALIGNMENT_PIN_CHORD_FRAC * c_root
-    pin_d = js["pin_diameter_chosen_mm"] if js else ALIGNMENT_PIN_DIAMETER_MM
-    bores = [
-        _y_cylinder(x_spar, -lay.fus_width_mm / 2 - 1.0, 0.0,
-                    SPAR_TUBE_DIAMETER_MM / 2 + SPAR_SOCKET_CLEARANCE_MM,
-                    lay.fus_width_mm + 2.0),
-        _y_cylinder(x_pin, -lay.fus_width_mm / 2 - 1.0, 0.0,
-                    pin_d / 2 + ALIGNMENT_PIN_CLEARANCE_MM,
-                    lay.fus_width_mm + 2.0),
-    ]
-    out = fuselage
-    for bore in bores:
-        try:
-            out = out - bore
-        except Exception:
-            pass
-    return out
-
-
 def _combine_connected(base, *addons):
     """Fuse cosmetic/attachment additions into one printed body when OCC permits.
 
@@ -367,12 +222,41 @@ def _combine_connected(base, *addons):
         return bd.Compound(solids)
 
 
+TAIL_BOOM_TIP_R_MM = 8.0    # slender tail-cone radius where the empennage sits
+
+
 def _fuselage(lay: Layout):
-    """Streamlined pod: elliptical sections lofted nose->tail (not a box)."""
+    """Streamlined pod that flows CONTINUOUSLY into a slender tail boom carrying the
+    empennage — one lofted body (no separate cone), so there is no kink at the
+    pod->boom junction. When a tail exists the boat-tail closes to the boom radius
+    (not a near-zero base) and then tapers gently to TAIL_BOOM_TIP_R_MM at the tail."""
     L, ry, rz = lay.fus_len_mm, lay.fus_width_mm / 2, lay.fus_height_mm / 2
     x0 = lay.x_cg_mm - L / 2
-    faces = [_ellipse_face(x0 + f * L, max(ry * ws, 1.0), max(rz * hs, 1.0))
-             for f, ws, hs in _FUS_STATIONS]
+    x_pod_end = x0 + L
+    has_tail = getattr(lay, "tail", None) is not None and lay.tail_x_ac_mm > x_pod_end
+    # pod base radius: for a tail-carrying body, close to the boom radius so the boom
+    # is a smooth continuation instead of a fat cone bulging out of a pinched pod.
+    base_scale = max((TAIL_BOOM_TIP_R_MM + 6.0) / ry, FUS_BASE_SCALE) if has_tail else FUS_BASE_SCALE
+
+    def scale(f: float) -> float:
+        if f <= FUS_NOSE_FRAC:
+            return _haack(f / FUS_NOSE_FRAC)
+        if f >= FUS_TAIL_FRAC:
+            return base_scale + (1.0 - base_scale) * _haack((1.0 - f) / (1.0 - FUS_TAIL_FRAC))
+        return 1.0
+
+    faces = [_ellipse_face(x0 + (i / 24.0) * L, max(ry * scale(i / 24.0), 1.0),
+                           max(rz * scale(i / 24.0), 1.0)) for i in range(25)]
+    if has_tail:
+        rb_y, rb_z = ry * base_scale, rz * base_scale         # pod-base ellipse (boom start)
+        x_end = lay.tail_x_ac_mm + 15.0
+        n = 7
+        for i in range(1, n + 1):
+            t = i / n
+            x = x_pod_end + t * (x_end - x_pod_end)
+            wy = rb_y + (TAIL_BOOM_TIP_R_MM - rb_y) * t        # gentle linear taper to the tip
+            wz = rb_z + (TAIL_BOOM_TIP_R_MM - rb_z) * t
+            faces.append(_ellipse_face(x, max(wy, 1.0), max(wz, 1.0)))
     return bd.loft(faces)
 
 
@@ -469,27 +353,6 @@ def _rotors(lay: Layout, blades: int = 2):
     return bd.Compound(out)
 
 
-def _tail_boom(lay: Layout):
-    """Tapered tail cone from the fuselage into the tail (smooth, natural junction).
-
-    A CONSTANT tube looks wrong because the fuselage closes to a point and then a
-    fat tube abruptly begins. Instead this lofts a cone that plugs deep into the
-    fuselage (emerging where the body is still fat, ~r0) and tapers to a slim end
-    at the tail (~r1): a shallow ~1-2deg boat-tail closure that continues the
-    fuselage line instead of breaking it."""
-    if lay.tail is None:
-        return None
-    x_start = lay.x_cg_mm + lay.fus_len_mm / 2 - 0.28 * lay.fus_len_mm   # deep plug-in
-    x_end = lay.tail_x_ac_mm + 10
-    r0, r1 = 18.0, 9.0                                  # fat at fuselage -> slim at tail
-    try:
-        return bd.loft([_ellipse_face(x_start, r0, r0), _ellipse_face(x_end, r1, r1)])
-    except Exception:
-        length = x_end - x_start
-        tube = bd.Rot(0, 90, 0) * bd.Cylinder(radius=r1, height=length)
-        return bd.Pos(x_start + length / 2, 0, 0) * tube
-
-
 TAIL_TAPER = 0.6   # stabiliser taper ratio (typical 0.4-0.7: lower root bending +
                    # elliptic-ish loading, while staying above tip-stall-prone low taper)
 
@@ -540,19 +403,12 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     if getattr(inp, "landing_gear", False):
         gm, gl = _landing_gear(lay)
         parts["gear_mount"], parts["gear_leg"] = gm, gl
-    # Load-DERIVED joint sizing (pin diameter/engagement, spar socket) from the wing-
-    # root loads, so the bores are sized by formula, not picked. Never fatal to the build.
-    try:
-        from .joint_sizing import wing_joint_sizing
-        js = wing_joint_sizing(dv, inp, res)
-    except Exception:
-        js = None
     sc = inp.wing_spar_channel
     if inp.n_wings == 1:
-        wing = _wing(dv, dv.wing_area_m2, 0.0, spar_channel=sc, lay=lay, js=js)
-        # The central bay is intentionally absent: each left/right panel slides
-        # into the fuselage sockets over the carbon spar and rear alignment pin.
-        wing = _remove_wing_center(wing, dv, lay)
+        # CLEAN aerodynamic shape: one continuous wing through the pod (the buried
+        # carbon spar is the only internal feature). No plug-in split, no mount lugs,
+        # no external bolt/pin hardware — the model shows the optimal OML, not joinery.
+        wing = _wing(dv, dv.wing_area_m2, 0.0, spar_channel=sc, lay=lay)
         boxes = _aileron_boxes(dv)                    # cut ailerons as movable parts
         try:
             parts["aileron_R"] = wing & boxes[0]
@@ -562,25 +418,17 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
             parts["wing"] = wing                      # keep wing whole if the cut fails
         if sc:
             parts["spar"] = _spar_rod(dv, dv.wing_area_m2, 0.0)   # carbon rod (separate)
-        # The old fairing was emitted as a floating, separate STEP body.  It is now
-        # part of the fuselage/root structure, along with the two M3 captive-nut
-        # lugs, so the CAD model communicates a real attachment rather than a
-        # decorative blob beside the wing.
-        fair = _wing_root_fairings(dv, lay)
-        lugs = _wing_mount_lugs(dv, dv.wing_area_m2, 0.0, lay)
-        fuselage = _fuselage_joinery_bores(fuselage, dv, dv.wing_area_m2, 0.0, lay, js)
-        parts["fuselage"] = _combine_connected(fuselage, fair, lugs)
+        fair = _wing_root_fairings(dv, lay)           # aero fillet only (no hardware)
+        parts["fuselage"] = _combine_connected(fuselage, fair)
     else:
         half_area = dv.wing_area_m2 / 2
         c_r = _trapezoid_chords(half_area, dv.span_m, dv.taper)[0] * MM
-        parts["wing_front"] = _wing(dv, half_area, 0.0, spar_channel=sc, lay=lay, js=js)
-        parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r, spar_channel=sc, lay=lay, js=js)
+        parts["wing_front"] = _wing(dv, half_area, 0.0, spar_channel=sc, lay=lay)
+        parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r, spar_channel=sc, lay=lay)
     tail = _tail(dv, inp, lay)
     if tail is not None:
-        # Tail boom is fused to the pod, not exported as a visually floating tube.
-        # It already overlaps the stabiliser root; this gives a continuous printed
-        # fuselage-to-tail load path in the STEP/STL model.
-        parts["fuselage"] = _combine_connected(parts["fuselage"], _tail_boom(lay))
+        # The tail boom is now part of the continuous fuselage loft (_fuselage), so
+        # there is no separate cone to fuse — the pod flows smoothly into the boom.
         e_box, r_box = _tail_control_boxes(lay)         # cut elevator + rudder
         try:
             parts["elevator"] = tail & e_box
