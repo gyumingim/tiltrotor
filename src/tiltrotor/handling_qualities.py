@@ -1,5 +1,10 @@
 """Handling-qualities (flying-qualities) grading — MIL-STD-1797A / MIL-F-8785C.
 
+SCOPE: this is the FIXED-WING standard and applies only to AIRPLANE-MODE CRUISE.
+The HOVER / low-speed (rotor-borne) regime — a tiltrotor's critical phase — is graded
+separately by the rotorcraft standard ADS-33E in ``ads33_hover.py`` (bandwidth /
+phase-delay). Use both: MIL-STD-1797A for cruise, ADS-33 for hover/conversion.
+
 `flightdynamics.flight_modes()` tells you the aircraft's natural modes (each
 mode's frequency and damping). This module GRADES those modes against the
 military flying-qualities standard: it computes the Control Anticipation

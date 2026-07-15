@@ -283,13 +283,23 @@ def main():
                 from tiltrotor.handling_qualities import handling_qualities
                 hq = handling_qualities(dv, inp, r)
                 if hq.get("available"):
-                    w(f"  handling qualities (MIL-STD-1797A): CAP {hq['CAP']:.1f}, "
+                    w(f"  handling qualities CRUISE (MIL-STD-1797A, fixed-wing): CAP {hq['CAP']:.1f}, "
                       f"short-period Level {hq['short_period']['level']}, overall Level {hq['level']}, "
                       f"flyable={hq['flyable']}")
                 else:
                     w("  handling qualities: skipped (no AVL/XFOIL for modes)")
             except Exception as e:
                 w(f"  handling qualities: skipped ({type(e).__name__})")
+            try:                                   # HOVER handling qualities (ADS-33E, rotorcraft)
+                from tiltrotor.ads33_hover import ads33_hover_handling
+                ah = ads33_hover_handling(dv, inp, r, category="general")
+                ax = ah["axes"]
+                w(f"  handling qualities HOVER (ADS-33E, rotorcraft): worst Level {ah['worst_level']} "
+                  f"(pitch/roll/yaw omega_BW {ax['pitch']['omega_BW_rad_s']:.1f} rad/s, "
+                  f"tau_p {ax['pitch']['tau_p_s']:.02f}s; yaw authority {ax['yaw']['alpha_max_rad_s2']:.0f} rad/s2) "
+                  f"[hover uses ADS-33, NOT the fixed-wing standard]")
+            except Exception as e:
+                w(f"  ADS-33 hover HQ: skipped ({type(e).__name__})")
             try:                                   # thermal (motor/ESC/battery)
                 from tiltrotor.thermal import thermal_analysis
                 th = thermal_analysis(dv, inp, r)
