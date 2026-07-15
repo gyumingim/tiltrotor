@@ -468,10 +468,11 @@ def export_step_bytes(compound: bd.Compound) -> bytes:
     return data
 
 
-def export_stl_bytes(compound: bd.Compound, tolerance: float = 0.02,
-                     angular_tolerance: float = 0.05) -> bytes:
-    """Finer default tessellation (0.02 mm / 0.05 rad) so curved surfaces come out
-    smooth rather than coarsely faceted."""
+def export_stl_bytes(compound: bd.Compound, tolerance: float = 0.008,
+                     angular_tolerance: float = 0.02) -> bytes:
+    """Fine tessellation (0.008 mm / 0.02 rad ~= 1.1 deg) so curved surfaces (round
+    booms, pod, spinners, blades) come out smooth in the STL and viewer rather than
+    faceted. The STEP export is exact B-rep and unaffected."""
     tmp = Path(__file__).with_name("_tmp_export.stl")
     bd.export_stl(compound, str(tmp), tolerance=tolerance,
                   angular_tolerance=angular_tolerance)
