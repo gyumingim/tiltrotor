@@ -337,9 +337,22 @@ v2512**로 돌파(16코어/63GB, GPU無).
       · 설계요약 go/no-go 6항목, 부품도면 조종면 힌지선, BOM 서보·스파, ArduPilot 서보매핑
       · **검증: 최적화 설계가 성립·구조SF1.58·균형·정적여유15%·호버여유·조종면 전부 PASS**
 
+### 나사급 소프트웨어 큐 (2026-07-19) — "전부 ㄱ" 승인, 순차 구현 중
+사용자 승인 플로우(HARNESS: Planner→승인→Generator→Evaluator)로 7항목 큐 진행:
+- **연속난류 Dryden PSD**(`turbulence.py`, b7ea10d): MIL-HDBK-1797 수직 Dryden, PSD 적분=σ_w²
+  검증(2%내), RMS 하중 σ_n 폐형=수치(<1e-4), 플런지 완화 0.445. moderate 3σ에서 n=4.8(한계 3.5
+  초과 — 정직한 스크린). 9테스트.
+- **CG/적재 엔벨로프**(`cg_envelope.py`): 적재상태 스윕(payload 투하/위치공차·배터리 공차,
+  배터리는 제작시 위치 동결), SM 밴드 [0.05,0.25] 채점. `layout._weight_balance` 컴포넌트
+  재사용(단일소스, layout에 components 노출 추가). **진짜 발견: payload(2kg 전방) 투하 시 CG
+  22mm 후방 → SM 0.0499로 안정성 바닥(0.05) 하향 돌파** — binding case, 상수조정으로 안 가림.
+  5테스트. generate에 CG envelope 라인 추가.
+- 진행중(에이전트): 피로수명 rainflow+Miner, Pitt-Peters 동적유입.
+- 대기: 다운워시/파운틴, 배터리-열-미션 결합, 모델형식 UQ(면적검증).
+
 ## 하고 있는 일
-- 소프트웨어 천장 로드맵 자율 구현(37%). 남은 상승폭: y+<1 전이메시+GCI, 좌굴/복합재 FEM,
-  FCS 튜닝, 다충실도 UQ, 고충실도 MACH-Aero/preCICE FSI, 표준화 V&V(AIAA S-141/NASA-STD-7009).
+- 나사급 소프트웨어 큐 구현(위). 시뮬-인정 기준 ~68%→~85% 목표.
+- 남은 상승폭: 고충실도 MACH-Aero/preCICE FSI, 형식 MMS 코드검증.
 
 ## 향후 과제 (범위 밖/후속)
 - 무게모델 실측 캘리브레이션(현재 보수적), 플라잉윙 config, 연성 공력-구조 최적화

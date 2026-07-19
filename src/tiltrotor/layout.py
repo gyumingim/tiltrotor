@@ -228,4 +228,14 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     cg_actual = (fixed_mx + m_batt * x_batt_c) / M
     np_mac = (tail.np_mac if tail else X_AC_WING)
     return {"cg_actual": cg_actual, "battery_x": x_batt_c, "ok": ok,
-            "sm_actual": np_mac - cg_actual / MAC}
+            "sm_actual": np_mac - cg_actual / MAC,
+            # component (mass_kg, x_mm) breakdown — consumed by cg_envelope.py to sweep
+            # loading states (payload on/off, position tolerances) with the battery FROZEN
+            # at its as-built position. Single source: same masses/arms as the trim solve.
+            "components": {
+                "wing": (m_wing, x_wing), "tail": (m_tail, x_tail),
+                "rotor_group": (m_rotor, x_rotor), "fuselage": (m_fus, x_fus),
+                "avionics": (m_av, x_av), "payload": (m_pay, x_pay),
+                "battery": (m_batt, x_batt_c),
+            },
+            "np_mac": np_mac, "fus_x_range": (fx0, fx1)}

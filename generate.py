@@ -137,6 +137,15 @@ def main():
         ws = weight_statement(dv, inp, r)
         w(f"  weight: empty {ws['empty_weight_fraction']*100:.0f}% / battery {ws['battery_fraction']*100:.0f}% / "
           f"payload {ws['payload_fraction']*100:.0f}% (BOM vs MTOW {ws['bom_vs_mtow_error_pct']:+.0f}%)")
+        try:                                   # CG / loading envelope (all loading states)
+            from tiltrotor.cg_envelope import cg_envelope
+            ce = cg_envelope(dv, inp, r)
+            lo_sm, hi_sm = ce["sm_range"]
+            w(f"  CG envelope: travel {ce['cg_travel_mm']:.0f}mm over loading states, "
+              f"SM {lo_sm:.2f}..{hi_sm:.2f} (band {ce['sm_band'][0]:.2f}-{ce['sm_band'][1]:.2f}), "
+              f"ok={ce['envelope_ok']} [binding: {ce['binding_case']}]")
+        except Exception as e:
+            w(f"  CG envelope: skipped ({type(e).__name__})")
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")
