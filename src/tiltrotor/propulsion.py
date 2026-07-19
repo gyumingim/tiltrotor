@@ -16,7 +16,12 @@ import math
 
 FIGURE_OF_MERIT = 0.65      # fallback small-rotor hover efficiency
 ETA_MOTOR = 0.85            # electrical -> shaft
-ETA_PROP_CRUISE = 0.75      # propulsive efficiency in forward flight
+ETA_PROP_CRUISE = 0.70      # propulsive efficiency in forward flight — EVIDENCE-CORRECTED
+#                             2026-07-19: UIUC J-sweep campaign (validation/validate_uiuc_jsweep.py,
+#                             Brandt&Selig data) measured PEAK eta 0.66-0.72 across six small APC
+#                             props at this Reynolds regime; the prior 0.75 exceeded every measured
+#                             peak. 0.70 = upper-middle of the measured band (best prop 0.716);
+#                             still assumes near-peak-J operation (stated optimism, now bounded).
 KAPPA_INDUCED = 1.15        # induced power factor (non-ideal wake)
 
 
