@@ -9,7 +9,7 @@
   우리 로터(R 0.28m C81 근사)+틸팅날개 References.in 처방 → 틸트각 스윕 → 코리도 CLmax손실·
   다운로드 교차검증. [Opus 에이전트 진행]
 - [ ] **A2. robin vs ROBIN 발표 데이터 정량 대조** — post 하중 추출→문헌값 표 대조(설치검증 종결).
-- [ ] **A3. 강건성 4/4**: Sobol 상호작용 조합(2차 지수) 확장 — 표 18 L4 "including combinations".
+- [x] **A3. 강건성 4/4** ✅(커밋됨): Sobol 상호작용 조합(2차 지수) 확장 — 표 18 L4 "including combinations".
   uq.py Saltelli 2차 활성화(calc_second_order) + 상위 상호작용쌍 보고. 순Python ~반나절.
 - [ ] **A4. 검증 4/4 잔여**: fem_shell(쉘 FEM) 해검증(메시 수렴+GCI), fsi 커플링 검증
   (에너지 보존/모멘트 일치 성질 테스트). MMS는 빔/CLT/훨적분/BEMT 완료.
