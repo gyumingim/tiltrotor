@@ -42,6 +42,10 @@ TRAM_FM = {0.04: 0.57, 0.06: 0.68, 0.08: 0.75, 0.10: 0.78,
            0.12: 0.79, 0.14: 0.79}                                       # helicopter mode
 JVX_FM = {0.0515: 0.619, 0.0673: 0.697, 0.0847: 0.766,
           0.1058: 0.790, 0.1239: 0.796, 0.1441: 0.796}                   # table-exact
+JVX60 = dict(R=3.81, sigma=0.1138, mtip=0.60, cd0=0.010)   # TM-89419 Fig.21a, Mtip 0.60
+JVX60_FM = {0.045: 0.575, 0.06: 0.665, 0.08: 0.735, 0.095: 0.775,
+            0.105: 0.785, 0.115: 0.795, 0.125: 0.795, 0.14: 0.81,
+            0.145: 0.815, 0.155: 0.805, 0.16: 0.80}          # figure-read +/-0.005-0.01
 
 PASS_BAND = 0.05   # abs FM: facility-to-facility 3.5% + digitization +/-0.03
 
@@ -79,8 +83,9 @@ def main() -> int:
     r2 = compare("XV-15 NFAC (Betzina 2002)", XV15, NFAC_FM)
     r3 = compare("TRAM DNW heli mode (Johnson 2000)", TRAM, TRAM_FM)
     r4 = compare("JVX 0.656-scale OARF (TP-20260001346, TABLE-EXACT)", JVX, JVX_FM)
-    total_in = r1["n_in"] + r2["n_in"] + r3["n_in"] + r4["n_in"]
-    total = r1["n"] + r2["n"] + r3["n"] + r4["n"]
+    r5 = compare("JVX Mtip=0.60 (TM-89419 Fig.21a)", JVX60, JVX60_FM)
+    total_in = r1["n_in"] + r2["n_in"] + r3["n_in"] + r4["n_in"] + r5["n_in"]
+    total = r1["n"] + r2["n"] + r3["n"] + r4["n"] + r5["n"]
     ok = total_in >= 0.8 * total          # >=80% of points inside the honest band
     print(f"\nTOTAL: {total_in}/{total} points within band -> "
           f"{'VALIDATES (curve-level, weak blind)' if ok else 'DOES NOT VALIDATE'}")
