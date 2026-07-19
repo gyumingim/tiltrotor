@@ -56,7 +56,8 @@ MMS, DUST, AGARD 445.6, p-box (RESEARCH_SOFTWARE_CEILING.md의 Top-10 참조).
 
 ## 5. 미확보 리드 (다음 마이닝 대상)
 
-- **NASA TM-89419** (JVX 0.658 + 날개 다운로드, 1987) — 미페치. 다운로드 분율 검증에도 유용.
+- ~~NASA TM-89419~~ ✅ 정독 완료(e66b17d) — D/T 1차 확인·기법간 계통차·JVX Mtip0.60 11점.
+  잔여: 부록 C 원시표(CCITT-fax 불가독), Felker&Light JAHS 1988(h/R 스윕, 페이월).
 - **NASA TM-86854** (복합재 XV-15 로터, Mtip 0.35-0.73) — 26MB 스캔 WebFetch 실패, poppler
   환경에서 재시도. https://ntrs.nasa.gov/api/citations/19870014976/downloads/19870014976.pdf
 - **TTR 수치부록 잔여 런 10개**(61-110, 헬리/비행기 팁속 쌍) — 형상검증용.
@@ -83,7 +84,7 @@ MMS, DUST, AGARD 445.6, p-box (RESEARCH_SOFTWARE_CEILING.md의 Top-10 참조).
 | docs/PIRT.md | 현상 랭킹 — 최우선 갭: 전환공력, 플러터값 |
 | docs/BLIND_HOLDOUT_PROTOCOL.md | 검증/보정 분리 절차 |
 | docs/PROVENANCE_AUDIT.md | 공식 출처 원장(임의→근거 교체 이력) |
-| validation/validate_hover_curve.py | 4데이터셋 27점 곡선 검증 |
+| validation/validate_hover_curve.py | 5데이터셋 38점 곡선 검증 — 31/38 VALIDATES |
 | src/tiltrotor/{turbulence,cg_envelope,battery_mission,fatigue,dynamic_inflow,model_form,download_model,ads33_hover,mfmc_uq,joint_sizing}.py | 이 세션 신규 모듈(각각 tests/test_*.py 짝) |
 
 ## 8. 신뢰성 스코어카드 (7009B, 시뮬-인정 기준)
