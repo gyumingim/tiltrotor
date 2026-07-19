@@ -149,9 +149,40 @@ def main():
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")
+        try:                                   # Pitt-Peters dynamic inflow (thrust-response lag)
+            from tiltrotor.dynamic_inflow import dynamic_inflow_hover
+            di = dynamic_inflow_hover(dv, inp, r)
+            w(f"  dynamic inflow (Pitt-Peters): tau_lambda {di['tau_lambda']*1000:.0f}ms vs "
+              f"spool {di['tau_spool']*1000:.0f}ms -> effective {di['tau_effective']*1000:.0f}ms "
+              f"(inflow matters={di['inflow_matters']})")
+        except Exception as e:
+            w(f"  dynamic inflow: skipped ({type(e).__name__})")
+        try:                                   # hover download w/ fountain (literature-grounded)
+            from tiltrotor.download_model import hover_download
+            hd = hover_download(dv, inp, r)
+            w(f"  hover download (Felker/Potsdam): {hd['download_fraction']*100:.1f}%T "
+              f"(direct {hd['download_direct']*100:.1f}% + fountain {hd['download_fountain']*100:.1f}%), "
+              f"extra thrust {hd.get('extra_thrust_N', 0):.1f}N")
+        except Exception as e:
+            w(f"  hover download: skipped ({type(e).__name__})")
         gs = gust.gust_summary(dv, inp, r)
         w(f"  gust: 9m/s vertical gust -> n={gs['pratt_n']:.1f}g (1-cosine sim {gs['sim_n']:.1f}g), "
           f"structure survives up to {gs['max_survivable_gust_ms']:.0f}m/s")
+        try:                                   # continuous turbulence (Dryden PSD) + fatigue life
+            from tiltrotor.turbulence import continuous_turbulence_loads
+            tb = continuous_turbulence_loads(dv, inp, r, severity="moderate")
+            w(f"  turbulence (Dryden, moderate): sigma_n {tb['sigma_n']:.2f}g "
+              f"(alleviated {tb['sigma_n_dynamic']:.2f}g), 3-sigma n {tb['n_design']:.1f} "
+              f"within limit={tb['within_limit']}")
+        except Exception as e:
+            w(f"  turbulence: skipped ({type(e).__name__})")
+        try:
+            from tiltrotor.fatigue import fatigue_life
+            fl = fatigue_life(dv, inp, r)
+            w(f"  fatigue (rainflow+Miner, PLA S-N): life {fl['life_hours']:.0f}h at moderate "
+              f"turbulence (damage/h {fl['damage_per_hour']:.1e}) — gust-fatigue-critical screen")
+        except Exception as e:
+            w(f"  fatigue: skipped ({type(e).__name__})")
         if BUDGET != "fast":                       # adjoint section opt (~30s); skip in fast
             try:
                 from tiltrotor import optimize_airfoil as oaf
@@ -203,6 +234,14 @@ def main():
                     w("  MFMC UQ: skipped (no xfoil.exe for the hi-fi level)")
             except Exception as e:
                 w(f"  MFMC UQ: skipped ({type(e).__name__})")
+            try:                                   # model-form (epistemic) uncertainty bands
+                from tiltrotor.model_form import model_form_uncertainty
+                mfu = model_form_uncertainty(dv, inp, r)
+                bands = ", ".join(f"{d} ±{b*100:.0f}%" for d, b in sorted(mfu["bands"].items()))
+                w(f"  model-form UQ (method-vs-method + XV-15 anchors): {bands} "
+                  f"[{mfu['n_evidence']} evidence rows; agreement=lower bound, not truth]")
+            except Exception as e:
+                w(f"  model-form UQ: skipped ({type(e).__name__})")
             try:                                   # reliability-based margins (Monte Carlo)
                 from tiltrotor.reliability import reliability_analysis
                 rl = reliability_analysis(dv, inp, n=256)
