@@ -209,6 +209,16 @@ def main():
         else:
             w("6-DOF modes: skipped (no XFOIL/AVL binaries)")
 
+        # NASA-STD-7009B credibility statement — attached to EVERY output per the
+        # standard's reporting requirements (docs/VV_CREDIBILITY.md scorecard).
+        w("-" * 60)
+        w("CREDIBILITY (NASA-STD-7009B, docs/VV_CREDIBILITY.md): CAS ~2.9/4.")
+        w("  Verified (MMS order 2.00 + analytic suite + GCI); validated Level 2 vs")
+        w("  representative systems (38-pt hover-FM campaign, table-exact JVX -0.9%);")
+        w("  parametric+model-form uncertainty quantified (MFMC 76x, flutter band 59%).")
+        w("  NOT validated on THIS never-flown vehicle: predictions carry quantified but")
+        w("  irreducible extrapolation uncertainty until physical test (7009B Table 9).")
+
         if BUDGET == "thorough":                   # high-fidelity verification layer
             w("-" * 60)
             w("HIGH-FIDELITY VERIFICATION (roadmap -> software ceiling):")
