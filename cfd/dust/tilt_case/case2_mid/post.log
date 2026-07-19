@@ -1,0 +1,25 @@
+
+>>>>>> DUST POSTPROCESSOR beginning >>>>>>
+
+
+Reading input parameters from file "dust_post.in"
+
+
+++++++++++ Analysis: 1 integral loads
+
+  Analysing the following components:
+   1) Wing
+
+++++++++++ Integral loads done
+
+
+++++++++++ Analysis: 2 integral loads
+
+  Analysing the following components:
+   1) Rotor
+
+++++++++++ Integral loads done
+
+
+<<<<<< DUST POSTPROCESSOR end       <<<<<<
+

@@ -1,0 +1,38 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Wing frame: fixed, aligned with global axes. Wing lies in x-y plane.
+! In hover the relevant force is DOWNLOAD: a DOWNWARD (-z) force from rotor wake.
+reference_tag = WingRef
+parent_tag = 0
+origin = (/0.0, 0.0, 0.0/)
+orientation = (/1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0/)
+multiple = F
+moving = F
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Rotor hub, NEAR-HOVER (nacelle tilt 90 deg) -> beta = 0 deg.
+! local z (thrust / rot_axis) = (0,0,1) = global +z (up). Disk horizontal, wake
+! washes DOWN onto the wing below/behind it. Ry(0) = identity.
+reference_tag = Hub
+parent_tag = 0
+origin = (/-0.36, 0.35, 0.0/)
+orientation = (/1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0/)
+multiple = T
+moving = F
+
+multiplicity = {
+  mult_type = rotor
+  n_blades = 2
+  rot_axis = (/0.0, 0.0, 1.0/)
+  rot_rate = 392.9
+  psi_0 = 0.0
+  hub_offset = 0.0
+
+  n_dofs = 1
+  dof = {
+    hinge_type = Pitch
+    hinge_offset = (/ 0.0 , 0.0 , 0.0 /)
+    Collective  =  8.0     ! deg
+    cyclic_ampl =  0.0     ! deg
+    cyclic_phas =  0.0     ! deg
+  }
+}

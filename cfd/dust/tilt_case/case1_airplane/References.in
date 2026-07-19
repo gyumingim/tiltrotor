@@ -1,0 +1,39 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Wing frame: fixed, aligned with global axes. Wing lies in x-y plane, lift +z.
+reference_tag = WingRef
+parent_tag = 0
+origin = (/0.0, 0.0, 0.0/)
+orientation = (/1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0/)
+multiple = F
+moving = F
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Rotor hub. Positioned 0.36 m AHEAD of the wing LE, 0.35 m outboard.
+! Nacelle tilt is a rotation about +y (Ry(beta)); rot_axis (local z) then points
+! along the thrust direction:  local z = (sin beta, 0, cos beta).
+!   AIRPLANE (nacelle tilt 0 deg)  -> beta = 90 deg -> thrust +x (this case).
+! Ry(90) = (/ 0,0,1, 0,1,0, -1,0,0 /)
+reference_tag = Hub
+parent_tag = 0
+origin = (/-0.36, 0.35, 0.0/)
+orientation = (/0.0,0.0,1.0, 0.0,1.0,0.0, -1.0,0.0,0.0/)
+multiple = T
+moving = F
+
+multiplicity = {
+  mult_type = rotor
+  n_blades = 2
+  rot_axis = (/0.0, 0.0, 1.0/)
+  rot_rate = 392.9
+  psi_0 = 0.0
+  hub_offset = 0.0
+
+  n_dofs = 1
+  dof = {
+    hinge_type = Pitch
+    hinge_offset = (/ 0.0 , 0.0 , 0.0 /)
+    Collective  =  8.0     ! deg
+    cyclic_ampl =  0.0     ! deg
+    cyclic_phas =  0.0     ! deg
+  }
+}

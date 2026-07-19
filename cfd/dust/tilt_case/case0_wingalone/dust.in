@@ -1,0 +1,38 @@
+basename       = ./Output/case0
+
+! free-stream: AIRPLANE mode, 20 m/s forward -----------
+u_inf   = (/ 20.0 , 0.0 , 0.0 /)
+
+! Time ---------------------------------
+! rotor 392.9 rad/s -> 1 rev = 0.01599 s. dt = 6.5e-4 s ~ 14.6 deg/step.
+! tend = 0.052 s ~ 3.25 revolutions.
+tstart = 0.0
+tend   = 0.052
+dt     = 0.00065
+dt_out = 0.00065
+output_start = T
+
+! geometry -----------------------------
+geometry_file = geo_input.h5
+
+! restart ------------------------------
+restart_from_file = F
+reset_time = F
+
+! reference frames ---------------------
+reference_file = ./References.in
+
+! Model parameters ---------------------
+vortex_rad = 0.03
+fmm = F
+vortstretch = F
+diffusion = F
+penetration_avoidance = T
+
+! wake parameters ----------------------
+n_wake_panels = 2
+n_wake_particles = 2000000
+
+! lifting lines solver -----------------
+ll_tol = 1.0e-4
+ll_damp = 5.0

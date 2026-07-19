@@ -1,0 +1,13 @@
+data_basename = ./Output/case0
+basename      = ./Postpro/case0
+analysis = {
+  type = integral_loads
+  name = loads_wing
+  start_res = 56
+  end_res   = 80
+  step_res  = 1
+  format    = dat
+  average   = T
+  component = Wing
+  reference_tag = 0
+}

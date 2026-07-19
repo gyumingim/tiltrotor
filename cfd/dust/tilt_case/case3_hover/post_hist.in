@@ -1,0 +1,24 @@
+data_basename = ./Output/case3
+basename      = ./Postpro/hist
+analysis = {
+  type = integral_loads
+  name = wing_hist
+  start_res = 1
+  end_res   = 81
+  step_res  = 1
+  format    = dat
+  average   = F
+  component = Wing
+  reference_tag = 0
+}
+analysis = {
+  type = integral_loads
+  name = rotor_hist
+  start_res = 1
+  end_res   = 81
+  step_res  = 1
+  format    = dat
+  average   = F
+  component = Rotor
+  reference_tag = 0
+}

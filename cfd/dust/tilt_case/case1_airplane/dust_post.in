@@ -1,0 +1,29 @@
+data_basename = ./Output/case1
+basename      = ./Postpro/case1
+
+! Wing integral loads, averaged over the LAST revolution (steps 56..80),
+! in the GLOBAL frame (reference_tag = 0). Fz = lift.
+analysis = {
+  type = integral_loads
+  name = loads_wing
+  start_res = 56
+  end_res   = 80
+  step_res  = 1
+  format    = dat
+  average   = T
+  component = Wing
+  reference_tag = 0
+}
+
+! Rotor integral loads, averaged over the last revolution. Fx = thrust (airplane).
+analysis = {
+  type = integral_loads
+  name = loads_rotor
+  start_res = 56
+  end_res   = 80
+  step_res  = 1
+  format    = dat
+  average   = T
+  component = Rotor
+  reference_tag = 0
+}

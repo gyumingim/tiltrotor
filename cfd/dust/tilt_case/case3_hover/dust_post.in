@@ -1,0 +1,30 @@
+data_basename = ./Output/case3
+basename      = ./Postpro/case3
+
+! Wing integral loads, averaged over the last revolution, GLOBAL frame.
+! Fz < 0  => DOWNLOAD (rotor wake pressing the wing down).
+analysis = {
+  type = integral_loads
+  name = loads_wing
+  start_res = 56
+  end_res   = 80
+  step_res  = 1
+  format    = dat
+  average   = T
+  component = Wing
+  reference_tag = 0
+}
+
+! Rotor integral loads, averaged over the last revolution. Fz = thrust (up).
+! download fraction = |wing Fz| / rotor Fz.
+analysis = {
+  type = integral_loads
+  name = loads_rotor
+  start_res = 56
+  end_res   = 80
+  step_res  = 1
+  format    = dat
+  average   = T
+  component = Rotor
+  reference_tag = 0
+}
