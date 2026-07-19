@@ -226,6 +226,14 @@ def main():
                   f"(usable {pr['usable_energy_full_batt_Wh']:.0f}Wh full batt)")
             except Exception as e:
                 w(f"  payload-range: skipped ({type(e).__name__})")
+            try:                                   # mission-coupled battery electro-thermal
+                from tiltrotor.battery_mission import battery_mission
+                bm = battery_mission(dv, inp, r, isr_payload_W=40.0)
+                w(f"  battery over mission: peak {bm['peak_T_batt_C']:.0f}C, min {bm['min_v_cell_V']:.2f}V/cell, "
+                  f"max {bm['max_c_rate']:.0f}C-rate, ok={bm['battery_mission_ok']} "
+                  f"[binding: {bm['binding_segment']} — low-SOC sag raises late-hover current]")
+            except Exception as e:
+                w(f"  battery over mission: skipped ({type(e).__name__})")
             try:                                   # power-loss survivability (HV diagram + glide)
                 from tiltrotor.survivability import power_loss_survivability
                 sv = power_loss_survivability(dv, inp, r)
