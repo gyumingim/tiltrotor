@@ -45,6 +45,40 @@ class FEMResult:
     tip_ratio: float         # FEM / analytical tip deflection (>1: taper is softer)
 
 
+def solve_cantilever_beam(EI_at, q_at, length: float, n_elem: int):
+    """Core Hermitian-cubic cantilever solver: (EI(y), q(y), L, n) -> (dof vector, Le).
+
+    Extracted so the SAME assembly/solve path serves both the wing cross-check
+    (fem_beam) and the MMS code-verification suite (tests/test_mms_beam.py) — the
+    verification then exercises the production code, not a copy. EI and q are
+    sampled at element midpoints (element-wise constant), consistent nodal loads;
+    dof layout [w0, th0, w1, th1, ...], node 0 clamped."""
+    n_node = n_elem + 1
+    ndof = 2 * n_node
+    Le = length / n_elem
+    K = np.zeros((ndof, ndof))
+    F = np.zeros(ndof)
+    for e in range(n_elem):
+        ymid = e * Le + Le / 2
+        EI = EI_at(ymid)
+        L = Le
+        ke = EI / L ** 3 * np.array([
+            [12,     6 * L,    -12,     6 * L],
+            [6 * L,  4 * L * L, -6 * L, 2 * L * L],
+            [-12,   -6 * L,     12,    -6 * L],
+            [6 * L,  2 * L * L, -6 * L, 4 * L * L],
+        ])
+        q = q_at(ymid)
+        fe = np.array([q * L / 2, q * L * L / 12, q * L / 2, -q * L * L / 12])
+        idx = [2 * e, 2 * e + 1, 2 * e + 2, 2 * e + 3]
+        K[np.ix_(idx, idx)] += ke
+        F[idx] += fe
+    free = list(range(2, ndof))                       # cantilever: node 0 w=theta=0
+    d = np.zeros(ndof)
+    d[free] = np.linalg.solve(K[np.ix_(free, free)], F[free])
+    return d, Le
+
+
 def fem_beam(dv: DesignVars, inp: DesignInputs, res: Result,
              load_factor: float = 3.5, n_elem: int = 24) -> FEMResult:
     mat = inp.material
@@ -73,30 +107,8 @@ def fem_beam(dv: DesignVars, inp: DesignInputs, res: Result,
         r = min(1.0, y / half)
         return q0 * math.sqrt(max(0.0, 1 - r * r))
 
+    d, Le = solve_cantilever_beam(EI_at, q_at, half, n_elem)
     n_node = n_elem + 1
-    ndof = 2 * n_node
-    Le = half / n_elem
-    K = np.zeros((ndof, ndof))
-    F = np.zeros(ndof)
-    for e in range(n_elem):
-        ymid = e * Le + Le / 2
-        EI = EI_at(ymid)
-        L = Le
-        ke = EI / L ** 3 * np.array([
-            [12,     6 * L,    -12,     6 * L],
-            [6 * L,  4 * L * L, -6 * L, 2 * L * L],
-            [-12,   -6 * L,     12,    -6 * L],
-            [6 * L,  2 * L * L, -6 * L, 4 * L * L],
-        ])
-        q = q_at(ymid)
-        fe = np.array([q * L / 2, q * L * L / 12, q * L / 2, -q * L * L / 12])
-        idx = [2 * e, 2 * e + 1, 2 * e + 2, 2 * e + 3]
-        K[np.ix_(idx, idx)] += ke
-        F[idx] += fe
-
-    free = list(range(2, ndof))                       # cantilever: node 0 w=theta=0
-    d = np.zeros(ndof)
-    d[free] = np.linalg.solve(K[np.ix_(free, free)], F[free])
     tip_defl = d[2 * (n_node - 1)]                     # w at tip node (m)
 
     # root bending moment = EI * curvature at the fixed end (element 0, xi=0)
