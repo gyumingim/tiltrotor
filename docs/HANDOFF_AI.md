@@ -58,9 +58,14 @@ MMS, DUST, AGARD 445.6, p-box (RESEARCH_SOFTWARE_CEILING.md의 Top-10 참조).
 
 - ~~NASA TM-89419~~ ✅ 정독 완료(e66b17d) — D/T 1차 확인·기법간 계통차·JVX Mtip0.60 11점.
   잔여: 부록 C 원시표(CCITT-fax 불가독), Felker&Light JAHS 1988(h/R 스윕, 페이월).
-- **NASA TM-86854** (복합재 XV-15 로터, Mtip 0.35-0.73) — 26MB 스캔 WebFetch 실패, poppler
-  환경에서 재시도. https://ntrs.nasa.gov/api/citations/19870014976/downloads/19870014976.pdf
-- **TTR 수치부록 잔여 런 10개**(61-110, 헬리/비행기 팁속 쌍) — 형상검증용.
+- ~~NASA TM-86854~~ ✅ 완료(2026-07-19) — curl 직접 다운로드 성공(WebFetch 26MB 한도 우회),
+  Appendix A는 PyMuPDF 300dpi 렌더로 완전 legible(스캔인데 텍스트 아님에도 판독 성공).
+  Table1 형상(σ=0.103,R=7.62m 텍스트네이티브) + Run41 pt29-43 Mtip스윕(0.35-0.67, 표-정확
+  FM,C) + Run31/44 앵커(Mtip0.68/0.73) 전사 완료 → docs/DATA_MINING_TM86854_ATB.md.
+  잔여: Run33/36/37/40/45/50 중간 채움, Appendix B(wake rake, p166-359) 미터치.
+- ~~TTR 수치부록 잔여 런 11개~~ ✅ 완료(2026-07-19) — 61,62,63,78,99,101,102H/A,103,110H/A
+  전부 표-정확 전사(텍스트 네이티브 PDF). 102/110 H↔A 쌍으로 Vtip²∝Thrust 정합 확인.
+  → docs/DATA_MINING_PROPS_UIUC_TTR.md 섹션C.
 - ADS-33 경계 확정: CONDUIT 스펙(`BnwPiHo`류) 벡터 리스트 입수 시 ads33_hover.py의
   ADS33_BOUNDARIES 교체(현재 편집가능+신뢰도 라벨).
 
