@@ -211,9 +211,13 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     x_rotor = sum(x for x, _ in rotors) / len(rotors)   # motor group centroid
     x_wing = 0.42 * MAC                                 # wing structural CG aft of LE
     x_fus = x_av = x_target                             # pod centred on 1/4 chord
-    # heavy payload sits near the CG (standard W&B practice); the battery trims.
-    # a slung load is hung directly at the CG so it doesn't upset pitch trim.
-    x_pay = x_target if inp.mission.payload_external else x_target - 0.08 * fus_len
+    # DROPPABLE / variable payload goes AT the CG — the standard stores practice
+    # (external ordnance hangs at the CG for exactly this reason): at up to ~46% of
+    # MTOW, ANY offset makes releasing it swing the CG outside the stability band.
+    # (The old -0.08*fus_len forward offset made the optimized design statically
+    # UNSTABLE after payload drop, SM -0.13 — caught by cg_envelope.) The battery
+    # then trims only the small residual imbalance.
+    x_pay = x_target
     x_tail = tail_x_ac if tail else x_target
 
     fixed_m = m_wing + m_tail + m_rotor + m_fus + m_av + m_pay

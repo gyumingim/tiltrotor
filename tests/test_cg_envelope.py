@@ -36,11 +36,9 @@ def test_nominal_matches_layout_single_source():
 
 def test_case_directions_physical():
     """Each loading perturbation must move the CG in the physically-correct direction:
-    dropping a FORWARD payload -> CG aft; payload packed fwd/aft -> CG fwd/aft;
-    battery fwd/aft -> CG fwd/aft."""
+    payload packed fwd/aft -> CG fwd/aft; battery fwd/aft -> CG fwd/aft."""
     e, _ = _env()
     c = e["cases"]
-    assert c["payload_absent"]["cg_mm"] > c["nominal"]["cg_mm"]   # fwd mass removed -> aft
     assert c["payload_fwd"]["cg_mm"] < c["nominal"]["cg_mm"]
     assert c["payload_aft"]["cg_mm"] > c["nominal"]["cg_mm"]
     assert c["battery_fwd"]["cg_mm"] < c["nominal"]["cg_mm"]
@@ -62,16 +60,17 @@ def test_limits_and_travel_consistent():
         assert math.isfinite(c["cg_mm"]) and math.isfinite(c["static_margin"])
 
 
-def test_payload_drop_is_the_binding_case():
-    """REAL FINDING (do not paper over): dropping the 2 kg forward payload moves the
-    CG ~22 mm aft to the stability floor — payload_absent is the binding loading
-    state for this design, sitting at/just-under SM_MIN. The envelope must flag it
-    as binding and grade it honestly (marginal, not comfortably ok)."""
+def test_payload_drop_no_longer_destabilizes():
+    """REGRESSION GUARD for the fixed defect: with the old forward payload station
+    (-0.08*fus_len) the optimized design went statically UNSTABLE after payload drop
+    (SM -0.13). The root fix places droppable payload AT the CG (standard stores
+    practice), so dropping it must now barely move the CG and stay inside the band."""
     e, _ = _env()
-    assert e["binding_case"] == "payload_absent"
-    sm = e["cases"]["payload_absent"]["static_margin"]
-    assert sm < SM_MIN + 0.01          # at or hairline-below the floor (marginal)
-    assert e["cg_travel_mm"] > 15.0    # the drop is a large, real excursion
+    nom = e["cases"]["nominal"]["static_margin"]
+    absent = e["cases"]["payload_absent"]["static_margin"]
+    assert abs(absent - nom) < 0.03            # drop shifts SM only marginally
+    assert absent >= SM_MIN - 1e-9             # never below the stability floor
+    assert e["envelope_ok"]                    # the whole envelope now clears
 
 
 def test_sm_band_sane():
