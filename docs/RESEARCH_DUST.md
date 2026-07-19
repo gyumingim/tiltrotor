@@ -21,9 +21,9 @@
 
 ## 실행 계획 (진행 중)
 
-1. ✅ `cfd/dust/Dockerfile` 작성(Ubuntu 22.04 + apt 의존성 + 0.8.2-b 클론 + CMake) — 빌드 백그라운드.
-2. 스모크: `examples/simple_wings` (dust_pre→dust→dust_post 완주 확인)
-3. 검증: `examples/robin` — ROBIN 발표 데이터와 대조(설치 검증)
+1. ✅ `cfd/dust/Dockerfile` — **이미지 빌드 성공**(dust:0.8.2b; Docker Desktop 데몬 기동 필요했음).
+2. ✅ 스모크 `simple_wings`: **PRE/SOLVE/POST 전부 OK**, h5 결과+하중 .dat 생성 — 파이프라인 관통.
+3. 🔄 검증 `examples/robin`(ROBIN 로터+동체, 비정상) 실행 중 — 발표 데이터 대조 예정.
 4. 본게임: 우리 기체 로터+틸팅날개 케이스(References.in 처방 틸트 스케줄) → 전환 코리도
    CLmax손실/다운로드 교차검증
 
