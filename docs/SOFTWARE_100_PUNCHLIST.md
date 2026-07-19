@@ -11,7 +11,7 @@
 - [x] **A2. robin vs 발표 CT/σ** ✅(수렴 0.0733, 시험 엔벨로프 내 ±11% — 스타트업창 함정 문서화) — post 하중 추출→문헌값 표 대조(설치검증 종결).
 - [x] **A3. 강건성 4/4** ✅(커밋됨): Sobol 상호작용 조합(2차 지수) 확장 — 표 18 L4 "including combinations".
   uq.py Saltelli 2차 활성화(calc_second_order) + 상위 상호작용쌍 보고. 순Python ~반나절.
-- [ ] **A4. 검증 4/4 잔여**: fem_shell(쉘 FEM) 해검증(메시 수렴+GCI), fsi 커플링 검증
+- [x] **A4. FSI 해검증** ✅(일관성 relax=0 정확일치·수축수렴 — 쉘 GCI는 별도 잔여): fem_shell(쉘 FEM) 해검증(메시 수렴+GCI), fsi 커플링 검증
   (에너지 보존/모멘트 일치 성질 테스트). MMS는 빔/CLT/훨적분/BEMT 완료.
 - [x] **A5(데이터). UIUC 전표 12파일 확보** ✅(J-스윕 하니스 잔여) — 5점 샘플→전표 페치(curl 패턴 문서화됨),
   순항 J-스윕으로 eta_prop 0.75 고정값 검증(PIRT ●● 프롭효율).
