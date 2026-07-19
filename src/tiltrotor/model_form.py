@@ -39,7 +39,12 @@ MODEL_FORM_FLOOR = 0.02   # no discipline claims better than 2% absolute model f
 # External validation anchors (relative errors from docs/VALIDATION_XV15.md — cited
 # published-vs-tool comparisons, kept as data, not recomputed here).
 XV15_ANCHORS = {
-    "rotor_hover_FM": 0.03,       # hover figure of merit within 2-3% of XV-15 data
+    "rotor_hover_FM": 0.06,       # WIDENED by curve-level validation (validate_hover_curve.py):
+    #                               single-point check gave 2-3%, but the full FM-vs-CT/sigma
+    #                               sweep vs XV-15 NFAC shows a systematic +0.06 optimistic
+    #                               bias (and no stall rolloff at high CT/sigma). TRAM 1/4-scale
+    #                               (closest to our size) agrees to 0.03. Band = full-scale
+    #                               worst case, per the holdout protocol (no constant tuning).
     "disk_loading": 0.015,        # disk loading ~1.5%
 }
 
