@@ -25,6 +25,13 @@ def _cruise_rotor_count(inp) -> int:
     return inp.n_rotors - _n_stopped_rotors(inp)
 
 
+# ADJUDICATED 2026-07-19 (control_allocation.py audit): the margins below are
+# THRUST-only. Rank analysis shows one-out hover attitude trim exists but sits ON
+# the actuator boundary (diagonal rotor 0, survivors exactly at T_max), and YAW is
+# uncontrollable (unavoidable ~2.4-3.4 N*m spin moment, ~2.8 rad/s^2 spin-up).
+# "survivable" is therefore defensible ONLY as the wing-borne ESCAPE, whose
+# feasibility while spinning/drifting is an UNTESTED assumption. See
+# control_allocation.one_rotor_out_allocation for the honest breakdown.
 def motor_out_analysis(dv, inp, res) -> dict:
     n = inp.n_rotors
     W = res.mtow_kg * G

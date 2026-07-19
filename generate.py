@@ -123,6 +123,16 @@ def main():
         w(f"  failure: 1-motor-out hover margin {fmo['hover_motor_out_margin']:.2f} "
           f"(recovery: {fmo['hover_recovery']}), OEI cruise {fmo['oei_cruise_margin']:.0f}x, "
           f"survivable={fmo['single_motor_survivable']}")
+        try:                                   # one-rotor-out CONTROL ALLOCATION (honest hover verdict)
+            from tiltrotor.control_allocation import motor_out_allocation
+            ca = motor_out_allocation(dv, inp, r, lay)
+            w(f"  1-motor-out allocation: all-motors rank(B)={ca['rank_all_motors']}/4 "
+              f"-> 1-out hover controllable={ca['hover_controllable_one_out']} "
+              f"(attitude holdable={ca['attitude_holdable_one_out']}, unavoidable yaw "
+              f"{ca['unavoidable_yaw_moment_Nm']:.2f}Nm -> {ca['yaw_accel_rad_s2']:.1f}rad/s2 spin-up) "
+              f"[quad loses yaw on 3 rotors; 'survivable' = wing-borne ESCAPE, not hover]")
+        except Exception as e:
+            w(f"  1-motor-out allocation: skipped ({type(e).__name__})")
         from tiltrotor.electrical import electrical_spec
         es = electrical_spec(dv, inp, r)
         w(f"  electrical: {es['cells_S']}S {es['pack_voltage_V']:.0f}V, peak {es['peak_current_A']:.0f}A "

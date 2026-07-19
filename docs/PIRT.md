@@ -55,7 +55,7 @@
 | 전환 동역학 | flight.simulate_transition (시간이력) | H | M | ●● | 추력/자세 스케줄 단순화 — 전환 HQ 미채점 |
 | 돌풍 응답 | Pratt 이산 + Dryden 연속 PSD | H | H | ● | PSD=σ² 검증. moderate 3σ 초과는 정직 플래그 |
 | 액추에이터/센서 지연 | ADS-33 모델에만 lumped (τ_d 0.02) | M | L | ●● | FCS 마진에 서보 동역학 미반영 |
-| 1로터 소실 제어 | motor_out (호버 마진 1.5) | H | M | ●● | 트림 여유는 계산, 제어할당 재구성은 미모델 |
+| 1로터 소실 제어 | motor_out + **control_allocation rank 감사** | H | M | ●● | **발견: '마진 1.5'는 추력만** — 실제 1-out 트림은 액추에이터 경계(생존 2로터=T_max, 마진 0), 요 불가(스핀 2.4-3.4N·m). survivable은 wing-borne 탈출로만 성립(스핀 중 탈출은 미검증 가정 명시) |
 
 ## 5. 추진·에너지 (Propulsion & Energy)
 
