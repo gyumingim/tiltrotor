@@ -46,6 +46,9 @@ XV15_ANCHORS = {
     #                               (closest to our size) agrees to 0.03. Band = full-scale
     #                               worst case, per the holdout protocol (no constant tuning).
     "disk_loading": 0.015,        # disk loading ~1.5%
+    "prop_cruise_eta": 0.10,      # UIUC J-sweep campaign (validate_uiuc_jsweep.py): measured
+    #                               peak eta 0.66-0.72 vs the assumed 0.75 -> ~10% band on
+    #                               cruise propulsive efficiency (evidence-widened, not tuned)
 }
 
 
