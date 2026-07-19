@@ -224,12 +224,24 @@ def main():
             w("HIGH-FIDELITY VERIFICATION (roadmap -> software ceiling):")
             try:                                   # V&V/UQ: SALib Sobol + distributions
                 from tiltrotor.uq import uncertainty_analysis
-                uq = uncertainty_analysis(dv, inp, n_base=16)
+                # n_base=64 (~10s): second-order S2 is noisy at small N, so use enough
+                # samples to trust the interaction verdict (NASA-STD-7009B Robustness
+                # Table 18 Level 4: sensitivities "including combinations").
+                uq = uncertainty_analysis(dv, inp, n_base=64, second_order=True)
                 m = uq["MTOW_kg"]
                 dom = max(uq["MTOW_sobol_total"].items(), key=lambda kv: kv[1])
+                ia = uq["MTOW_interactions"]
+                ranked = ia["ranked_pairs"]
+                if ranked:
+                    top = ranked[0]
+                    inter = (f"top interaction: {top['pair'][0]} x {top['pair'][1]} "
+                             f"S2={top['S2']:.2f}+/-{top['S2_conf']:.2f}")
+                else:
+                    gap = ia["additivity"]["total_interaction"]
+                    inter = f"no resolved interactions (additive model, ST-S1={gap:+.2f})"
                 w(f"  UQ (SALib): MTOW {m['mean']:.2f}+/-{m['std']:.2f}kg "
                   f"(P5-P95 {m['p5']:.2f}-{m['p95']:.2f}), dominated by {dom[0]} "
-                  f"(Sobol {dom[1]:.0%})")
+                  f"(Sobol {dom[1]:.0%}); {inter}")
             except Exception as e:
                 w(f"  UQ: skipped ({type(e).__name__})")
             try:                                   # multi-fidelity UQ (MFMC): NeuralFoil<->XFOIL
