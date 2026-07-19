@@ -5,7 +5,7 @@ Compares the tool's assumed cruise propulsive efficiency ETA_PROP_CRUISE = 0.75
 at this vehicle's Reynolds regime (UIUC Propeller DB, Brandt & Selig AIAA 2011-1255;
 files fetched raw in validation/data/uiuc/).
 
-FINDING (2026-07-19): measured PEAK eta = 0.66-0.72 across all six props — the
+FINDING (2026-07-19): measured PEAK eta = 0.66-0.72 across all six props -- the
 tool's 0.75 exceeds every measured peak, i.e. cruise power is ~5-12% optimistic
 even before off-peak operation. Recorded per the holdout protocol: the assumed
 constant is NOT silently retuned here (that is a design-input decision affecting
@@ -37,7 +37,7 @@ def main() -> int:
     print(f"\n{n} props; ALL measured peaks < {ETA_TOOL} -> tool cruise power is "
           f"~{(ETA_TOOL/worst-1)*100:.0f}% optimistic at worst (peak-to-peak).")
     print("RECOMMENDATION: lower ETA_PROP_CRUISE toward ~0.68-0.70 (or model eta(J))"
-          " — a design-input decision, deliberately NOT auto-applied here.")
+          " -- a design-input decision, deliberately NOT auto-applied here.")
     return 0
 
 if __name__ == "__main__":
