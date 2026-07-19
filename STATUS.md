@@ -347,12 +347,21 @@ v2512**로 돌파(16코어/63GB, GPU無).
   재사용(단일소스, layout에 components 노출 추가). **진짜 발견: payload(2kg 전방) 투하 시 CG
   22mm 후방 → SM 0.0499로 안정성 바닥(0.05) 하향 돌파** — binding case, 상수조정으로 안 가림.
   5테스트. generate에 CG envelope 라인 추가.
-- 진행중(에이전트): 피로수명 rainflow+Miner, Pitt-Peters 동적유입.
-- 대기: 다운워시/파운틴, 배터리-열-미션 결합, 모델형식 UQ(면적검증).
+- **배터리-미션 결합**(`battery_mission.py`, 49394cb): 세그먼트별 2차 전압강하+0-D 열 적분.
+  **발견: 착륙호버(저SOC) 전류 +20%**(37.9→45.6A, 같은 935W) — 정전압 모델이 못 보는 바인딩.
+- **피로수명**(`fatigue.py`, bd0248e): ASTM E1049 rainflow(레퍼런스 벡터 재현), Ezeh&Susmel
+  2018 PLA S-N(k=5.5, as-printed), Goodman+Miner. 돌풍-피로임계 ~183h(대진폭 빈 지배).
+- **Pitt-Peters 동적유입**(`dynamic_inflow.py`, 7428a81): 행렬방정식 유도 tau=4R/(3pi v_h),
+  M11 문헌 분기 양쪽 명시. tau=23ms vs spool 100ms → 유입 부차적(정직한 음성결과).
+- **모델형식 UQ**(`model_form.py`, 7428a81): 방법간 불일치+XV-15 앵커 분야별 밴드.
+  **발견: 플러터 전형단면 68 vs 모달 p-k 125 m/s = 공탄성 모델형식 59%**(판정은 강건, 값은 모델의존).
+- **다운워시/파운틴**(`download_model.py`): Felker&Light 1988·McVeigh V-22·Potsdam 2002 근거,
+  q_wake=T/A 유도, CD 0.65 clean/0.50 flap, 파운틴 +3%T(centerline 검출). **XV-15 앵커 11.4%
+  ∈ 10-15% 밴드**, 레퍼런스 쿼드 2.5%(날개가 후류 밖 — 형상 이점 정량화). 하위호환 불변.
 
 ## 하고 있는 일
-- 나사급 소프트웨어 큐 구현(위). 시뮬-인정 기준 ~68%→~85% 목표.
-- 남은 상승폭: 고충실도 MACH-Aero/preCICE FSI, 형식 MMS 코드검증.
+- 나사급 큐 7/7 완료. 새 테스트 43개 전부 통과. 시뮬-인정 기준 ~68%→~80% 부근.
+- 남은 상승폭: 고충실도 MACH-Aero/preCICE FSI, 형식 MMS 코드검증, ADS-33 경계 CONDUIT 확정.
 
 ## 향후 과제 (범위 밖/후속)
 - 무게모델 실측 캘리브레이션(현재 보수적), 플라잉윙 config, 연성 공력-구조 최적화

@@ -63,21 +63,31 @@ def cruise_power_W(drag_N: float, speed_ms: float) -> float:
 DOWNLOAD_CD = 0.5   # wing-in-downwash drag coefficient (partial, not full bluff)
 
 
-def _wing_wake_overlap(dv, inp):
+def _wing_wake_overlap(dv, inp, rotors=None, fountain_band=None):
     """Shared geometry: the wing planform area under the rotor disks in the hover
     (90 deg-tilt) orientation, by grid integration. Returns (s_overlap, s_wing,
-    s_disk) in m^2. Single source for both the hover download penalty and the
-    conversion-corridor CLmax knockdown, so they stay geometrically consistent.
-    """
+    s_disk) in m^2. Single source for the hover download penalty, the
+    conversion-corridor CLmax knockdown AND the higher-fidelity download_model, so
+    they stay geometrically consistent.
+
+    ``rotors`` overrides the default quad layout with an explicit [(x, y), ...]
+    hub list (used by download_model's XV-15 side-by-side-tip anchor). When
+    ``fountain_band`` (fraction of the semispan) is given, ALSO returns
+    ``(s_fountain, s_band)``: s_band is the wing area inside the centreline band
+    |y| < fountain_band*b2, and s_fountain is the part of that band whose
+    chordwise station is flanked by an immersing disk on BOTH the +y and -y side
+    -- the footprint of the side-by-side-rotor fountain where the two inward wall
+    jets meet at the symmetry plane (see download_model)."""
     import numpy as np
-    from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
-                         fuselage_dims_m, rotor_positions_m)
     R, b2 = dv.rotor_radius_m, dv.span_m / 2
     Cr, Ct = _root_tip_chords(dv)
     sx = b2 * np.tan(np.radians(dv.sweep_deg))
-    v = (inp.mission.payload_kg / PAYLOAD_DENSITY + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
-    _, fus_w, _ = fuselage_dims_m(v)                     # shared fuselage sizing
-    rotors = rotor_positions_m(dv, fus_w)                # shared quad layout (no 4-hardcode)
+    if rotors is None:
+        from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
+                             fuselage_dims_m, rotor_positions_m)
+        v = (inp.mission.payload_kg / PAYLOAD_DENSITY + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
+        _, fus_w, _ = fuselage_dims_m(v)                 # shared fuselage sizing
+        rotors = rotor_positions_m(dv, fus_w)            # shared quad layout (no 4-hardcode)
     xr = [x for x, _ in rotors]
 
     nx, ny = 80, 140
@@ -88,13 +98,27 @@ def _wing_wake_overlap(dv, inp):
     chord = Cr - (Cr - Ct) * (np.abs(Y) / b2)
     in_wing = (X >= le) & (X <= le + chord)
     under = np.zeros_like(X, dtype=bool)
+    under_l = np.zeros_like(X, dtype=bool)               # immersed by a +y (left) disk
+    under_r = np.zeros_like(X, dtype=bool)               # immersed by a -y (right) disk
     for rx, ry in rotors:
-        under |= (X - rx) ** 2 + (Y - ry) ** 2 <= R ** 2
+        disk = (X - rx) ** 2 + (Y - ry) ** 2 <= R ** 2
+        under |= disk
+        if ry > 1e-9:
+            under_l |= disk
+        elif ry < -1e-9:
+            under_r |= disk
     cell = (xs[1] - xs[0]) * (ys[1] - ys[0])
     s_overlap = float(np.sum(in_wing & under) * cell)
     s_wing = float(np.sum(in_wing) * cell)
     s_disk = inp.n_rotors * math.pi * R ** 2
-    return s_overlap, s_wing, s_disk
+    if fountain_band is None:
+        return s_overlap, s_wing, s_disk
+    band = np.abs(Y) <= fountain_band * b2
+    flanked = (under_l.any(axis=0) & under_r.any(axis=0))    # per-x column
+    flanked2d = np.broadcast_to(flanked, X.shape)
+    s_fountain = float(np.sum(in_wing & band & flanked2d) * cell)
+    s_band = float(np.sum(in_wing & band) * cell)
+    return s_overlap, s_wing, s_disk, s_fountain, s_band
 
 
 def hover_download_factor(dv, inp) -> float:
