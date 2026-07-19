@@ -252,6 +252,14 @@ def main():
                   f"[{mfu['n_evidence']} evidence rows; agreement=lower bound, not truth]")
             except Exception as e:
                 w(f"  model-form UQ: skipped ({type(e).__name__})")
+            try:                                   # p-box: honest epistemic failure interval
+                from tiltrotor.pbox import wing_sf_pbox
+                pb = wing_sf_pbox(dv, inp, r)
+                lo, hi = pb["p_fail_interval"]
+                w(f"  p-box (epistemic): P[wing SF<1] in [{lo:.1e}, {hi:.1e}] "
+                  f"(point-value {pb['p_fail_point']:.1e} — interval width IS the ignorance)")
+            except Exception as e:
+                w(f"  p-box: skipped ({type(e).__name__})")
             try:                                   # reliability-based margins (Monte Carlo)
                 from tiltrotor.reliability import reliability_analysis
                 rl = reliability_analysis(dv, inp, n=256)

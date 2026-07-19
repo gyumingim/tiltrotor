@@ -24,8 +24,9 @@
 1. ✅ `cfd/dust/Dockerfile` — **이미지 빌드 성공**(dust:0.8.2b; Docker Desktop 데몬 기동 필요했음).
 2. ✅ 스모크 `simple_wings`: **PRE/SOLVE/POST 전부 OK**, h5 결과+하중 .dat 생성 — 파이프라인 관통.
 3. ✅ 검증 `examples/robin`: PRE OK, 로터 솔버 정상 진행 확인(443/840스텝 @ ~1.2s/step,
-   4엽 비정상 선형계 안정 해결) — **전체 840스텝 detached 컨테이너(dust_robin)로 완주 중**,
-   출력은 cfd/dust/robin_out/에 마운트. 후속: post 하중을 ROBIN 발표 데이터와 대조.
+   4엽 비정상 선형계 안정 해결) — **전체 840스텝+post 완주 확인**(solve/post 로그 'DUST end'/'POSTPROCESSOR end',
+   cfd/dust/robin_out/). 설치 검증 완료. 후속: post 하중 vs ROBIN 발표 데이터 정량 대조 +
+   자체 로터+틸팅날개 케이스(전환 코리도 교차검증 — 후속 세션 레시피는 §실행계획 4).
 4. 본게임: 우리 기체 로터+틸팅날개 케이스(References.in 처방 틸트 스케줄) → 전환 코리도
    CLmax손실/다운로드 교차검증
 

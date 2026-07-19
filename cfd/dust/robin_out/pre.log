@@ -1,0 +1,32 @@
+
+>>>>>> DUST PREPROCESSOR beginning >>>>>>
+
+Reading input parameters from file "dust_pre.in"
+
+
+ Loading geometry from cgns file: ./robin-b.cgns
+CGNS zone recap:
+
+ Number of nodes:           3499
+
+ Number of cells:              0
+
+ Coordinate dimension:  3
+
+ Mesh elements dimension:  3
+
+ Number of sections in the zone:   1
+ Available section number:  1   Number of elements:       3476   Name: PartBody
+
+All found CGNS sections will be loaded
+Total number of loaded elements: 3476
+
+ Trailing edge detection completed, found 0 elements at the trailing edge, with 0 nodes on the trailing edge
+
+Reading input parameters from file "ll_blade_robin_refined.in"
+ 
+  Number of sections:            3
+  Number of regions:             2
+
+<<<<<< DUST PREPROCESSOR end       <<<<<<
+
