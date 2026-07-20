@@ -98,6 +98,19 @@ def main():
         w(f"  transition sim (nonlinear): {sim['transition_time_s']:.1f}s to wing-borne, "
           f"tilt {sim['tilt_deg'][0]:.0f}->{sim['tilt_deg'][-1]:.0f}deg, peak {sim['peak_power_W']:.0f}W, "
           f"{sim['energy_Wh']:.2f}Wh, thrust-limited={sim['thrust_limited']}, completed={sim['completed']}")
+        try:                                   # hot-day / density-altitude hover (PIRT §6)
+            from tiltrotor.density_altitude import hot_day_performance
+            hd = hot_day_performance(dv, inp, r)
+            dsn, isa = hd["design_condition"], hd["isa_sl"]
+            lc = hd["limiting_condition"]
+            lim = ("none in 15-45C/0-1500m" if lc is None
+                   else f"{lc['temp_C']:.0f}C/{lc['altitude_m']:.0f}m")
+            w(f"  hot-day (35C/500m, DA {dsn['density_altitude_m']:.0f}m): hover margin "
+              f"{dsn['hover_margin']:.2f} vs ISA-SL {isa['hover_margin']:.2f} "
+              f"(+{(dsn['hover_power_ratio']-1)*100:.0f}% power, {dsn['req_C_peak']:.0f}C draw), "
+              f"limiting {lim}, hot_day_ok={hd['hot_day_ok']}")
+        except Exception as e:
+            w(f"  hot-day / density-altitude: skipped ({type(e).__name__})")
         st = structures.compute_structures(dv, inp, r)
         fm = fem.fem_beam(dv, inp, r)
         w(f"  structure: SF {st.safety_factor:.2f} (FEM {fm.safety_factor:.2f}), "
