@@ -468,11 +468,13 @@ def export_step_bytes(compound: bd.Compound) -> bytes:
     return data
 
 
-def export_stl_bytes(compound: bd.Compound, tolerance: float = 0.008,
-                     angular_tolerance: float = 0.02) -> bytes:
-    """Fine tessellation (0.008 mm / 0.02 rad ~= 1.1 deg) so curved surfaces (round
-    booms, pod, spinners, blades) come out smooth in the STL and viewer rather than
-    faceted. The STEP export is exact B-rep and unaffected."""
+def export_stl_bytes(compound: bd.Compound, tolerance: float = 0.002,
+                     angular_tolerance: float = 0.005) -> bytes:
+    """MAX practical tessellation (0.002 mm / 0.005 rad ~= 0.29 deg): benchmarked
+    2026-07-21 — export itself costs ~2 s (not hours; the pipeline dominates), and
+    the REAL limit is viewer.html size (~31 MB at this setting, near the browser
+    comfort ceiling; 2x finer would be ~120 MB and choke WebGL). STEP is exact
+    B-rep and unaffected by any of this."""
     tmp = Path(__file__).with_name("_tmp_export.stl")
     bd.export_stl(compound, str(tmp), tolerance=tolerance,
                   angular_tolerance=angular_tolerance)
