@@ -310,7 +310,7 @@ def _fuselage(lay: Layout):
             break
         faces.append(_ellipse_face(x0 + f * L, max(ry * scale(f), 1.0),
                                    max(rz * scale(f), 1.0)))
-    n = 14                                   # single smooth aft taper to the tail tip
+    n = 14                                   # single smooth aft taper to the tail
     for i in range(1, n + 1):
         t = i / n
         x = x_taper_start + t * (x_end - x_taper_start)
@@ -318,6 +318,15 @@ def _fuselage(lay: Layout):
         sy = tip_sy + (1.0 - tip_sy) * h
         sz = tip_sz + (1.0 - tip_sz) * h
         faces.append(_ellipse_face(x, max(ry * sy, 1.0), max(rz * sz, 1.0)))
+    # CLOSED tail tip: the loft used to STOP at the boom radius — a chopped-off flat
+    # 8 mm disc at the very end. Continue past the tail with a short Haack closure
+    # down to ~1 mm so the body ends in a smooth rounded point.
+    x_close = x_end + 5.0 * TAIL_BOOM_TIP_R_MM
+    for i in range(1, 7):
+        t = i / 6.0
+        h = _haack(1.0 - t)
+        r_mm = 1.0 + (TAIL_BOOM_TIP_R_MM - 1.0) * h
+        faces.append(_ellipse_face(x_end + t * (x_close - x_end), r_mm, r_mm))
     return bd.loft(faces)
 
 
@@ -477,8 +486,10 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
         parts["wing"] = wing
         if sc:
             parts["spar"] = _spar_rod(dv, dv.wing_area_m2, 0.0)   # carbon rod (separate)
-        fair = _wing_root_fairings(dv, lay)           # aero fillet only (no hardware)
-        parts["fuselage"] = _combine_connected(fuselage, fair)
+        # Fairing REMOVED (user decision 2026-07-21): analysis never saw it (VLM thin
+        # surface), interference drag lives in the global drag_margin; the user prefers
+        # the clean junction. _wing_root_fairings stays available if wanted later.
+        parts["fuselage"] = fuselage
     else:
         half_area = dv.wing_area_m2 / 2
         c_r = _trapezoid_chords(half_area, dv.span_m, dv.taper)[0] * MM
