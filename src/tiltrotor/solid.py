@@ -211,31 +211,40 @@ WING_FAIRING_FRAC = 0.06     # fillet size as a fraction of root chord (Hoerner 
 
 
 def _wing_root_fairings(dv: DesignVars, lay: Layout):
-    """Wing-root fairings that blend the wing into the fuselage side (the fillet).
+    """Wing-root fairing: a MULTI-SECTION cosine-blend loft (proper fairing surface).
 
-    A true concave fillet on lofted polyline surfaces is not robust in OCC, so this
-    uses the equivalent wing-root FAIRING: an enlarged airfoil section at the
-    fuselage flank (chord & thickness +2*frac, extended fore/aft) lofted out to the
-    normal wing section a short span outboard. Same interference-drag intent
-    (a smooth, large-angle junction); geometry only — no drag number is claimed."""
+    Sections from deep inside the pod out to the clean wing, each an airfoil scaled
+    by 1 + 2*ff*g(t) with the cosine blend g(t) = (1+cos(pi t))/2 — g has ZERO slope
+    at both ends, so the fairing leaves the pod smoothly and lands TANGENT on the
+    wing (no crease), unlike the old 2-section linear loft (slab-sided). Size ff
+    from Hoerner 4-8%-of-chord junction-fillet guidance; smooth spline sections
+    throughout. Geometry only — no drag number claimed.
+    """
     Cr, Ct = [c * MM for c in _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)]
     b2 = dv.span_m / 2 * MM
     tan_sweep = math.tan(math.radians(dv.sweep_deg))
     ff = WING_FAIRING_FRAC
-    y_in = max(lay.fus_width_mm / 2 - 4.0, 1.0)      # start just inside the fuselage flank
-    y_out = lay.fus_width_mm / 2 + 0.6 * Cr          # blend back to the wing outboard
+    y_in = max(lay.fus_width_mm * 0.15, 1.0)          # sunk deep: always intersects pod
+    y_out = lay.fus_width_mm / 2 + 0.5 * Cr           # blend back to the wing outboard
+    n_sec = 6
     out = []
-    for s in (1, -1):
-        c_in = Cr * (1 + 2 * ff)                      # enlarged (fore+aft+thicker) root
-        x_in = (y_in / b2) * b2 * tan_sweep - ff * Cr
-        c_out = Cr - (Cr - Ct) * (y_out / b2)         # normal local wing section
-        x_out = (y_out / b2) * b2 * tan_sweep
-        f_in = _section_face(dv.airfoil, c_in, s * y_in, x_in)
-        f_out = _section_face(dv.airfoil, c_out, s * y_out, x_out)
+    for sgn in (1, -1):
+        faces = []
+        for i in range(n_sec):
+            t = i / (n_sec - 1)
+            g = 0.5 * (1.0 + math.cos(math.pi * t))   # 1 -> 0, zero-slope both ends
+            y = y_in + (y_out - y_in) * t
+            c_loc = Cr - (Cr - Ct) * (y / b2)         # local wing chord at this station
+            c = c_loc * (1.0 + 2.0 * ff * g)          # enlarged near the pod
+            x = y * tan_sweep - ff * Cr * g           # LE eases forward near the pod
+            faces.append(_section_face(dv.airfoil, c, sgn * y, x))
         try:
-            out.append(bd.loft([f_in, f_out]))
+            out.append(bd.loft(faces))
         except Exception:
-            pass
+            try:
+                out.append(bd.loft([faces[0], faces[-1]]))   # robust 2-section fallback
+            except Exception:
+                pass
     return bd.Compound(out) if out else None
 
 
@@ -281,18 +290,34 @@ def _fuselage(lay: Layout):
             return base_scale + (1.0 - base_scale) * _haack((1.0 - f) / (1.0 - FUS_TAIL_FRAC))
         return 1.0
 
-    faces = [_ellipse_face(x0 + (i / 24.0) * L, max(ry * scale(i / 24.0), 1.0),
-                           max(rz * scale(i / 24.0), 1.0)) for i in range(25)]
-    if has_tail:
-        rb_y, rb_z = ry * base_scale, rz * base_scale         # pod-base ellipse (boom start)
-        x_end = lay.tail_x_ac_mm + 15.0
-        n = 7
-        for i in range(1, n + 1):
-            t = i / n
-            x = x_pod_end + t * (x_end - x_pod_end)
-            wy = rb_y + (TAIL_BOOM_TIP_R_MM - rb_y) * t        # gentle linear taper to the tip
-            wz = rb_z + (TAIL_BOOM_TIP_R_MM - rb_z) * t
-            faces.append(_ellipse_face(x, max(wy, 1.0), max(wz, 1.0)))
+    if not has_tail:
+        faces = [_ellipse_face(x0 + (i / 24.0) * L, max(ry * scale(i / 24.0), 1.0),
+                               max(rz * scale(i / 24.0), 1.0)) for i in range(25)]
+        return bd.loft(faces)
+
+    # WITH a tail: nose+mid as before, but the ENTIRE aft body (pod boat-tail + boom)
+    # is ONE continuous Haack taper from full section down to the tail tip — a single
+    # smooth radius curve. (Previously the pod closed steeply to base_scale and a
+    # gentle linear boom taper began: the slope DISCONTINUITY at the junction made
+    # the spline loft undershoot into a visible waist/"neck".)
+    x_taper_start = x0 + FUS_TAIL_FRAC * L
+    x_end = lay.tail_x_ac_mm + 15.0
+    tip_sy, tip_sz = TAIL_BOOM_TIP_R_MM / ry, TAIL_BOOM_TIP_R_MM / rz
+    faces = []
+    for i in range(25):                      # nose + mid (up to FUS_TAIL_FRAC)
+        f = i / 24.0
+        if x0 + f * L > x_taper_start:
+            break
+        faces.append(_ellipse_face(x0 + f * L, max(ry * scale(f), 1.0),
+                                   max(rz * scale(f), 1.0)))
+    n = 14                                   # single smooth aft taper to the tail tip
+    for i in range(1, n + 1):
+        t = i / n
+        x = x_taper_start + t * (x_end - x_taper_start)
+        h = _haack(1.0 - t)                  # 1 -> 0 smoothly (Haack curve)
+        sy = tip_sy + (1.0 - tip_sy) * h
+        sz = tip_sz + (1.0 - tip_sz) * h
+        faces.append(_ellipse_face(x, max(ry * sy, 1.0), max(rz * sz, 1.0)))
     return bd.loft(faces)
 
 
