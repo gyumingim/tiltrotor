@@ -470,13 +470,11 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
         # carbon spar is the only internal feature). No plug-in split, no mount lugs,
         # no external bolt/pin hardware — the model shows the optimal OML, not joinery.
         wing = _wing(dv, dv.wing_area_m2, 0.0, spar_channel=sc, lay=lay)
-        boxes = _aileron_boxes(dv)                    # cut ailerons as movable parts
-        try:
-            parts["aileron_R"] = wing & boxes[0]
-            parts["aileron_L"] = wing & boxes[1]
-            parts["wing"] = wing - boxes[0] - boxes[1]
-        except Exception:
-            parts["wing"] = wing                      # keep wing whole if the cut fails
+        # Control surfaces are NOT cut here (user direction 2026-07-21: "내가 자를게" —
+        # the user cuts ailerons/elevator/rudder themselves in CAD). The wing and tail
+        # ship as WHOLE smooth bodies; sizing guidance stays in flight.control_surfaces
+        # and the drawings. (The cut seams were also part of the visual roughness.)
+        parts["wing"] = wing
         if sc:
             parts["spar"] = _spar_rod(dv, dv.wing_area_m2, 0.0)   # carbon rod (separate)
         fair = _wing_root_fairings(dv, lay)           # aero fillet only (no hardware)
@@ -488,15 +486,9 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
         parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r, spar_channel=sc, lay=lay)
     tail = _tail(dv, inp, lay)
     if tail is not None:
-        # The tail boom is now part of the continuous fuselage loft (_fuselage), so
-        # there is no separate cone to fuse — the pod flows smoothly into the boom.
-        e_box, r_box = _tail_control_boxes(lay)         # cut elevator + rudder
-        try:
-            parts["elevator"] = tail & e_box
-            parts["rudder"] = tail & r_box
-            parts["tail"] = tail - e_box - r_box
-        except Exception:
-            parts["tail"] = tail
+        # The tail boom is part of the continuous fuselage loft (_fuselage). Elevator/
+        # rudder are NOT cut (user cuts control surfaces themselves) — whole smooth tail.
+        parts["tail"] = tail
     return parts
 
 
