@@ -29,12 +29,24 @@ _TAIL_AF = "naca0012"
 
 
 def _section_face(airfoil: str, chord_mm: float, y_mm: float, x_le_mm: float) -> bd.Face:
-    """Planar airfoil wire at spanwise station y (in the X-Z plane), as a face."""
+    """Planar airfoil section at spanwise station y (X-Z plane), as a face.
+
+    SMOOTH geometry: a B-SPLINE through the airfoil coordinates (not a Polyline) —
+    a polyline section makes every loft a band of FLAT ruled facets that end up as
+    real faceted geometry in the STEP (the visible "staircase" on curved skins).
+    The spline keeps the sharp trailing edge by closing with a straight segment."""
     from .airfoils import resolve
     coords = resolve(airfoil).coordinates  # unit-chord (x, z); custom section aware
     pts = [(float(x * chord_mm + x_le_mm), float(y_mm), float(z * chord_mm))
            for x, z in coords]
-    return bd.make_face(bd.Polyline(*pts, close=True))
+    try:
+        spline = bd.Spline(*pts)
+        edges = [spline]
+        if (abs(pts[0][0] - pts[-1][0]) > 1e-9 or abs(pts[0][2] - pts[-1][2]) > 1e-9):
+            edges.append(bd.Line(pts[-1], pts[0]))     # sharp TE closure
+        return bd.make_face(bd.Wire(edges) if len(edges) > 1 else spline)
+    except Exception:
+        return bd.make_face(bd.Polyline(*pts, close=True))   # robust fallback
 
 
 def _lofted_surface(airfoil: str, c_root: float, c_tip: float, half_span: float,
@@ -129,9 +141,14 @@ _FUS_STATIONS = [(round(i / 24, 4), _fus_scale(i / 24), _fus_scale(i / 24))
 
 
 def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 64) -> bd.Face:
+    """Elliptical cross-section as a SMOOTH periodic B-spline (not a 64-gon Polyline —
+    the polygon made every fuselage/boom loft genuinely faceted in the STEP)."""
     th = np.linspace(0, 2 * np.pi, n, endpoint=False)
     pts = [(float(x_mm), float(ry_mm * np.cos(t)), float(rz_mm * np.sin(t))) for t in th]
-    return bd.make_face(bd.Polyline(*pts, close=True))
+    try:
+        return bd.make_face(bd.Spline(*pts, *pts[:1]))       # closed smooth spline
+    except Exception:
+        return bd.make_face(bd.Polyline(*pts, close=True))   # robust fallback
 
 
 def _aileron_boxes(dv: DesignVars):
