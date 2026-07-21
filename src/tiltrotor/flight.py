@@ -26,25 +26,155 @@ def _servo_torque_kgcm(q_Pa: float, area_m2: float, chord_m: float) -> float:
     return SERVO_SAFETY * hinge_moment * 100 / G                     # kg*cm
 
 
+# --- requirement-derived control-surface verification --------------------------
+# The chord fractions below START as Raymer guidelines (Table 6.5: aileron 15-25%c,
+# elevator/rudder 25-50%c) but are then CHECKED against the actual control-power
+# requirement by formula; if the guideline value falls short, the fraction is
+# GROWN until the requirement is met (requirement wins over guideline, never the
+# reverse — a guideline value that passes is left alone, not "optimized" down).
+AIL_MAX_DEFLECT_RAD = math.radians(25.0)   # typical RC/UAV aileron throw
+ELE_MAX_TRIM_RAD = math.radians(20.0)      # trim uses <=20 deg of a 25 deg throw
+RUD_MAX_TRIM_RAD = math.radians(25.0)
+ROLL_REQ_PB2V = 0.07          # NACA Rep. 715 helix-angle criterion (minimum roll authority)
+CTRL_AUTHORITY_FACTOR = 2.0   # design to 2x the bare requirement (same philosophy as
+#                               TW_CONTROL_TARGET; absorbs wing flex + adverse yaw)
+HINGE_GAP_LOSS = 0.75         # unsealed hinge-gap effectiveness loss (Hoerner,
+#                               Fluid-Dynamic Lift ch.9: 20-30% for open gaps)
+CM_AC_FALLBACK = -0.09        # NACA 4412 cm_ac (Abbott & von Doenhoff app. IV)
+CROSSWIND_FRAC_VS0 = 0.2      # FAR 23.233 demonstrated-crosswind minimum: 0.2 Vs0
+
+
+def _flap_tau(cfc: float) -> float:
+    """Thin-airfoil flap effectiveness tau(cf/c) (Glauert):
+    tau = 1 - (theta_f - sin theta_f)/pi, theta_f = acos(2 cf/c - 1)."""
+    th = math.acos(max(-1.0, min(1.0, 2.0 * cfc - 1.0)))
+    return 1.0 - (th - math.sin(th)) / math.pi
+
+
+def _lift_slope(ar: float, e: float = 0.9) -> float:
+    """3-D lift-curve slope, Helmbold: a = a0/(1 + a0/(pi AR e)), a0 = 2 pi 0.95."""
+    a0 = 2.0 * math.pi * 0.95
+    return a0 / (1.0 + a0 / (math.pi * ar * e))
+
+
+def _grow_to_meet(cfc0: float, ok, hi: float = 0.45) -> float:
+    """Smallest cf/c >= cfc0 with ok(cfc) True (guideline first, requirement wins)."""
+    if ok(cfc0):
+        return cfc0
+    lo = cfc0
+    if not ok(hi):
+        return hi                      # report the cap; margin<1 flags the failure
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if ok(mid) else (mid, hi)
+    return hi
+
+
+def aileron_roll_check(dv, cfc: float) -> dict:
+    """Steady roll-helix angle pb/2V from strip theory vs NACA Rep. 715.
+
+    Cl_da = 2 CLa tau gap/(S b) * int_{y1}^{y2} c(y) y dy   (strip theory)
+    Clp   = -(CLa/12)(1+3 lam)/(1+lam)                       (DATCOM approx.)
+    pb/2V = Cl_da * da / |Clp|  (steady state; speed-independent)."""
+    b2 = dv.span_m / 2
+    s_area = dv.span_m ** 2 / dv.aspect_ratio
+    cr = 2 * s_area / (dv.span_m * (1 + dv.taper))
+    ct = cr * dv.taper
+    y1, y2 = 0.55 * b2, 0.95 * b2               # outboard 40%-span aileron band
+    cla = _lift_slope(dv.aspect_ratio)
+    integ = cr * (y2**2 - y1**2) / 2 - (cr - ct) / b2 * (y2**3 - y1**3) / 3
+    cl_da = 2 * cla * _flap_tau(cfc) * HINGE_GAP_LOSS * integ / (s_area * dv.span_m)
+    clp = -(cla / 12.0) * (1 + 3 * dv.taper) / (1 + dv.taper)
+    pb2v = cl_da * AIL_MAX_DEFLECT_RAD / abs(clp)
+    return {"pb2V": pb2v, "req": ROLL_REQ_PB2V,
+            "margin": pb2v / (CTRL_AUTHORITY_FACTOR * ROLL_REQ_PB2V)}
+
+
+def _wing_cm_ac(dv, res) -> float:
+    """Airfoil cm_ac at cruise from NeuralFoil (falls back to Abbott 4412 value)."""
+    try:
+        from .airfoils import resolve
+        af = resolve(dv.airfoil)
+        aero = af.get_aero_from_neuralfoil(alpha=2.0, Re=2e5, model_size="large")
+        return float(aero["CM"])
+    except Exception:
+        return CM_AC_FALLBACK
+
+
+def elevator_trim_check(dv, res, lay, cfc: float) -> dict:
+    """Elevator deflection to trim at CLmax (landing flare), Etkin/Nelson trim eq.
+
+    The STABILIZER INCIDENCE i_t trims the cruise point (de=0 at cruise CL — the
+    standard decalage assumption; i_t is reported so the builder can set it). The
+    elevator then only carries the CL EXCURSION from cruise trim to CLmax:
+        de = SM * (CLmax - CL_cruise) / Cm_de,  Cm_de = V_H a_t tau gap."""
+    t = lay.tail
+    ar_h = (t.b_h_mm / t.c_h_mm) if t.c_h_mm > 0 else 4.0
+    a_t = _lift_slope(ar_h)
+    cm_de = t.V_H * a_t * _flap_tau(cfc) * HINGE_GAP_LOSS
+    clmax = 1.35                                  # naca4412 3-D (grounded earlier)
+    de_req = res.static_margin * (clmax - res.cruise_CL) / cm_de
+    # Stab incidence that trims cruise with de=0 (Nelson eq. 2.32, decalage):
+    #   CL_t = (cm_ac + (h - h_ac,w) CL)/V_H, with h - h_ac,w = (np - SM) - 0.25
+    #   i_t  = CL_t/a_t - (alpha_chord - eps),  eps = 2 CL/(pi AR) (elliptic downwash)
+    cm_ac = _wing_cm_ac(dv, res)
+    h_minus_hacw = (t.np_mac - res.static_margin) - 0.25       # CG aft of wing AC, /MAC
+    cl_t = (cm_ac + h_minus_hacw * res.cruise_CL) / t.V_H       # tail CL (download<0)
+    cla_w = _lift_slope(dv.aspect_ratio)
+    alpha_chord = res.cruise_CL / cla_w + math.radians(-4.2)    # 4412 alpha_0L (Abbott)
+    eps = 2.0 * res.cruise_CL / (math.pi * dv.aspect_ratio)
+    i_t = cl_t / a_t - (alpha_chord - eps)
+    return {"de_req_deg": math.degrees(de_req), "limit_deg": math.degrees(ELE_MAX_TRIM_RAD),
+            "tail_CL_trim": cl_t, "stab_incidence_deg": math.degrees(i_t),
+            "margin": ELE_MAX_TRIM_RAD / de_req if de_req > 0 else float("inf")}
+
+
+def rudder_crosswind_check(dv, res, lay, cfc: float, v_stall_ms: float = 13.3) -> dict:
+    """Rudder to hold the FAR-23 minimum demonstrated crosswind (0.2 Vs0) sideslip
+    on approach at 1.2 Vs:  dr = Cn_beta * beta / Cn_dr <= RUD_MAX_TRIM_RAD,
+    with Cn_beta ~ V_V a_v (fin weathercock) and Cn_dr = V_V a_v tau gap."""
+    t = lay.tail
+    beta = math.atan2(CROSSWIND_FRAC_VS0 * v_stall_ms, 1.2 * v_stall_ms)
+    ar_v = 2.0 * (t.b_v_mm ** 2 / 1e6) / t.S_v_m2   # effective AR ~ 2x geometric (end plate)
+    a_v = _lift_slope(ar_v)
+    dr_req = (t.V_V * a_v * beta) / (t.V_V * a_v * _flap_tau(cfc) * HINGE_GAP_LOSS)
+    return {"dr_req_deg": math.degrees(dr_req), "beta_deg": math.degrees(beta),
+            "limit_deg": math.degrees(RUD_MAX_TRIM_RAD),
+            "margin": RUD_MAX_TRIM_RAD / dr_req if dr_req > 0 else float("inf")}
+
+
 def control_surfaces(dv, inp, res, lay) -> dict:
-    """Control-surface geometry + servo torque, sized by formula (hinge moment)."""
+    """Control-surface geometry + servo torque.
+
+    Chord fractions: Raymer guideline start -> grown if the requirement formula
+    (roll helix / trim at CLmax / crosswind) demands more. Servo torque from the
+    hinge-moment formula. Each surface reports its requirement margin."""
     rho = 1.225
     v_max = V_MAX_FACTOR * inp.mission.cruise_speed_ms
     q = 0.5 * rho * v_max ** 2
     mac = dv.mean_chord_m
     b2 = dv.span_m / 2
 
-    ail_span, ail_chord = 0.40 * b2, 0.25 * mac        # outboard 40% span, 25% chord
-    out = {"aileron": {"span_mm": ail_span * 1000, "chord_frac": 0.25, "qty": 2,
-                       "servo_kgcm": _servo_torque_kgcm(q, ail_span * ail_chord, ail_chord)}}
+    ail_cfc = _grow_to_meet(0.25, lambda c: aileron_roll_check(dv, c)["margin"] >= 1.0)
+    ail_span, ail_chord = 0.40 * b2, ail_cfc * mac     # outboard 40% span
+    out = {"aileron": {"span_mm": ail_span * 1000, "chord_frac": ail_cfc, "qty": 2,
+                       "cut_width_mm": ail_cfc * mac * 1000,
+                       "servo_kgcm": _servo_torque_kgcm(q, ail_span * ail_chord, ail_chord),
+                       **aileron_roll_check(dv, ail_cfc)}}
     if lay.tail is not None:
         t = lay.tail
-        e_span, e_chord = 0.90 * t.b_h_mm / 1000, 0.35 * t.c_h_mm / 1000
-        r_span, r_chord = 0.90 * t.b_v_mm / 1000, 0.40 * t.c_v_mm / 1000
-        out["elevator"] = {"span_mm": e_span * 1000, "chord_frac": 0.35, "qty": 1,
-                           "servo_kgcm": _servo_torque_kgcm(q, e_span * e_chord, e_chord)}
-        out["rudder"] = {"span_mm": r_span * 1000, "chord_frac": 0.40, "qty": 1,
-                         "servo_kgcm": _servo_torque_kgcm(q, r_span * r_chord, r_chord)}
+        ele_cfc = _grow_to_meet(0.35, lambda c: elevator_trim_check(dv, res, lay, c)["margin"] >= 1.0)
+        rud_cfc = _grow_to_meet(0.40, lambda c: rudder_crosswind_check(dv, res, lay, c)["margin"] >= 1.0)
+        e_span, e_chord = 0.90 * t.b_h_mm / 1000, ele_cfc * t.c_h_mm / 1000
+        r_span, r_chord = 0.90 * t.b_v_mm / 1000, rud_cfc * t.c_v_mm / 1000
+        out["elevator"] = {"span_mm": e_span * 1000, "chord_frac": ele_cfc, "qty": 1,
+                           "cut_width_mm": e_chord * 1000,
+                           "servo_kgcm": _servo_torque_kgcm(q, e_span * e_chord, e_chord),
+                           **elevator_trim_check(dv, res, lay, ele_cfc)}
+        out["rudder"] = {"span_mm": r_span * 1000, "chord_frac": rud_cfc, "qty": 1,
+                         "cut_width_mm": r_chord * 1000,
+                         "servo_kgcm": _servo_torque_kgcm(q, r_span * r_chord, r_chord),
+                         **rudder_crosswind_check(dv, res, lay, rud_cfc)}
     return out
 
 
