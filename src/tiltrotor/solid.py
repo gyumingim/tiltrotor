@@ -39,6 +39,12 @@ def _section_face(airfoil: str, chord_mm: float, y_mm: float, x_le_mm: float) ->
     coords = resolve(airfoil).coordinates  # unit-chord (x, z); custom section aware
     pts = [(float(x * chord_mm + x_le_mm), float(y_mm), float(z * chord_mm))
            for x, z in coords]
+    # thin to <=80 spline points (keep ends): 160-pt knot vectors made OCC's
+    # tessellator pathological at fine tolerances; cubic through ~80 keeps the
+    # section shape to well under a print layer.
+    if len(pts) > 80:
+        step = max(1, len(pts) // 80)
+        pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
     try:
         spline = bd.Spline(*pts)
         edges = [spline]
@@ -140,11 +146,24 @@ _FUS_STATIONS = [(round(i / 24, 4), _fus_scale(i / 24), _fus_scale(i / 24))
                  for i in range(25)]
 
 
-def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 64) -> bd.Face:
+def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 64,
+                  smooth: bool = True) -> bd.Face:
     """Elliptical cross-section as a SMOOTH periodic B-spline (not a 64-gon Polyline —
-    the polygon made every fuselage/boom loft genuinely faceted in the STEP)."""
-    th = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    the polygon made every fuselage/boom loft genuinely faceted in the STEP).
+
+    The SPLINE is built from at most 24 points regardless of ``n``: a periodic cubic
+    through 24 points matches a true ellipse to ~1e-5 relative, while 64 points on a
+    tiny section (6 mm rotor spinner!) space the knots at micron level — numerical
+    noise the tessellator then chases into millions of triangles (measured: rotors
+    alone 574k tris at COARSE 0.05 tol before this cap)."""
+    n_spline = min(n, 24) if smooth else n
+    th = np.linspace(0, 2 * np.pi, n_spline, endpoint=False)
     pts = [(float(x_mm), float(ry_mm * np.cos(t)), float(rz_mm * np.sin(t))) for t in th]
+    if not smooth:
+        # rotor blades etc.: ULTRA-eccentric tiny sections (20x2 mm) make the spline
+        # overshoot/oscillate -> OCC tessellator hangs (>8 min measured). Tiny display
+        # geometry keeps the polyline path; invisible at blade scale.
+        return bd.make_face(bd.Polyline(*pts, close=True))
     try:
         return bd.make_face(bd.Spline(*pts, *pts[:1]))       # closed smooth spline
     except Exception:
@@ -363,8 +382,8 @@ def _rotors(lay: Layout, blades: int = 2):
         out.append(bd.Pos(x, y, z) * bd.Cylinder(radius=11, height=18))   # spinner
         for k in range(blades):
             ang = k * 360.0 / blades
-            root = _ellipse_face(6.0, root_w / 2, thick / 2)              # near hub
-            tipf = _ellipse_face(R - 8.0, tip_w / 2, thick / 2)           # at tip
+            root = _ellipse_face(6.0, root_w / 2, thick / 2, smooth=False)              # near hub
+            tipf = _ellipse_face(R - 8.0, tip_w / 2, thick / 2, smooth=False)  # at tip
             blade = bd.loft([root, tipf])                                 # tapered blade
             out.append(bd.Pos(x, y, z) * bd.Rot(0, 0, ang) * blade)
     return bd.Compound(out)
@@ -485,13 +504,16 @@ def export_step_bytes(compound: bd.Compound) -> bytes:
     return data
 
 
-def export_stl_bytes(compound: bd.Compound, tolerance: float = 0.002,
-                     angular_tolerance: float = 0.005) -> bytes:
-    """MAX practical tessellation (0.002 mm / 0.005 rad ~= 0.29 deg): benchmarked
-    2026-07-21 — export itself costs ~2 s (not hours; the pipeline dominates), and
-    the REAL limit is viewer.html size (~31 MB at this setting, near the browser
-    comfort ceiling; 2x finer would be ~120 MB and choke WebGL). STEP is exact
-    B-rep and unaffected by any of this."""
+def export_stl_bytes(compound: bd.Compound, tolerance: float = 0.04,
+                     angular_tolerance: float = 0.035) -> bytes:
+    """Tessellation default 0.04 mm / 0.035 rad (2 deg), measured 2026-07-21:
+    the visible faceting was SOURCE geometry (polyline sections) — fixed by spline
+    sections (STEP now mathematically smooth). On the smooth NURBS source this
+    setting gives ~1.05M triangles / ~50 MB / ~29 s: no hard creases (the crease
+    source is gone), deviation 0.04 mm = 1/5 of a print layer. Finer settings sent
+    OCC's tessellator into pathological territory on the heavy fuselage loft
+    (147 MB / 195 s at 0.008/0.02; >9 min hangs below that). Note: OCC CACHES the
+    mesh on the shape — the first (finest) export in a session wins."""
     tmp = Path(__file__).with_name("_tmp_export.stl")
     bd.export_stl(compound, str(tmp), tolerance=tolerance,
                   angular_tolerance=angular_tolerance)
