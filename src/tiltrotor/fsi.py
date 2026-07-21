@@ -97,7 +97,7 @@ def _elliptic_cloads(ids, xyz, F_total_N: float, n_span_bins: int = 24) -> dict:
     return cloads
 
 
-def wing_fsi(dv, inp, res, load_factor: float = 3.5) -> dict:
+def wing_fsi(dv, inp, res, load_factor: float = 3.5, size_max: float = 14.0) -> dict:
     """One-way aero-structural coupling of the wing.
 
     Applies the tool's ELLIPTIC spanwise lift (total = n*W) as upper-skin `*CLOAD`
@@ -121,7 +121,8 @@ def wing_fsi(dv, inp, res, load_factor: float = 3.5) -> dict:
 
     try:
         # reuse fem3d's mesh + root/tip node sets (accel is unused: we use *CLOAD, not GRAV)
-        work, ids, root, tip, _accel, V_mm3 = fem3d._prep(dv, inp, res, load_factor)
+        work, ids, root, tip, _accel, V_mm3 = fem3d._prep(dv, inp, res, load_factor,
+                                                          size_max=size_max)
         _ids2, xyz = fem3d._parse_nodes(work / "mesh.inp")
 
         F_total_N = load_factor * res.mtow_kg * 9.81       # SAME total as wing_fem3d

@@ -207,6 +207,29 @@ def _parse_case(dat: Path):
     return float(tip), float(max(vm) if vm else 0.0)
 
 
+def _tip_mean_uz(dat: Path) -> float:
+    """Mean |uz| over the printed TIP set (every displacement row in job.dat is a TIP
+    node, since the *NODE PRINT is NSET=TIP). This averages the tip-section vertical
+    displacement over the chord and both skins, filtering the local point-*CLOAD
+    dimpling that makes the max sensor mesh-noisy — a cleaner GLOBAL-bending metric
+    for the mesh-refinement / solution-verification study."""
+    uz = []
+    mode = None
+    for line in dat.read_text().splitlines():
+        low = line.lower()
+        if "displacements" in low:
+            mode = "U"; continue
+        if "stresses" in low:
+            mode = None; continue
+        p = line.split()
+        if mode == "U" and len(p) >= 4:
+            try:
+                uz.append(abs(float(p[3])))
+            except ValueError:
+                mode = None
+    return float(sum(uz) / len(uz)) if uz else 0.0
+
+
 def _run_case(work: Path, static_head: str, skin_mm: float, has_spar: bool,
               spar_composite: bool) -> tuple:
     """Rewrite job.inp with the requested shell sections, run ccx, parse (tip, vm)."""
@@ -229,7 +252,9 @@ def _run_case(work: Path, static_head: str, skin_mm: float, has_spar: bool,
     return _parse_case(work / "job.dat")
 
 
-def wing_fem_shell(dv, inp, res, load_factor: float = 3.5, skin_mm: float = 1.2) -> dict:
+def wing_fem_shell(dv, inp, res, load_factor: float = 3.5, skin_mm: float = 1.2,
+                   size_max: float = SIZE_MAX, size_min: float = SIZE_MIN,
+                   _primary_only: bool = False) -> dict:
     """Thin-walled composite-shell wing FEM (CalculiX S6 shells).
 
     Meshes the wing SKIN as shell elements, assigns a PLA skin + carbon spar-cap
@@ -254,7 +279,7 @@ def wing_fem_shell(dv, inp, res, load_factor: float = 3.5, skin_mm: float = 1.2)
     try:
         work = Path(tempfile.mkdtemp(prefix="fem_shell_"))
         wing, c_root, half = _build_shell_wing(dv)
-        mesh_inp = _mesh_skin(wing, work)
+        mesh_inp = _mesh_skin(wing, work, size_max=size_max, size_min=size_min)
         nodes, elems = _parse_mesh(mesh_inp)
         if len(nodes) < 50 or len(elems) < 50:
             return {"available": False, "reason": "degenerate skin mesh"}
@@ -294,6 +319,25 @@ def wing_fem_shell(dv, inp, res, load_factor: float = 3.5, skin_mm: float = 1.2)
 
     if not (math.isfinite(tip_defl) and tip_defl > 0):
         return {"available": False, "reason": f"non-physical shell tip deflection {tip_defl}"}
+
+    # Fast path for the mesh-refinement / solution-verification study: only the primary
+    # composite-shell tip deflection is needed, so skip the two secondary ccx solves.
+    if _primary_only:
+        return {
+            "available": True,
+            "load_factor": load_factor,
+            "skin_mm": skin_mm,
+            "size_max": size_max,
+            "size_min": size_min,
+            "tip_deflection_mm": tip_defl,
+            "tip_mean_defl_mm": _tip_mean_uz(work / "job.dat"),
+            "max_vm_MPa": max_vm,
+            "n_nodes": len(nodes),
+            "n_elements": len(elems),
+            "n_spar_elements": len(spar_el),
+            "element_type": _SHELL_TYPE.get(len(elems[0][1]), "S6"),
+            "total_lift_N": F_N,
+        }
 
     # SECONDARY 1: pure PLA skin (spar band demoted to PLA) — isolates the spar effect
     skin_only = None

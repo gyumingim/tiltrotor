@@ -186,7 +186,7 @@ def _solve(work, root, sense, cloads):
 
 def wing_fsi_twoway(dv, inp, res, load_factor: float = 3.5, max_iter: int = 5,
                     tol: float = 0.02, relax: float = 0.5,
-                    n_span_bins: int = 16) -> dict:
+                    n_span_bins: int = 16, size_max: float = 14.0) -> dict:
     """Two-way static aeroelastic fixed-point iteration of the wing.
 
     Iterates aero (elliptic lift corrected for elastic wash-out) <-> structure
@@ -210,7 +210,8 @@ def wing_fsi_twoway(dv, inp, res, load_factor: float = 3.5, max_iter: int = 5,
 
     try:
         # reuse fem3d's mesh + root node set once (accel unused: we drive *CLOAD, not GRAV)
-        work, ids, root, tip, _accel, V_mm3 = fem3d._prep(dv, inp, res, load_factor)
+        work, ids, root, tip, _accel, V_mm3 = fem3d._prep(dv, inp, res, load_factor,
+                                                          size_max=size_max)
         _ids2, xyz = fem3d._parse_nodes(work / "mesh.inp")
         F_total = float(load_factor * res.mtow_kg * 9.81)      # SAME total as wing_fsi
 
