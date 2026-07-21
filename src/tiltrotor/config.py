@@ -122,7 +122,12 @@ class DesignInputs:
     # Blind spar channel + a separate carbon spar rod body. Default ON; the channel
     # is capped at the tips so nothing shows outside, and every part is a separate
     # STEP body you can keep/hide/delete in Fusion. OFF = solid wing, no channel.
-    wing_spar_channel: bool = True
+    wing_spar_channel: bool = False   # 2026-07-21: default OFF — the CAD shows the pure
+    #                                   optimal OML (user direction: no assembly features).
+    #                                   The STRUCTURAL model still assumes the carbon spar
+    #                                   (structures/fem EI includes I_spar — the real build
+    #                                   needs it); set True to cut the channel + emit the
+    #                                   rod body for printing.
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
 
 
