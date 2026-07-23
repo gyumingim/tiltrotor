@@ -453,11 +453,26 @@ def _tail(dv: DesignVars, inp: DesignInputs, lay: Layout):
 
 
 def _vertical_section(chord_mm: float, z_mm: float, x_le_mm: float) -> bd.Face:
-    """Airfoil wire in the X-Y plane at height z (for the vertical fin)."""
+    """Airfoil section in the X-Y plane at height z (vertical fin) — SMOOTH B-spline.
+
+    This was the ONE section left as a Polyline after the smoothing pass (wing,
+    H-stab, fuselage, booms all got splines) — so the fin alone showed flat
+    faceted bands. Same treatment as _section_face: <=80 spline points, sharp
+    trailing edge closed with a straight segment, Polyline fallback."""
     coords = asb.Airfoil(_TAIL_AF).coordinates
     pts = [(float(x * chord_mm + x_le_mm), float(zt * chord_mm), float(z_mm))
            for x, zt in coords]
-    return bd.make_face(bd.Polyline(*pts, close=True))
+    if len(pts) > 80:
+        step = max(1, len(pts) // 80)
+        pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
+    try:
+        spline = bd.Spline(*pts)
+        edges = [spline]
+        if (abs(pts[0][0] - pts[-1][0]) > 1e-9 or abs(pts[0][1] - pts[-1][1]) > 1e-9):
+            edges.append(bd.Line(pts[-1], pts[0]))     # sharp TE closure
+        return bd.make_face(bd.Wire(edges) if len(edges) > 1 else spline)
+    except Exception:
+        return bd.make_face(bd.Polyline(*pts, close=True))   # robust fallback
 
 
 def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
