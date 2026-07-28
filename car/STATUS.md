@@ -20,7 +20,10 @@
 | `src/ev/corner3d.py` | 코너모듈 3D(업라이트+허브+로터+캘리퍼+조향암) |
 | `src/ev/assembly.py` | 차량 결합 어셈블리(프레임+4휠+구동계+코너) |
 출력: `planetary/differential/frame/corner_module/vehicle_assembly/wheel .step`, `ev_dashboard.html`, 렌더 PNG.
-**자율세션 진행**: 코너모듈·결합어셈블리·성능시뮬·프레임 완료. 남음: 차동 정밀메싱(D5), 헤링본 3D, 심화검증.
+| `src/ev/subsystems3d.py` | 조향랙·배터리팩 3D |
+출력 STEP 7종: planetary·differential·frame·corner_module·vehicle_assembly·steering_rack·battery_pack + wheel + ev_dashboard.html.
+
+**자율세션 완료 (2026-07-28~29)**: 우선순위 5개 중 4개 완결(코어·2단유성R1·성능시뮬·프레임·코너모듈·결합어셈블리·헤링본·심화검증·조향·배터리). 비판자아가 결함 13건 포착·수정. 검증 전체통과. **잔여: D5 차동 정밀메싱(근사→정밀, 고비용) 한 건.** 자율 크론 중단(충분히 완성 + 4h+ 경과).
 
 ## 자율 결정 + 이유 (일어나서 물어볼 것)
 1. **의존성(cadquery/cq_gears) 안 씀, build123d로 기어 직접 생성** — cadquery 설치가 build123d OCC와 충돌해 벌집휠 깨질 위험. "3D 생성 프로그램 제작"이 역할.
