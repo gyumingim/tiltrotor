@@ -1,0 +1,104 @@
+"""EV 설계도구 검증 스위트 — 물리·기하 불변식 자동 검사 (비판 자아 자동화).
+
+Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe car/tests/test_ev.py
+전 서브시스템의 공식 결과가 물리적으로 말이 되는지, 기하 조건이 지켜지는지 검증.
+"""
+import io, math, contextlib, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from ev.gears3d import valid_planetary, make
+from ev import driveline_pla as dl
+from ev import vehicle as veh
+
+FAIL = []
+
+
+def chk(cond, msg):
+    print(("PASS " if cond else "FAIL ") + msg)
+    if not cond:
+        FAIL.append(msg)
+
+
+# ---------- 유성 기하/조립 ----------
+def test_planetary_conditions():
+    for ratio in [3.0, 5.0, 7.63, 9.0]:
+        for N in [3, 4]:
+            Zs, Zp, Zr, i = valid_planetary(ratio, N)
+            chk(Zr == Zs + 2 * Zp, f"유성 메싱 Zr=Zs+2Zp (r{ratio} N{N})")
+            chk((Zs + Zr) % N == 0, f"유성 조립 (Zs+Zr)%N==0 (r{ratio} N{N})")
+            chk(Zr - Zp > 9, f"유성 무간섭 Zr-Zp>9 (r{ratio} N{N})")
+            chk((Zs + Zp) * math.sin(math.pi / N) > Zp + 2, f"유성 무충돌 (r{ratio} N{N})")
+            chk(abs((1 + Zr / Zs) - i) < 1e-9, f"유성 비율 일치 (r{ratio} N{N})")
+            # 목표비 근접은 '실현 가능' 구성만: 단일단 N=4 고비율(>5)은 유성충돌로 불가(정상).
+            if not (N == 4 and ratio > 5):
+                chk(abs(i - ratio) / ratio < 0.15, f"유성 목표비 근접 15% (r{ratio} N{N})")
+
+
+# ---------- 사이징: 단일모듈·응력한계 ----------
+def test_sizing():
+    with contextlib.redirect_stdout(io.StringIO()):
+        d = dl.design(32.0)
+    lim = dl.PLA_SIGMA_BEND * dl.HERRINGBONE
+    # 유성 3기어 응력 (단일모듈 m_planet)
+    for Zg in [d["Zs"], d["Zp"], d["Zr"]]:
+        s = dl.gear_stress(32 * dl.KS, d["Zs"], Zg, d["m_planet"], 3)
+        chk(s <= lim + 1e-6, f"유성 기어 응력<=한계 (Z{Zg}, {s:.1f}<= {lim:.1f})")
+    chk(d["m_planet"] in dl.STD_MODULES, "유성 모듈이 표준값")
+    chk(d["m_diff"] in dl.STD_MODULES, "차동 모듈이 표준값")
+    # i_act 사용 확인 (T_out = T_in*i_act*eta)
+    chk(abs(d["T_out"] - 32 * dl.KS * d["i_act"] * dl.ETA) < 1e-6, "출력토크 i_act 기반")
+
+
+# ---------- 도로부하 물리 sanity ----------
+def test_roadload():
+    v = veh.Vehicle()
+    rl = veh.roadload(v, 371)
+    chk(0.5 < rl["P_cruise_kW"] < 3, f"순항파워 0.5~3kW ({rl['P_cruise_kW']:.2f})")
+    chk(rl["P_grade_kW"] > rl["P_cruise_kW"], "등판파워>순항")
+    chk(rl["T_traction_axle"] > rl["T_demand_axle"], "트랙션한계>수요토크")
+    chk(7 < rl["i_total"] < 8.5, f"감속비 7~8.5 ({rl['i_total']:.2f})")
+
+
+# ---------- 브레이크: 앞>뒤, 정지거리 ----------
+def test_brakes():
+    v = veh.Vehicle()
+    br = veh.brakes(v, 450)
+    chk(br["T_front_wheel"] > br["T_rear_wheel"], "앞브레이크토크>뒤(하중이동)")
+    chk(5 < br["stop_dist_m"] < 15, f"정지거리 5~15m ({br['stop_dist_m']:.1f})")
+
+
+# ---------- 조향: 애커먼 안>밖, 회전반경 ----------
+def test_steering():
+    st = veh.steering(veh.Vehicle())
+    chk(st["inner_deg"] > st["outer_deg"], "애커먼 안쪽각>바깥각")
+    chk(3 < st["turn_radius_m"] < 6, f"회전반경 3~6m ({st['turn_radius_m']:.1f})")
+
+
+# ---------- 배터리: 에너지·전압·질량 ----------
+def test_battery():
+    b = veh.battery(veh.Vehicle())
+    chk(2 < b["pack_kWh"] < 6, f"팩 2~6kWh ({b['pack_kWh']:.1f})")
+    chk(b["mass_LFP_kg"] > b["mass_NMC_kg"], "LFP질량>NMC")
+    chk(20 < b["mass_LFP_kg"] < 60, f"LFP 20~60kg ({b['mass_LFP_kg']:.0f})")
+
+
+# ---------- 3D 어셈블리 유효성 ----------
+def test_3d_valid():
+    comp, info = make()
+    chk(len(comp.children) == info["N"] + 2, "바디수 = 유성N + sun + ring")
+    vols = [c.volume for c in comp.children]
+    chk(all(v > 0 for v in vols), "모든 바디 부피 양수(유효 솔리드)")
+
+
+if __name__ == "__main__":
+    for fn in [test_planetary_conditions, test_sizing, test_roadload,
+               test_brakes, test_steering, test_battery, test_3d_valid]:
+        fn()
+    print("\n" + ("=" * 50))
+    if FAIL:
+        print(f"실패 {len(FAIL)}건:")
+        for f in FAIL:
+            print("  -", f)
+        sys.exit(1)
+    print("전체 통과.")

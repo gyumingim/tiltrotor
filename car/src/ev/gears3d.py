@@ -19,7 +19,7 @@ def valid_planetary(ratio: float, N: int = 3, zs_range=range(14, 26)):
     """i = 1 + Zr/Zs 에 가장 가까운, 전 조건 만족 (Zs,Zp,Zr) 반환."""
     best = None
     for Zs in zs_range:
-        for Zp in range(Zs, 4 * Zs):
+        for Zp in range(7, 6 * Zs):        # Zp<Zs (저비율)도 탐색
             Zr = Zs + 2 * Zp
             if (Zs + Zr) % N != 0:
                 continue
