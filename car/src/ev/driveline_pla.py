@@ -68,50 +68,66 @@ def shaft_dia(T_Nm, sf=1.5):
     return (16 * T_Nm * 1000 * sf / (math.pi * PLA_TAU_SHEAR)) ** (1 / 3)
 
 
+def planetary_stages(T_in, i_total, n_planet, n_stages):
+    """다단 유성: 총비를 n_stages로 분할. 각 단 (Zs,Zp,Zr,i,module,T_sun) 반환.
+    R1: 단일단 고비율은 링 과대 -> 2단(각 ~sqrt(i))으로 링 축소."""
+    i_stage = i_total ** (1.0 / n_stages)
+    stages = []
+    T = T_in
+    for s in range(n_stages):
+        Zs, Zp, Zr, i = valid_planetary(i_stage, n_planet)
+        _, m, over = mesh_module(T, Zs, Zs, n_planet)     # sun 기준 단일모듈
+        stages.append(dict(Zs=Zs, Zp=Zp, Zr=Zr, i=i, m=m, T_sun=T, over=over))
+        T = T * i * ETA                                   # 다음 단 입력토크
+    return stages
+
+
 def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
-           n_planet=3, n_spider=4):
+           n_planet=3, n_spider=4, n_stages=1):
     r = wheel_dia / 2000.0
     wheel_rpm = (top_kmh / 3.6) / (2 * math.pi * r) * 60
     i_target = motor_rpm / wheel_rpm
-    Zs, Zp, Zr, i_act = valid_planetary(i_target, n_planet)   # S5 조립조건 만족
-
     T_in = motor_torque * KS
-    T_out = T_in * i_act * ETA                                # S7 i_act 사용
+    lim = PLA_SIGMA_BEND * HERRINGBONE
+
+    stages = planetary_stages(T_in, i_target, n_planet, n_stages)
+    i_act = 1.0
+    for s in stages:
+        i_act *= s["i"]
+    T_out = T_in
+    for s in stages:
+        T_out = T_out * s["i"] * ETA                          # 최종 출력(바퀴 총)
     T_wheel = T_out / 2.0
 
-    # 유성: 단일 모듈 (sun 기준, sun이 최약)
-    _, m_pl, over_pl = mesh_module(T_in, Zs, Zs, n_planet)
-    # 차동 베벨: side/spider, spider(잇수최소)가 최약
     Zside, Zspider = 24, 16
     _, m_df, over_df = mesh_module(T_out / 2, Zside, Zspider, n_spider // 2)
 
     print("=" * 70)
-    print("DIY 전기차 - PLA 유성 구동계 치수 [검증판]")
+    print(f"DIY 전기차 - PLA 유성({n_stages}단) 구동계 치수 [검증판]")
     print("=" * 70)
     print(f"입력  모터 {motor_torque:.1f} N.m @ {motor_rpm:.0f}rpm . 목표 {top_kmh:.0f}km/h . 휠 D{wheel_dia:.0f}")
     print(f"감속  바퀴 {wheel_rpm:.0f}rpm -> 목표 {i_target:.2f} / 실비 {i_act:.2f}:1")
-    print(f"      유성 sun{Zs} planet{Zp}x{n_planet} ring{Zr} (조립 (Zs+Zr)%N={ (Zs+Zr)%n_planet })")
     print(f"설계토크  입력 {T_in:.1f} -> 출력(바퀴총) {T_out:.1f} -> 바퀴당 {T_wheel:.1f} N.m\n")
 
-    print(f"유성 공통모듈 m{m_pl:.0f} (헤링본) . 차동 공통모듈 m{m_df:.0f}")
-    print(f"{'기어':<18}{'잇수':>5}{'모듈':>5}{'피치D':>8}{'응력MPa':>8}{'':>4}")
-    rows = [
-        ("sun(입력)", Zs, m_pl, T_in, Zs, n_planet),
-        (f"planet x{n_planet}", Zp, m_pl, T_in, Zp, n_planet),
-        ("ring(고정,내접)", Zr, m_pl, T_in, Zr, n_planet),
-        ("side(축출력)", Zside, m_df, T_out / 2, Zside, n_spider // 2),
-        (f"spider x{n_spider}", Zspider, m_df, T_out / 2, Zspider, n_spider // 2),
-    ]
-    lim = PLA_SIGMA_BEND * HERRINGBONE
-    for name, Z, m, Tref, Zg, sh in rows:
-        Zref = Zs if "sun" in name or "planet" in name or "ring" in name else Zside
-        sig = gear_stress(Tref, Zref, Zg, m, sh)
-        flag = "" if sig <= lim else " [!]초과"
-        print(f"{name:<18}{Z:>5}{m:>5.0f}{m*Z:>7.0f}mm{sig:>7.1f}{flag}")
-    if over_pl or over_df:
-        print("  [!] 모듈이 표준상한(20) 초과 -> 토크 낮추거나 유성 다단 필요")
-    if Zs < 17:
-        print(f"  [!] sun 잇수 {Zs} < 17 -> 언더컷 위험(전위 또는 25도 압력각 권장)")
+    max_ring = 0
+    for si, s in enumerate(stages):
+        print(f"[유성 {si+1}단] i={s['i']:.2f} sun{s['Zs']} planet{s['Zp']}x{n_planet} ring{s['Zr']} "
+              f"| 모듈 m{s['m']:.0f} | 링 D{s['m']*s['Zr']:.0f}mm | 조립 (Zs+Zr)%N={(s['Zs']+s['Zr'])%n_planet}")
+        for tag, Z in [("sun", s['Zs']), ("planet", s['Zp']), ("ring", s['Zr'])]:
+            sig = gear_stress(s['T_sun'], s['Zs'], Z, s['m'], n_planet)
+            fl = "" if sig <= lim else " [!]초과"
+            print(f"    {tag:<8}{Z:>4}T  D{s['m']*Z:>4.0f}mm  {sig:>5.1f}MPa{fl}")
+        max_ring = max(max_ring, s['m'] * s['Zr'])
+        if s['Zs'] < 17:
+            print(f"    [!] sun {s['Zs']}<17 언더컷 위험")
+    print(f"\n[차동 베벨] side{Zside} spider{Zspider}x{n_spider} | 공통모듈 m{m_df:.0f}")
+    for tag, Z, Zc in [("side", Zside, Zside), ("spider", Zspider, Zspider)]:
+        sig = gear_stress(T_out / 2, Zside, Z, m_df, n_spider // 2)
+        fl = "" if sig <= lim else " [!]초과"
+        print(f"    {tag:<8}{Z:>4}T  D{m_df*Z:>4.0f}mm  {sig:>5.1f}MPa{fl}")
+    print(f"\n최대 링 지름 D{max_ring:.0f}mm  (256베드 초과분 분할프린트)")
+    Zs, Zp, Zr = stages[0]['Zs'], stages[0]['Zp'], stages[0]['Zr']
+    m_pl = stages[0]['m']
 
     print(f"\n{'샤프트':<18}{'토크':>7}{'PLA D':>9}")
     for name, T in [("모터/입력축", T_in), ("차동입력축(캐리어)", T_out), ("액슬반축 x2", T_wheel)]:
@@ -130,8 +146,9 @@ def main():
     ap.add_argument("--motor-rpm", type=float, default=3600.0)
     ap.add_argument("--top-kmh", type=float, default=40.0)
     ap.add_argument("--wheel-dia", type=float, default=450.0)
+    ap.add_argument("--stages", type=int, default=2)      # R1: 2단 기본(링 축소)
     a = ap.parse_args()
-    design(a.motor_torque, a.motor_rpm, a.top_kmh, a.wheel_dia)
+    design(a.motor_torque, a.motor_rpm, a.top_kmh, a.wheel_dia, n_stages=a.stages)
 
 
 if __name__ == "__main__":
