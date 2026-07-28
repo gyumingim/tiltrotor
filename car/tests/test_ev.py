@@ -83,6 +83,19 @@ def test_battery():
     chk(20 < b["mass_LFP_kg"] < 60, f"LFP 20~60kg ({b['mass_LFP_kg']:.0f})")
 
 
+# ---------- 성능 시뮬 ----------
+def test_performance():
+    v = veh.Vehicle()
+    b = veh.battery(v)
+    rl = veh.roadload(v, 371)
+    pf = veh.performance(v, 371, rl["i_total"], b["pack_kWh"])
+    chk(v.top_kmh - 5 <= pf["v_top_kmh"] <= v.top_kmh + 15, f"최고속>=목표 ({pf['v_top_kmh']:.0f})")
+    chk(0 < pf["accel_0_top_s"] < 20, f"0-top 가속 유한 ({pf['accel_0_top_s']:.1f}s)")
+    chk(pf["grade_max_pct"] >= v.grade_pct, f"등판능력>=목표 ({pf['grade_max_pct']:.0f}%)")
+    chk(abs(pf["range_km"] - v.range_km) / v.range_km < 0.3, f"항속~목표 ({pf['range_km']:.0f}km)")
+    chk(pf["cruise_ideal_Wh_km"] <= v.consumption_Wh_km, "이론순항<=설계소비(하한)")
+
+
 # ---------- 3D 어셈블리 유효성 ----------
 def test_3d_valid():
     comp, info = make()
@@ -93,7 +106,7 @@ def test_3d_valid():
 
 if __name__ == "__main__":
     for fn in [test_planetary_conditions, test_sizing, test_roadload,
-               test_brakes, test_steering, test_battery, test_3d_valid]:
+               test_brakes, test_steering, test_battery, test_performance, test_3d_valid]:
         fn()
     print("\n" + ("=" * 50))
     if FAIL:

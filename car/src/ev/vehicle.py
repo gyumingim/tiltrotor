@@ -128,6 +128,41 @@ def battery(v: Vehicle) -> dict:
             "mass_NMC_kg": mass_nmc, "mass_LFP_kg": mass_lfp}
 
 
+# ---------------- 성능 시뮬 (점질량 종방향) ----------------
+def performance(v: Vehicle, m_total: float, i_ratio: float, pack_kWh: float) -> dict:
+    r = v.wheel_r()
+    peak_factor = 2.5                              # 모터 피크=연속의 2.5배(짧은시간)
+    F_res = lambda spd: v.Crr * m_total * G + 0.5 * RHO * v.CdA * spd ** 2
+    F_trac = v.mu_road * m_total * G * v.rear_frac
+    # 바퀴 구동력(모터 피크토크*비/r, 트랙션·모터 한계)
+    F_wheel = min(v.motor_torque_Nm * peak_factor * i_ratio * v.eta_drive / r, F_trac)
+    # 최고속: 모터 rpm 한계 + 저항 균형 중 작은 값
+    v_motor = (v.motor_rpm / i_ratio) * (2 * math.pi * r) / 60
+    v_res = math.sqrt(max((F_wheel - v.Crr * m_total * G) / (0.5 * RHO * v.CdA), 0))
+    v_top = min(v_motor, v_res)
+    # 0->목표속 시간 (오일러 적분)
+    dt, spd, t = 0.05, 0.0, 0.0
+    vt = v.top_kmh / 3.6
+    while spd < vt and t < 60:
+        a = (F_wheel - F_res(spd)) / m_total / 1.05
+        if a <= 0:
+            t = float("inf"); break
+        spd += a * dt; t += dt
+    # 등판능력: 저속서 F_wheel = Crr*mg*cos + mg*sin
+    grade_max = 0.0
+    for g_pct in range(0, 60):
+        th = math.atan(g_pct / 100)
+        if F_wheel >= v.Crr * m_total * G * math.cos(th) + m_total * G * math.sin(th):
+            grade_max = g_pct
+    # 항속: 순항파워 기반
+    P_cruise = (v.Crr * m_total * G + 0.5 * RHO * v.CdA * vt ** 2) * vt / v.eta_drive
+    wh_ideal = P_cruise / v.top_kmh * 1000 / 1000        # 이론 평지순항 소비(하한)
+    usable = pack_kWh * v.dod * 1000
+    rng = usable / v.consumption_Wh_km                    # 설계 소비율로 통일(배터리와 정합)
+    return {"v_top_kmh": v_top * 3.6, "accel_0_top_s": t, "grade_max_pct": grade_max,
+            "cruise_ideal_Wh_km": wh_ideal, "range_km": rng, "F_wheel_N": F_wheel}
+
+
 # ---------------- 통합 리포트 ----------------
 def design_report(v: Vehicle):
     bat = battery(v)
@@ -155,6 +190,10 @@ def design_report(v: Vehicle):
 
     P(f"[브레이크]  {br['decel_g']:.1f}g . 정지 {br['stop_dist_m']:.1f}m . "
       f"앞바퀴 {br['T_front_wheel']:.0f}Nm 뒤 {br['T_rear_wheel']:.0f}Nm . 4륜디스크")
+    pf = performance(v, m, rl["i_total"], bat["pack_kWh"])
+    P(f"[성능]  최고속 {pf['v_top_kmh']:.0f}km/h . 0-{v.top_kmh:.0f} {pf['accel_0_top_s']:.1f}s . "
+      f"등판 {pf['grade_max_pct']:.0f}% . 항속 {pf['range_km']:.0f}km "
+      f"(설계 {v.consumption_Wh_km:.0f}Wh/km, 이론순항 {pf['cruise_ideal_Wh_km']:.0f})")
     P(f"[조향]  휠베이스 {st['wheelbase_m']:.2f}m 트랙 {st['track_m']:.2f}m . "
       f"애커먼 안{st['inner_deg']:.0f}/밖{st['outer_deg']:.0f}deg . 회전반경 {st['turn_radius_m']:.1f}m")
     P(f"[배터리]  {bat['pack_kWh']:.1f}kWh 72V {bat['Ah']:.0f}Ah . "
@@ -163,7 +202,7 @@ def design_report(v: Vehicle):
     P("[재료]  Al8080 프레임 제외 전부 PLA/TPU. 구동계=유성(부하분담)+헤링본.")
     P("[정직]  프린트 벌집휠은 저속 검증용. 구동토크는 전류제한으로 수요근처 제한 권장.")
     return {"vehicle": v, "mass": mb, "roadload": rl, "brakes": br,
-            "steering": st, "battery": bat}
+            "steering": st, "battery": bat, "performance": pf}
 
 
 if __name__ == "__main__":
