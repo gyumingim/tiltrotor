@@ -1,115 +1,127 @@
-"""DIY 전기차 구동계 - PLA 유성기어 치수 산출 (파라미터).
+"""DIY 전기차 구동계 - PLA 유성 치수 산출 (파라미터). [비판검토 반영 재작성]
 
-북극성(2026-07-28): 모터 토크 입력 -> PLA로 뽑을 각 기어·샤프트 치수.
+북극성: 모터 토크 입력 -> PLA 각 기어·샤프트 치수.
     python car/src/ev/driveline_pla.py --motor-torque 32 --motor-rpm 3600 --top-kmh 40
 
-사용자 확정 아키텍처:
-  모터 -> [유성 감속(3유성, 헤링본, 전부 PLA)] -> [차동(베벨 4스파이더)] -> 액슬 -> 바퀴
-전제:
-- 전부 PLA. 알루미늄 8080 프레임이 차 무게 지탱 -> 기어·샤프트는 구동토크만.
-- 유성 3개가 토크를 1/3 분담 -> 감속기어 모듈 (1/3)^(1/3)=0.69배 축소.
-- 헤링본(이중헬리컬): 접촉비로 강도 ~+15%, 축추력 상쇄(자기정렬), 프린트 적합.
-- 차동 스파이더 4개 -> 차동기어 부하 분담. 단 액슬 반축은 바퀴토크 그대로(축소 불가).
+아키텍처: 모터 -> [유성 감속(N유성, 헤링본, PLA)] -> [차동(베벨 4스파이더, PLA)] -> 액슬 -> 바퀴.
+전제: Al8080 프레임이 차 무게 지탱. 기어·샤프트는 구동토크만. 전부 PLA.
 
-수식(유도식):
-- 기어 굽힘(Lewis): m^3 = 2 T Kf /(N k Y sigma_eff),  sigma_eff = sigma * 헤링본계수.
-- 유성 감속비: i = 1 + N_ring/N_sun.  기어당 유효토크 = 단토크 / 분담수.
-- 샤프트 비틀림: d = (16 T sf /(pi tau))^(1/3).
-계수 라벨. 실측 나오면 교체.
+★ 핵심 원리 (비판검토 S1~S3 반영): 맞물리는 한 메시는 '단일 공통 모듈'.
+  모듈은 그 메시의 접선력 Ft로 '최약(잇수 최소) 기어'가 버티게 사이징.
+  sigma = Ft/(b m Y),  b=k m,  Ft=2 T_ref/(m Z_ref)/n_share
+  -> m^3 = 2 T_ref Kf /(Z_ref n_share k Y_crit sigma)
+  힘은 메시 전체에 보존되므로 sun 기준 사이징이 planet·ring에 자동 정합(내접 ring은 더 강함).
+
+계수 라벨. 실측 나오면 교체. cp949 안전(특수문자 없음).
 """
 from __future__ import annotations
 import argparse
 import math
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from ev.gears3d import valid_planetary
 
 # ---- 재료: PLA ----
-PLA_SIGMA_BEND = 10.0    # MPa 굽힘 허용(크리프 상한)
-PLA_TAU_SHEAR = 6.0      # MPa 전단 허용
-KF = 1.5                 # 응력집중
-KS = 1.5                 # 충격계수
-HERRINGBONE = 1.15       # 헤링본 강도계수(접촉비)
+PLA_SIGMA_BEND = 10.0
+PLA_TAU_SHEAR = 6.0
+KF = 1.5
+KS = 1.5
+HERRINGBONE = 1.15
 ETA = 0.95
-N_PLANET = 3             # 유성 개수(부하 분담)
-N_SPIDER = 4             # 차동 스파이더 개수(부하 분담)
+K_FACE = 4.0
 STD_MODULES = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20]
 
 
 def lewis_Y(n):
-    t = {10: .201, 12: .245, 14: .277, 16: .295, 18: .309, 20: .322,
-         24: .337, 30: .358, 40: .389, 50: .408, 60: .421, 80: .43}
+    t = {10: .201, 12: .245, 14: .277, 16: .295, 17: .303, 18: .309, 20: .322,
+         24: .337, 30: .358, 40: .389, 50: .408, 60: .421, 80: .43, 100: .44}
     ks = sorted(t)
-    if n <= ks[0]:
-        return t[ks[0]]
-    if n >= ks[-1]:
-        return t[ks[-1]]
+    n = max(ks[0], min(ks[-1], n))
     for a, b in zip(ks, ks[1:]):
         if a <= n <= b:
             return t[a] + (t[b] - t[a]) * (n - a) / (b - a)
     return .32
 
 
-def gear_module(T_Nm, teeth, share=1, face_over_m=4.0):
-    """부하분담 share개로 나눈 유효토크로 표준모듈 산출 -> (모듈, 피치Ø, 이폭, 응력)."""
-    T = T_Nm / share * 1000.0
-    Y = lewis_Y(teeth)
-    sig = PLA_SIGMA_BEND * HERRINGBONE
-    m = (2 * T * KF / (teeth * face_over_m * Y * sig)) ** (1 / 3)
+def mesh_module(T_ref_Nm, Z_ref, Z_crit, n_share, sigma=None):
+    """한 메시의 단일 공통 모듈. T_ref=구동기어 토크, Z_ref=그 잇수,
+    Z_crit=최약(잇수최소) 기어, n_share=분담 접점 수. 헤링본 강도 반영."""
+    sig = sigma or (PLA_SIGMA_BEND * HERRINGBONE)
+    T = T_ref_Nm * 1000.0
+    Yc = lewis_Y(Z_crit)
+    m = (2 * T * KF / (Z_ref * n_share * K_FACE * Yc * sig)) ** (1 / 3)
+    over = m > STD_MODULES[-1]
     ms = next((s for s in STD_MODULES if s >= m), STD_MODULES[-1])
-    face = face_over_m * ms
-    sig_act = 2 * T * KF / (teeth * face * ms ** 2)
-    return ms, ms * teeth, face, sig_act
+    return m, ms, over
+
+
+def gear_stress(T_ref_Nm, Z_ref, Z_gear, m, n_share):
+    """주어진 모듈에서 특정 기어(Z_gear)의 실 이뿌리 응력 (Y 포함, S4 수정)."""
+    T = T_ref_Nm * 1000.0
+    Ft = 2 * T / (m * Z_ref) / n_share
+    b = K_FACE * m
+    return Ft * KF / (b * m * lewis_Y(Z_gear))
 
 
 def shaft_dia(T_Nm, sf=1.5):
     return (16 * T_Nm * 1000 * sf / (math.pi * PLA_TAU_SHEAR)) ** (1 / 3)
 
 
-def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0):
+def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
+           n_planet=3, n_spider=4):
     r = wheel_dia / 2000.0
     wheel_rpm = (top_kmh / 3.6) / (2 * math.pi * r) * 60
-    i_total = motor_rpm / wheel_rpm
+    i_target = motor_rpm / wheel_rpm
+    Zs, Zp, Zr, i_act = valid_planetary(i_target, n_planet)   # S5 조립조건 만족
 
-    T_in = motor_torque * KS                 # 설계토크(충격)
-    T_out = T_in * i_total * ETA             # 감속 출력(=차동 입력, 바퀴 총토크)
-    T_wheel = T_out / 2.0                    # 바퀴 1개(=액슬 반축)
+    T_in = motor_torque * KS
+    T_out = T_in * i_act * ETA                                # S7 i_act 사용
+    T_wheel = T_out / 2.0
 
-    # 유성 잇수: i = 1 + Nr/Ns
-    Ns = 15
-    Nr = round(Ns * (i_total - 1))
-    if (Nr - Ns) % 2:                        # 조립조건: (Nr-Ns) 짝수
-        Nr += 1
-    Np = (Nr - Ns) // 2
-    i_act = 1 + Nr / Ns
+    # 유성: 단일 모듈 (sun 기준, sun이 최약)
+    _, m_pl, over_pl = mesh_module(T_in, Zs, Zs, n_planet)
+    # 차동 베벨: side/spider, spider(잇수최소)가 최약
+    Zside, Zspider = 24, 16
+    _, m_df, over_df = mesh_module(T_out / 2, Zside, Zspider, n_spider // 2)
 
     print("=" * 70)
-    print("DIY 전기차 - PLA 유성 구동계 치수 (모터 입력)")
+    print("DIY 전기차 - PLA 유성 구동계 치수 [검증판]")
     print("=" * 70)
     print(f"입력  모터 {motor_torque:.1f} N.m @ {motor_rpm:.0f}rpm . 목표 {top_kmh:.0f}km/h . 휠 D{wheel_dia:.0f}")
-    print(f"감속  바퀴 {wheel_rpm:.0f}rpm -> 총 {i_total:.2f}:1 (유성 {i_act:.2f})")
-    print(f"      유성 잇수 sun{Ns} planet{Np}x{N_PLANET} ring{Nr} . 헤링본 . Ks={KS}")
-    print(f"설계토크  입력 {T_in:.1f} -> 감속출력(바퀴총) {T_out:.1f} -> 바퀴당 {T_wheel:.1f} N.m\n")
+    print(f"감속  바퀴 {wheel_rpm:.0f}rpm -> 목표 {i_target:.2f} / 실비 {i_act:.2f}:1")
+    print(f"      유성 sun{Zs} planet{Zp}x{n_planet} ring{Zr} (조립 (Zs+Zr)%N={ (Zs+Zr)%n_planet })")
+    print(f"설계토크  입력 {T_in:.1f} -> 출력(바퀴총) {T_out:.1f} -> 바퀴당 {T_wheel:.1f} N.m\n")
 
-    print(f"{'기어':<22}{'토크':>7}{'분담':>4}{'잇수':>5}{'모듈':>5}{'피치D':>7}{'이폭':>6}{'응력':>6}")
+    print(f"유성 공통모듈 m{m_pl:.0f} (헤링본) . 차동 공통모듈 m{m_df:.0f}")
+    print(f"{'기어':<18}{'잇수':>5}{'모듈':>5}{'피치D':>8}{'응력MPa':>8}{'':>4}")
     rows = [
-        ("유성 sun(입력)",  T_in, N_PLANET, Ns),
-        ("유성 planet x3",  T_in, N_PLANET, Np),
-        ("유성 ring(고정)",  T_in, N_PLANET, Nr),
-        ("차동 사이드기어",  T_out / 2, N_SPIDER // 2, 24),
-        ("차동 스파이더 x4", T_out / 2, N_SPIDER // 2, 16),
+        ("sun(입력)", Zs, m_pl, T_in, Zs, n_planet),
+        (f"planet x{n_planet}", Zp, m_pl, T_in, Zp, n_planet),
+        ("ring(고정,내접)", Zr, m_pl, T_in, Zr, n_planet),
+        ("side(축출력)", Zside, m_df, T_out / 2, Zside, n_spider // 2),
+        (f"spider x{n_spider}", Zspider, m_df, T_out / 2, Zspider, n_spider // 2),
     ]
-    for name, T, share, N in rows:
-        m, d, face, sig = gear_module(T, N, share)
-        flag = "" if sig <= PLA_SIGMA_BEND * HERRINGBONE else " [!]"
-        print(f"{name:<22}{T:>6.1f}{share:>4}{N:>5}{m:>5.0f}{d:>6.0f}mm{face:>5.0f}mm{sig:>5.1f}{flag}")
+    lim = PLA_SIGMA_BEND * HERRINGBONE
+    for name, Z, m, Tref, Zg, sh in rows:
+        Zref = Zs if "sun" in name or "planet" in name or "ring" in name else Zside
+        sig = gear_stress(Tref, Zref, Zg, m, sh)
+        flag = "" if sig <= lim else " [!]초과"
+        print(f"{name:<18}{Z:>5}{m:>5.0f}{m*Z:>7.0f}mm{sig:>7.1f}{flag}")
+    if over_pl or over_df:
+        print("  [!] 모듈이 표준상한(20) 초과 -> 토크 낮추거나 유성 다단 필요")
+    if Zs < 17:
+        print(f"  [!] sun 잇수 {Zs} < 17 -> 언더컷 위험(전위 또는 25도 압력각 권장)")
 
-    print(f"\n{'샤프트':<22}{'토크':>7}{'PLA D':>9}")
-    for name, T in [("모터/유성 입력축", T_in), ("차동 입력축", T_out),
-                    ("액슬 반축 x2", T_wheel)]:
-        print(f"{name:<22}{T:>6.1f}{shaft_dia(T):>7.1f}mm")
+    print(f"\n{'샤프트':<18}{'토크':>7}{'PLA D':>9}")
+    for name, T in [("모터/입력축", T_in), ("차동입력축(캐리어)", T_out), ("액슬반축 x2", T_wheel)]:
+        print(f"{name:<18}{T:>6.1f}{shaft_dia(T):>7.1f}mm")
 
     print("\n" + "-" * 70)
-    print("유성 3분담+헤링본으로 감속기어는 확 작아짐. 차동은 4스파이더로 분담.")
-    print("남는 한계: 액슬 반축은 바퀴토크(분담 불가) -> 지름 그대로. 마모·피로 별도.")
-    print("더 줄이려면: 모터토크 낮추기(전류제한) 또는 바퀴반경/성능 낮추기.")
+    print("맞물림 메시는 단일모듈(조립가능). 링은 내접이라 같은모듈서 더 강함.")
+    print("액슬은 바퀴토크(분담불가)라 지름 그대로. 마모·피로·PLA온도(Tg 55-60) 별도한계.")
+    return dict(Zs=Zs, Zp=Zp, Zr=Zr, m_planet=m_pl, m_diff=m_df, i_act=i_act,
+                T_out=T_out, T_wheel=T_wheel)
 
 
 def main():
