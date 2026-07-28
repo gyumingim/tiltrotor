@@ -84,3 +84,8 @@ problem*_out/
 cfd/openfoam/_driver.*
 cfd/openfoam/rotor/force_*.dat
 cfd/openfoam/rotor/*_results.txt
+
+# CFD 중간 바이너리 — git 100MB 한계 초과, 재생성 가능 (2026-07-28)
+tiltrotor/cfd/openfoam/
+tiltrotor/cfd/dust/robin_out/
+*.h5
