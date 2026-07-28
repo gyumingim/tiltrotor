@@ -104,9 +104,44 @@ def test_3d_valid():
     chk(all(v > 0 for v in vols), "모든 바디 부피 양수(유효 솔리드)")
 
 
+# ---------- 심화 검증 (물리 보존/정합) ----------
+def test_deep():
+    # 유성 중심거리 정합: sun-planet 중심 = planet-ring 중심
+    for ratio in [3.0, 5.0, 7.63]:
+        Zs, Zp, Zr, i = valid_planetary(ratio, 3)
+        a_sp = (Zs + Zp)              # /2*m 공통이므로 잇수합 비교
+        a_pr = (Zr - Zp)
+        chk(a_sp == a_pr, f"유성 중심거리 정합 sun-planet==planet-ring (r{ratio})")
+    # 2단 토크 보존: T_out = T_in * i1 * i2 * eta^2
+    from ev import driveline_pla as d2
+    T_in = 32 * d2.KS
+    stages = d2.planetary_stages(T_in, 7.63, 3, 2)
+    T_prop = T_in
+    for s in stages:
+        T_prop *= s["i"] * d2.ETA
+    with contextlib.redirect_stdout(io.StringIO()):
+        dd = d2.design(32.0, n_stages=2)
+    chk(abs(dd["T_out"] - T_prop) < 1e-6, "2단 토크 보존 T_out=T_in*i1*i2*eta^2")
+    # 감속 관계: wheel_rpm * i = motor_rpm
+    v = veh.Vehicle()
+    rl = veh.roadload(v, 371)
+    chk(abs(rl["wheel_rpm"] * rl["i_total"] - v.motor_rpm) < 1, "감속 wheel_rpm*i=motor_rpm")
+    # 배터리 에너지 정합: Ah * V ~ kWh*1000
+    b = veh.battery(v)
+    chk(abs(b["Ah"] * b["V_sys"] - b["pack_kWh"] * 1000) < 1, "배터리 Ah*V=kWh")
+    # 차동 50/50: 바퀴토크 = 출력토크/2
+    chk(abs(dd["T_wheel"] - dd["T_out"] / 2) < 1e-6, "차동 50/50 바퀴=출력/2")
+    # 브레이크 하중이동: 앞+뒤 토크합 관련(앞>뒤, 둘다 양수)
+    br = veh.brakes(v, 450)
+    chk(br["T_front_wheel"] > 0 and br["T_rear_wheel"] > 0, "브레이크 토크 양수")
+    # 트랙션이 수요 이상(구동 가능)
+    chk(rl["T_traction_axle"] >= rl["T_demand_axle"], "트랙션>=수요(구동가능)")
+
+
 if __name__ == "__main__":
     for fn in [test_planetary_conditions, test_sizing, test_roadload,
-               test_brakes, test_steering, test_battery, test_performance, test_3d_valid]:
+               test_brakes, test_steering, test_battery, test_performance,
+               test_deep, test_3d_valid]:
         fn()
     print("\n" + ("=" * 50))
     if FAIL:
