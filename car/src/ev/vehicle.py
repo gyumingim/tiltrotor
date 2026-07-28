@@ -7,7 +7,10 @@
 """
 from __future__ import annotations
 import math
+import sys
+from pathlib import Path
 from dataclasses import dataclass, field
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 G = 9.81
 RHO = 1.225
@@ -42,9 +45,9 @@ class Vehicle:
 
 # ---------------- 중량 (바텀업) ----------------
 def mass_budget(v: Vehicle, battery_kg: float) -> dict:
-    # 프레임: Al 압출 길이 x kg/m (섀시조사: 43.7m, 40x80 6m + 40x40 나머지)
-    frame = 6.0 * 4.14 + 37.7 * 2.36
-    frame *= 1.20                                  # 체결/거셋 +20%
+    # 프레임: 실제 생성 프레임(frame3d)에서 길이x(kg/m) 산출 -> 3D와 단일 진실원천
+    from ev.frame3d import frame_length_mass
+    _, frame = frame_length_mass(v.length_m, v.width_m)
     wheels = 4 * 3.0                               # 프린트 벌집휠 ~3kg
     motor = 15.0
     driveline = 8.0                                # PLA 유성+차동(가벼움)
