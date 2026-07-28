@@ -16,7 +16,11 @@
 | `src/ev/dashboard.py` | 웹 대시보드(자족 HTML, PNG임베드) |
 | `tests/test_ev.py` | 검증 스위트(불변식 자동검사) — **전체 통과** |
 | `src/wheel/wheel_model.py` | 벌집 NPT 휠 3D(기존) |
-출력: `outputs/planetary.step`, `differential.step`, `wheel.step`, `ev_dashboard.html`, 렌더 PNG들.
+| `src/ev/frame3d.py` | Al 공간프레임 3D. 중량 단일진실원천 |
+| `src/ev/corner3d.py` | 코너모듈 3D(업라이트+허브+로터+캘리퍼+조향암) |
+| `src/ev/assembly.py` | 차량 결합 어셈블리(프레임+4휠+구동계+코너) |
+출력: `planetary/differential/frame/corner_module/vehicle_assembly/wheel .step`, `ev_dashboard.html`, 렌더 PNG.
+**자율세션 진행**: 코너모듈·결합어셈블리·성능시뮬·프레임 완료. 남음: 차동 정밀메싱(D5), 헤링본 3D, 심화검증.
 
 ## 자율 결정 + 이유 (일어나서 물어볼 것)
 1. **의존성(cadquery/cq_gears) 안 씀, build123d로 기어 직접 생성** — cadquery 설치가 build123d OCC와 충돌해 벌집휠 깨질 위험. "3D 생성 프로그램 제작"이 역할.
