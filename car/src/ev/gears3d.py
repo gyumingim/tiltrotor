@@ -81,6 +81,24 @@ def spur_gear(m, z, width, bore=0.0):
     return g
 
 
+def herringbone_gear(m, z, width, beta_deg=20.0, bore=0.0):
+    """V자 이중헬리컬(헤링본): 양끝 +phi 비틀림, 중앙 0 -> 로프트. 축추력 상쇄·자기정렬.
+    실패 시 스퍼로 폴백(견고성)."""
+    rp = m * z / 2
+    phi = math.degrees((width / 2) * math.tan(math.radians(beta_deg)) / rp)
+    try:
+        f_end = bd.Rot(0, 0, phi) * gear_face(m, z)
+        s_bot = bd.Pos(0, 0, -width / 2) * f_end
+        s_mid = gear_face(m, z)
+        s_top = bd.Pos(0, 0, width / 2) * f_end
+        g = bd.loft([s_bot, s_mid, s_top])
+        if bore > 0:
+            g -= bd.Cylinder(bore / 2, width * 1.5)
+        return g
+    except Exception:
+        return spur_gear(m, z, width, bore)
+
+
 def ring_gear(m, z, width, rim=8.0):
     """내접 링(견고): 환형(팁~외경) 만들고 Zr개 이빨-사이 슬롯을 극배열로 제거.
     풀 인볼류트 커터는 대잇수에서 자기교차로 무효솔리드(음부피) 발생 -> 캐슬형 근사.
@@ -99,26 +117,28 @@ def ring_gear(m, z, width, rim=8.0):
     return ring - slots
 
 
-def build_planetary(m, Zs, Zp, Zr, N, width, sun_bore=16.0):
+def build_planetary(m, Zs, Zp, Zr, N, width, sun_bore=16.0, herringbone=False):
+    ext = (lambda z, bore: herringbone_gear(m, z, width, bore=bore)) if herringbone \
+        else (lambda z, bore: spur_gear(m, z, width, bore=bore))
     parts = []
-    sun = spur_gear(m, Zs, width, bore=sun_bore); sun.label = "PLA_sun"
+    sun = ext(Zs, sun_bore); sun.label = "PLA_sun"
     parts.append(sun)
     a = m * (Zs + Zp) / 2                       # 캐리어 반경(sun-planet 중심거리)
     for i in range(N):
         ang = 2 * math.pi * i / N
-        pl = spur_gear(m, Zp, width, bore=8.0)
-        pl = bd.Pos(a * math.cos(ang), a * math.sin(ang), 0) * pl
+        pl = bd.Pos(a * math.cos(ang), a * math.sin(ang), 0) * ext(Zp, 8.0)
         pl.label = f"PLA_planet{i+1}"
         parts.append(pl)
-    ring = ring_gear(m, Zr, width); ring.label = "PLA_ring"
+    ring = ring_gear(m, Zr, width); ring.label = "PLA_ring"   # 링은 내접 캐슬형 유지
     parts.append(ring)
     return bd.Compound(children=parts)
 
 
-def make(ratio=7.63, N=3, module=4.0, width=20.0):
+def make(ratio=7.63, N=3, module=4.0, width=20.0, herringbone=True):
     Zs, Zp, Zr, i = valid_planetary(ratio, N)
-    comp = build_planetary(module, Zs, Zp, Zr, N, width)
-    return comp, dict(Zs=Zs, Zp=Zp, Zr=Zr, N=N, ratio=round(i, 3), module=module)
+    comp = build_planetary(module, Zs, Zp, Zr, N, width, herringbone=herringbone)
+    return comp, dict(Zs=Zs, Zp=Zp, Zr=Zr, N=N, ratio=round(i, 3),
+                      module=module, herringbone=herringbone)
 
 
 if __name__ == "__main__":
