@@ -56,7 +56,7 @@ def bearing_for(shaft_d):
 def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
           n_planet=3, n_spider=4, n_stages=2,
           material="PLA", infill=1.0, orientation="flat", layer_mm=0.2,
-          temp_C=25.0, duty="single"):
+          temp_C=25.0, duty="continuous"):    # 차=연속주행, 안전측
     r = wheel_dia / 2000.0
     wheel_rpm = (top_kmh / 3.6) / (2 * math.pi * r) * 60
     i_target = motor_rpm / wheel_rpm
@@ -83,9 +83,10 @@ def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
       f"설계토크 입력 {T_in:.1f} → 바퀴총 {T_out:.1f} → 바퀴당 {T_wheel:.1f} N·m.")
     P(f"> 재료 {material} **채움 {infill*100:.0f}%** {orientation} {layer_mm}mm {temp_C:.0f}°C **{duty}**: "
       f"굽힘허용 **{sig_b:.1f}MPa**(헤링본→{lim:.1f}), 전단 {tau_b:.1f}MPa. 압력각 {PA:.0f}°, 이폭 b={D.K_FACE:.0f}·m.")
+    hint = "**연속주행 안전측**(크리프·피로 감안)." if duty == "continuous" \
+        else f"({duty}=단기. 연속주행이면 duty=continuous로 재산출)."
     P(f"> 강도내역: base {br['base']:.0f} × 채움{br['k_infill']:.2f} × 방향{br['k_orient']:.2f} × "
-      f"층{br['k_layer']:.2f} × 온도{br['k_temp']:.2f} × 사용{br['k_duty']:.2f}. "
-      f"(연속주행이면 duty=continuous로 재산출 권장)")
+      f"층{br['k_layer']:.2f} × 온도{br['k_temp']:.2f} × 사용{br['k_duty']:.2f}. {hint}")
     P()
     P("모든 지름 mm. **d**=피치, **d_b**=기초원, **d_a**=이끝(바깥지름), **d_f**=이뿌리, **b**=이폭, **p**=원피치.")
     P()
