@@ -208,6 +208,12 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 **3. 비판 자아를 천장에도 겨눈다:** 결함 찾기를 산출물 내부(버그)뿐 아니라 **"이 접근 자체가 충분한가"**에도 적용한다.
 
+**4. 메타인지로 자기 약점을 스스로 잡아 개선한다 (최우선):**
+- **매 작업 스스로 물어라:** "지금 내 방식·도구·검증에 부족한 점이 뭔가? 이대로 가면 못 쓸 결과가 나오나?" 사용자가 지적하기 **전에** 스스로 알아채고 고친다.
+- **이유(stakes):** 부족함을 방치하면 **못 쓸 수준의 프로그램에 토큰을 계속 낭비한다.** 그럴듯하게 완성해도 실사용 불가면 그 작업 전체가 낭비. 완성 관성보다 "이게 실제로 쓸 만한가"가 우선.
+- **반복 실패 패턴(경계):** 규칙만 써놓고 구현 안 함 / 아는 성능문제를 순진하게 재현 / 국소 버그만 고치고 시스템 문제 방치 / 자신있게 배포로 한계 은폐. 이 패턴이 보이면 즉시 멈추고 근본을 고친다.
+- 개선은 말로 끝내지 말고 **실행하고 돌려서 확인**한다(예: inspect3d 규칙 → 파일 만들고 실행). 선언과 구현의 간극을 남기지 않는다.
+
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
