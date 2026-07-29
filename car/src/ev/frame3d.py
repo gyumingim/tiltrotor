@@ -64,11 +64,15 @@ def beam(p1, p2, name):
     return bd.Pos(*(a + (b - a) / 2)) * bar
 
 
-def _segments(length_m=3.0, wheelbase_m=2.1, track_m=1.25):
-    """최소 알루미늄 부재: 척추 8080 + 전/후 축 크로스 4080. (그 외 전부 PLA/TPU)"""
+def _segments(length_m=3.0, wheelbase_m=2.1, track_m=1.25, axle_clear=150.0):
+    """최소 알루미늄 부재: 척추 8080 + 전/후 축 크로스 4080. (그 외 전부 PLA/TPU)
+    후축 크로스는 구동 반축(축선과 동일)과 겹치므로 축에서 axle_clear 만큼 안쪽으로
+    오프셋(실차 서브프레임이 축선을 피해 앞뒤로 놓이는 방식) — 간섭 D7 해소."""
     L, wb, tr = length_m * 1000, wheelbase_m * 1000, track_m * 1000
     segs = [((-L / 2, 0, 0), (L / 2, 0, 0), "8080")]        # 척추
-    for x in (wb / 2, -wb / 2):                             # 전/후 축 크로스
+    x_front = wb / 2 - axle_clear                           # 전축 크로스(축 앞쪽 클리어)
+    x_rear = -wb / 2 + axle_clear                           # 후축 크로스(반축 회피, 안쪽)
+    for x in (x_front, x_rear):
         segs.append(((x, -tr / 2, 0), (x, tr / 2, 0), "4080"))
     return segs
 

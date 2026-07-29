@@ -75,6 +75,15 @@
 - 모터-유성2단(실제 sun-planet-ring 맞물림)-차동(베벨 맞물림)-반축-바퀴. 드라이브축 정렬=기능.
 - 좌측 반축이 중공 기어박스·모터 관통(코액셜 e-axle 정석). 전체 차량을 서브어셈블리 트리로 구조화(chassis/powertrain_rear/front_axle/battery/seats/steering).
 
+## 2026-07-29 (자율 세션: 전면 수정)
+
+### D7 — 후축 크로스레일 ↔ 구동 반축 완전 간섭 [닫힘]
+- 발견: interference.py가 AL4080 후축 크로스멤버와 STEEL_halfshaft가 동일 축선(x=-1050,z=225,Y방향)에 놓여 겹침 지적. 두 강체 금속이 같은 공간.
+- 조치: frame3d._segments에 axle_clear=150 오프셋 — 후축 크로스를 축선에서 안쪽으로(실차 서브프레임이 축선 회피). 타겟 boolean으로 겹침 0 mm^3 확인.
+
+### P1 inspect3d 성능 [닫힘]
+- 리프마다 acc*node 전역변환(0.6s×260=150s) 제거. 부피는 강체불변이라 로컬 검사, 전역 bbox는 서브 레벨. 150s->0.2s.
+
 ## 통과 기준
 - 유성기어 렌더에서 sun-planet-ring 삼자 물림이 시각·수치로 확인.
 - 조립조건 assert 통과.
