@@ -12,14 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build123d as bd
 
 
-def _leaves(node, acc, parent_loc):
-    """조상 Location 누적 -> 전역좌표 리프 수집 (render.py walk와 동일 원리)."""
+def _leaves(node, acc):
+    """리프 수집. 전역변환(acc*node)은 비용 0.6s/솔리드라 안 함 — 부피는 강체변환
+    불변이라 로컬에서 검사, 전역 bbox는 서브어셈블리 레벨 bounding_box()로 얻음."""
     if getattr(node, "children", None):
-        this = parent_loc * node.location
         for ch in node.children:
-            _leaves(ch, acc, this)
+            _leaves(ch, acc)
     else:
-        acc.append(parent_loc * node)
+        acc.append(node)
 
 
 def part_report(obj, label=""):
@@ -46,7 +46,7 @@ def inspect(comp, name="assembly", ground_tol=5.0):
     gmin = 1e9
     for sub in subs:
         acc = []
-        _leaves(sub, acc, bd.Location())
+        _leaves(sub, acc)
         total_solids += len(acc)
         # 서브어셈블리 전역 bbox
         b = sub.bounding_box()  # sub는 이미 자기 location 포함
