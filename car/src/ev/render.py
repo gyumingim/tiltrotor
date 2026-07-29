@@ -41,12 +41,9 @@ def _camera(az_deg, el_deg):
     return right, tup, f
 
 
-def render(comp, path, az=52, el=20, title=None, light=(-0.3, -0.5, 0.8),
-           tol=0.4, bg="#eef1f5", figsize=(11, 8)):
-    right, tup, fwd = _camera(az, el)
-    L = np.array(light, float); L /= np.linalg.norm(L)
-
-    # 조상 컴파운드의 위치/회전을 누적 적용해 전역좌표 리프 수집(중첩 방향 보존).
+def tessellate_scene(comp, tol=0.4):
+    """comp를 1회 tessellate -> 전역 삼각형(tris)·법선(normals)·기본색(base). 뷰 무관.
+    다뷰 렌더 시 캐시해 재사용(P8: 뷰당 재tessellation 제거)."""
     items = []
     def walk(c, acc):
         if getattr(c, "children", None):
@@ -57,9 +54,7 @@ def render(comp, path, az=52, el=20, title=None, light=(-0.3, -0.5, 0.8),
             items.append((acc * c, getattr(c, "label", None)))
     walk(comp, bd.Location())
 
-    # 부품별로 삼각형 배치를 numpy 벡터화(파이썬 삼각형 루프 제거 -> 대규모 어셈블리 고속).
-    R2 = np.stack([right, tup], axis=1)          # (3,2) 투영행렬
-    all_xy, all_col, all_depth = [], [], []
+    all_tris, all_n, all_base = [], [], []
     for c, label in items:
         base = np.array(_basecolor(label))
         try:
@@ -70,35 +65,41 @@ def render(comp, path, az=52, el=20, title=None, light=(-0.3, -0.5, 0.8),
             continue
         P = np.array([[v.X, v.Y, v.Z] for v in verts])
         F = np.asarray(faces, dtype=np.int64)
-        tris = P[F]                              # (M,3,3)
+        tris = P[F]
         n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
         ln = np.linalg.norm(n, axis=1)
         ok = ln > 1e-9
         if not ok.any():
             continue
-        tris, n, ln = tris[ok], n[ok], ln[ok]
-        n /= ln[:, None]
-        n[np.einsum("ij,j->i", n, fwd) < 0] *= -1        # 후면 법선 뒤집기
-        sh = 0.28 + 0.72 * np.clip(n @ L, 0.0, 1.0)      # (M,)
-        col = np.clip(base[None, :] * sh[:, None], 0, 1)  # (M,3)
-        xy = tris @ R2                            # (M,3,2)
-        depth = (tris.mean(axis=1) @ fwd)         # (M,)
-        all_xy.append(xy); all_col.append(col); all_depth.append(depth)
-
-    if not all_xy:
+        tris, n = tris[ok], n[ok] / ln[ok, None]
+        all_tris.append(tris); all_n.append(n)
+        all_base.append(np.repeat(base[None, :], len(tris), axis=0))
+    if not all_tris:
         raise RuntimeError("no triangles")
-    xy = np.concatenate(all_xy)                   # (T,3,2)
-    cols = np.concatenate(all_col)                # (T,3)
-    depths = np.concatenate(all_depth)            # (T,)
-    order = np.argsort(depths)                    # 먼 것 먼저
-    polys2d = list(xy[order])
-    cols = cols[order]
+    return dict(tris=np.concatenate(all_tris), normals=np.concatenate(all_n),
+                base=np.concatenate(all_base))
+
+
+def render_view(scene, path, az=52, el=20, title=None, light=(-0.3, -0.5, 0.8),
+                bg="#eef1f5", figsize=(11, 8)):
+    """캐시된 scene을 특정 카메라로 투영·음영·정렬·그리기(tessellation 없음, 빠름)."""
+    right, tup, fwd = _camera(az, el)
+    L = np.array(light, float); L /= np.linalg.norm(L)
+    tris, normals, base = scene["tris"], scene["normals"], scene["base"]
+    n = normals.copy()
+    n[n @ fwd < 0] *= -1                          # 후면 법선(뷰 의존, 저비용)
+    sh = 0.28 + 0.72 * np.clip(n @ L, 0.0, 1.0)
+    cols = np.clip(base * sh[:, None], 0, 1)
+    R2 = np.stack([right, tup], axis=1)
+    xy = tris @ R2                                # (T,3,2)
+    depths = tris.mean(axis=1) @ fwd
+    order = np.argsort(depths)
+    polys2d = list(xy[order]); cols = cols[order]
 
     fig, ax = plt.subplots(figsize=figsize, dpi=130)
     fig.patch.set_facecolor(bg); ax.set_facecolor(bg)
-    pc = PolyCollection(polys2d, facecolors=cols, edgecolors="none", antialiaseds=True)
-    ax.add_collection(pc)
-    allpts = np.vstack(polys2d)
+    ax.add_collection(PolyCollection(polys2d, facecolors=cols, edgecolors="none", antialiaseds=True))
+    allpts = xy.reshape(-1, 2)
     ax.set_xlim(allpts[:, 0].min(), allpts[:, 0].max())
     ax.set_ylim(allpts[:, 1].min(), allpts[:, 1].max())
     ax.set_aspect("equal"); ax.axis("off")
@@ -107,3 +108,9 @@ def render(comp, path, az=52, el=20, title=None, light=(-0.3, -0.5, 0.8),
     fig.savefig(path, bbox_inches="tight", facecolor=bg, pad_inches=0.2)
     plt.close(fig)
     return path
+
+
+def render(comp, path, az=52, el=20, title=None, light=(-0.3, -0.5, 0.8),
+           tol=0.4, bg="#eef1f5", figsize=(11, 8)):
+    """단일 뷰 편의 함수 = tessellate + 1뷰."""
+    return render_view(tessellate_scene(comp, tol), path, az, el, title, light, bg, figsize)
