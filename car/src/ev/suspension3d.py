@@ -128,14 +128,14 @@ def front_corner(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0, rotor_dia
     lo_bj = (x_axle, y - side * 80, axle_z - 78)       # 하부(바깥·아래)
     up_bj = (x_axle, y - side * 105, axle_z + 92)      # 상부(안쪽·위)
 
-    # --- 하부 A암(큼): 전후 피벗 -> 하부 볼조인트 ---
-    parts += _tri_wishbone((x_axle + 155, yi, axle_z - 72),
-                           (x_axle - 155, yi, axle_z - 72),
+    # --- 하부 A암(큼): 전후 피벗 -> 하부 볼조인트 (P7 최적화: 피벗Z -72->-52) ---
+    parts += _tri_wishbone((x_axle + 155, yi, axle_z - 52),
+                           (x_axle - 155, yi, axle_z - 52),
                            lo_bj, thick=18, bush_r=15, bush_len=36, ball_r=16,
                            label="STEEL_LCA")
-    # --- 상부 A암(작음) ---
-    parts += _tri_wishbone((x_axle + 118, yi + side * 18, axle_z + 100),
-                           (x_axle - 118, yi + side * 18, axle_z + 100),
+    # --- 상부 A암(작음) (P7 최적화: 피벗 Y +18->-22, Z +100->+90 -> 캠버게인 -0.022, RC 72mm) ---
+    parts += _tri_wishbone((x_axle + 118, yi - side * 22, axle_z + 90),
+                           (x_axle - 118, yi - side * 22, axle_z + 90),
                            up_bj, thick=14, bush_r=12, bush_len=30, ball_r=13,
                            label="STEEL_UCA")
 

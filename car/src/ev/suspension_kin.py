@@ -19,8 +19,8 @@ def hardpoints(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
     # (Y,Z) 평면. side 부호를 흡수해 바깥(휠)이 +Y가 되도록 y*side
     def yz(Y, Z):
         return np.array([Y * s, Z])
-    P_L = yz(yi, axle_z - 72)                     # LCA 인보드 피벗
-    P_U = yz(yi + s * 18, axle_z + 100)           # UCA 인보드 피벗
+    P_L = yz(yi, axle_z - 52)                     # LCA 인보드 피벗 (P7: -72->-52)
+    P_U = yz(yi - s * 22, axle_z + 90)            # UCA 인보드 피벗 (P7: +18->-22, +100->+90)
     lo_bj = yz(y - s * 80, axle_z - 78)           # 하부 볼조인트
     up_bj = yz(y - s * 105, axle_z + 92)          # 상부 볼조인트
     contact = yz(y, 0.0)                          # 타이어 접지점(휠중심 아래)
