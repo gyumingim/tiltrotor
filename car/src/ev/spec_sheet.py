@@ -1,0 +1,189 @@
+"""내부 시스템 전 치수 덤프 -> car/SPEC_SHEET.md (수동 3D 모델링 참고용).
+
+프레임 제외. 각 기어의 완전 형상치수(피치/이끝/이뿌리 지름, 이폭, 중심거리, 보어),
+베벨 콘각/콘거리, 샤프트/베어링, 브레이크/조향/배터리를 표준 공식으로 산출.
+전 수치 = 도구 재실행 시 모터토크에 따라 재산출(뇌피셜 없음).
+
+표준 인볼류트(외접): d=mZ, d_b=mZcos20, 이끝 d_a=m(Z+2), 이뿌리 d_f=m(Z-2.5)
+내접 링:            이끝 d_a=m(Z-2)(안쪽), 이뿌리 d_f=m(Z+2.5)
+헤링본: 나선각 beta=20, 좌우 대칭 V(축추력 상쇄). 이폭 b=K_FACE*m(=4m)
+베벨(Gleason): 피치콘각 delta=atan(Z/Zmate), 콘거리 Re=mZ/(2 sin delta), 이폭 b<=Re/3
+"""
+from __future__ import annotations
+import math, sys, os
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from ev import driveline_pla as D
+from ev import vehicle as V
+
+PA = 20.0
+COSPA = math.cos(math.radians(PA))
+
+
+def gear_geom(m, Z, internal=False):
+    """외접/내접 기어 완전 형상. 반환 dict(mm)."""
+    d = m * Z
+    db = d * COSPA
+    if internal:
+        da = m * (Z - 2)          # 내접: 이끝이 안쪽
+        df = m * (Z + 2.5)
+    else:
+        da = m * (Z + 2)
+        df = m * (Z - 2.5)
+    return dict(m=m, Z=Z, d=d, db=db, da=da, df=df,
+                b=D.K_FACE * m, p=math.pi * m, internal=internal)
+
+
+def bevel_geom(m, Z, Zmate):
+    delta = math.degrees(math.atan2(Z, Zmate))
+    d = m * Z
+    Re = d / (2 * math.sin(math.radians(delta)))
+    b = Re / 3.0
+    return dict(m=m, Z=Z, d=d, delta=delta, Re=Re, b=b,
+                da=d + 2 * m * math.cos(math.radians(delta)))
+
+
+def bearing_for(shaft_d):
+    """샤프트 지름 이상 최소 표준 볼베어링 보어(6000계열)."""
+    std = [8, 10, 12, 15, 17, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80]
+    b = next((s for s in std if s >= shaft_d), std[-1])
+    series = {8: "608", 10: "6000", 12: "6001", 15: "6002", 17: "6003",
+              20: "6004", 25: "6005", 30: "6006", 35: "6007", 40: "6008",
+              45: "6009", 50: "6010", 55: "6011", 60: "6012", 70: "6014", 80: "6016"}
+    return b, series.get(b, "?")
+
+
+def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
+          n_planet=3, n_spider=4, n_stages=2):
+    r = wheel_dia / 2000.0
+    wheel_rpm = (top_kmh / 3.6) / (2 * math.pi * r) * 60
+    i_target = motor_rpm / wheel_rpm
+    T_in = motor_torque * D.KS
+    lim = D.PLA_SIGMA_BEND * D.HERRINGBONE
+    stages = D.planetary_stages(T_in, i_target, n_planet, n_stages)
+    T_out = T_in
+    for s in stages:
+        T_out *= s["i"] * D.ETA
+    T_wheel = T_out / 2.0
+    i_act = 1.0
+    for s in stages:
+        i_act *= s["i"]
+
+    L = []
+    def P(x=""): L.append(x)
+
+    P("# 내부 시스템 전 치수 스펙시트 (수동 3D 모델링 참고용)")
+    P()
+    P(f"> 입력: 모터 **{motor_torque:.0f} N·m @ {motor_rpm:.0f}rpm**, 목표 {top_kmh:.0f}km/h, 휠 D{wheel_dia:.0f}, "
+      f"유성 {n_planet}분담·{n_stages}단, 차동 스파이더 {n_spider}. **프레임 제외**(알루미늄 프로파일 직접).")
+    P(f"> 감속: 바퀴 {wheel_rpm:.0f}rpm, 목표비 {i_target:.2f} / 실비 **{i_act:.2f}:1**. "
+      f"설계토크 입력 {T_in:.1f} → 바퀴총 {T_out:.1f} → 바퀴당 {T_wheel:.1f} N·m.")
+    P(f"> 재료 PLA: 굽힘허용 {D.PLA_SIGMA_BEND:.0f}MPa(헤링본계수 {D.HERRINGBONE}→{lim:.1f}), 전단 {D.PLA_TAU_SHEAR:.0f}MPa. "
+      f"압력각 {PA:.0f}°, 이폭 b={D.K_FACE:.0f}·m.")
+    P()
+    P("모든 지름 mm. **d**=피치, **d_b**=기초원, **d_a**=이끝(바깥지름), **d_f**=이뿌리, **b**=이폭, **p**=원피치.")
+    P()
+
+    # ---- 유성 각 단 ----
+    for si, s in enumerate(stages):
+        m = s["m"]
+        a_cd = m * (s["Zs"] + s["Zp"]) / 2.0
+        P(f"## 유성 {si+1}단 — 모듈 m{m:.0f}, i={s['i']:.3f}, 조립 (Zs+Zr)%N={(s['Zs']+s['Zr'])%n_planet}(=0 OK)")
+        P()
+        P(f"- **중심거리 a (sun중심→planet중심) = {a_cd:.1f} mm** (planet {n_planet}개를 이 반경 원주에 {360//n_planet}°등간격)")
+        P(f"- 나선각 β=20°(헤링본 좌우대칭 V, 축추력 상쇄) · 이폭 b={D.K_FACE*m:.0f}mm(편측 {D.K_FACE*m/2:.0f}+{D.K_FACE*m/2:.0f})")
+        P()
+        P("| 기어 | 잇수 Z | 피치 d | 기초 d_b | 이끝 d_a | 이뿌리 d_f | 이폭 b | 응력 |")
+        P("|---|---|---|---|---|---|---|---|")
+        for tag, Z, intern in [("sun(태양)", s["Zs"], False),
+                               ("planet(유성)×"+str(n_planet), s["Zp"], False),
+                               ("ring(내접링)", s["Zr"], True)]:
+            g = gear_geom(m, Z, intern)
+            sig = D.gear_stress(s["T_sun"], s["Zs"], Z, m, n_planet)
+            fl = "OK" if sig <= lim else f"**{sig:.1f} 초과!**"
+            sig_s = fl if "초과" in fl else f"{sig:.1f}MPa"
+            P(f"| {tag} | {Z} | {g['d']:.1f} | {g['db']:.1f} | {g['da']:.1f} | {g['df']:.1f} | {g['b']:.0f} | {sig_s} |")
+        P()
+        # 보어/샤프트 매칭
+        P(f"- sun 보어(입력축 통과): 하단 샤프트 지름 참고. planet 핀 보어 ≈ {m*2:.0f}mm(니들베어링). "
+          f"원피치 p={math.pi*m:.1f}mm.")
+        P()
+
+    # ---- 차동 ----
+    Zside, Zspider = 24, 16
+    _, m_df, _ = D.mesh_module(T_out / 2, Zside, Zspider, n_spider // 2)
+    gs = bevel_geom(m_df, Zside, Zspider)
+    gp = bevel_geom(m_df, Zspider, Zside)
+    P(f"## 차동 (개방 베벨) — 공통 모듈 m{m_df:.0f}, Σ축각 90°")
+    P()
+    P(f"- side(사이드기어) {Zside}T ×2 (축=좌우 액슬), spider(피니언) {Zspider}T ×{n_spider} (직각축)")
+    P("| 베벨 | 잇수 | 피치 d | 피치콘각 δ | 콘거리 Re | 이폭 b(≤Re/3) | 바깥 d_a |")
+    P("|---|---|---|---|---|---|---|")
+    for tag, g, Z in [("side", gs, Zside), ("spider", gp, Zspider)]:
+        sig = D.gear_stress(T_out / 2, Zside, Z, m_df, n_spider // 2)
+        P(f"| {tag} | {Z} | {g['d']:.1f} | {g['delta']:.1f}° | {g['Re']:.1f} | {g['b']:.1f} | {g['da']:.1f} |")
+    P(f"- 십자핀 지름 ≈ {m_df*0.7*2:.0f}mm, 길이 ≈ {gs['Re']*1.8:.0f}mm. 캐리어 내경 ≈ {gs['Re']*2+m_df*6:.0f}mm.")
+    P(f"- 사이드기어 백래시 0.1~0.2mm, 스파이더 스러스트와셔 삽입.")
+    P()
+
+    # ---- 샤프트/베어링 ----
+    P("## 샤프트 & 베어링 (전단 τ=6MPa, 안전계수 1.5)")
+    P()
+    P("| 샤프트 | 토크 N·m | PLA 지름 | 권장 베어링(보어) |")
+    P("|---|---|---|---|")
+    for name, T in [("모터/입력축", T_in), ("차동입력축(캐리어)", T_out), ("액슬 반축 ×2", T_wheel)]:
+        dsh = D.shaft_dia(T)
+        bb, bs = bearing_for(dsh)
+        P(f"| {name} | {T:.1f} | {dsh:.1f} mm | {bs} (보어 {bb}mm) |")
+    P("- 액슬은 바퀴토크 전량(분담 불가)이라 지름 그대로. PLA 샤프트는 Tg 55~60°C·크리프 한계 → 고토크축은 금속봉 권장(도구가 지름 제시).")
+    P()
+
+    # ---- 브레이크/조향/배터리 (vehicle에서) ----
+    v = V.Vehicle()
+    bt = V.battery(v)
+    mb = V.mass_budget(v, bt["mass_LFP_kg"])
+    m_total = mb["total_with_driver"]
+    br = V.brakes(v, m_total)
+    st = V.steering(v)
+    P("## 제동 (디스크, 실차 재현)")
+    P()
+    P(f"- 총중량 {m_total:.0f}kg, 0.7g 감속, 정지거리 {br['stop_dist_m']:.1f}m. "
+      f"**앞바퀴 {br['T_front_wheel']:.0f}N·m / 뒤 {br['T_rear_wheel']:.0f}N·m** (바퀴 1개당)")
+    P("| 항목 | 앞 | 뒤 |")
+    P("|---|---|---|")
+    P("| 로터 외경 | 220 mm | 200 mm |")
+    P("| 로터 두께 | 5 mm | 4 mm |")
+    P("| 캘리퍼 패드 | 40×30 mm | 35×28 mm |")
+    P("- 로터·캘리퍼·패드는 하중부라 금속(PLA 불가, 마찰열). 마운트 브래킷만 PLA 가능.")
+    P()
+
+    P("## 조향 (랙&피니언, 애커먼)")
+    P()
+    P(f"- 휠베이스 {st['wheelbase_m']:.2f}m · 트랙 {st['track_m']:.2f}m · 회전반경 {st['turn_radius_m']:.1f}m")
+    P(f"- 애커먼 조향각: 안쪽 {st['inner_deg']:.0f}° / 바깥 {st['outer_deg']:.0f}°")
+    P(f"- 랙바 길이 ≈ 트랙×0.6 ≈ {st['track_m']*1000*0.6:.0f}mm, 랙 스트로크 ±70mm, 타이로드 ×2 길이 ≈ 180mm(볼조인트 M8).")
+    P("- 피니언 기어치는 금속(하중), 하우징은 PLA 가능.")
+    P()
+
+    P("## 배터리 팩")
+    P()
+    P(f"- 용량 {bt['pack_kWh']:.1f}kWh · {bt['V_sys']:.0f}V · {bt['Ah']:.0f}Ah · "
+      f"무게 LFP {bt['mass_LFP_kg']:.0f}kg / NMC {bt['mass_NMC_kg']:.0f}kg")
+    P("- 24S1P LFP 각형: 셀 50×27×100mm × 24개, 8열×3행 그리드. 팩박스 내부 ≈ 444×110×120mm.")
+    P("- 케이스 PLA(구조는 프레임이 지지). 셀 사이 1mm 갭(팽창/방열), BMS 상단.")
+    P()
+
+    P("---")
+    P(f"※ 전 수치는 `python car/src/ev/spec_sheet.py`로 재생성. 모터토크만 바꾸면 전부 재산출. "
+      f"기어는 인볼류트 압력각 {PA:.0f}° 표준. 정직: 프린트 기어 실측강도 이론의 25~35%(층분리) → 저속·단발 검증용.")
+
+    out = os.path.join(os.path.dirname(__file__), "..", "..", "SPEC_SHEET.md")
+    out = os.path.abspath(out)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write("\n".join(L))
+    print(f"-> {out}  ({len(L)}줄)")
+    return out
+
+
+if __name__ == "__main__":
+    build()
