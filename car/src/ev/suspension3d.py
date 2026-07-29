@@ -162,7 +162,8 @@ def front_corner(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0, rotor_dia
     cal.label = "METAL_caliper"; parts.append(cal)
 
     # --- 조향암 + 타이로드(양단 볼조인트) + 스티어링 랙 스터브 ---
-    steer_knuckle = (x_axle - 96, y - side * 92, axle_z - 6)
+    # 애커먼 개선: 볼 14.2도 인보드(킹핀->볼 선이 후축중심 지향) — X4 기구학 근거
+    steer_knuckle = (x_axle - 93, y - side * 116, axle_z - 6)
     rack_pt = (x_axle - 110, side * 60, axle_z - 20)
     parts += _rod((x_axle, y - side * 92, axle_z - 6), steer_knuckle, 10, "STEEL_steer_arm")
     parts += _rod(steer_knuckle, rack_pt, 8, "STEEL_tie_rod", cap=11)
