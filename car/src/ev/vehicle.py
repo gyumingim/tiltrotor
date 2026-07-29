@@ -336,11 +336,20 @@ def performance(v: Vehicle, m_total: float, i_ratio: float, pack_kWh: float) -> 
             grade_max = g_pct
     # 항속: 순항파워 기반
     P_cruise = (v.Crr * m_total * G + 0.5 * RHO * v.CdA * vt ** 2) * vt / v.eta_drive
-    wh_ideal = P_cruise / v.top_kmh * 1000 / 1000        # 이론 평지순항 소비(하한)
+    wh_ideal = P_cruise / v.top_kmh * 1000 / 1000        # 이론 평지순항 소비(하한, 질량결합)
     usable = pack_kWh * v.dod * 1000
     rng = usable / v.consumption_Wh_km                    # 설계 소비율로 통일(배터리와 정합)
+    # X7: 질량결합 현실 소비율 진단(과도·보조부하 마진 1.35) -> 실질 항속. 설계정합은 유지.
+    wh_real = wh_ideal * 1.35
+    rng_mass = usable / wh_real
+    # 구름저항 비중(질량 민감도): 순항력 중 구름항 분율
+    f_roll = v.Crr * m_total * G
+    f_aero = 0.5 * RHO * v.CdA * vt ** 2
+    roll_frac = f_roll / (f_roll + f_aero)
     return {"v_top_kmh": v_top * 3.6, "accel_0_top_s": t, "grade_max_pct": grade_max,
-            "cruise_ideal_Wh_km": wh_ideal, "range_km": rng, "F_wheel_N": F_wheel}
+            "cruise_ideal_Wh_km": wh_ideal, "range_km": rng, "F_wheel_N": F_wheel,
+            "consumption_mass_Wh_km": wh_real, "range_mass_km": rng_mass,
+            "roll_frac_at_top": roll_frac}
 
 
 # ---------------- 통합 리포트 ----------------
@@ -377,6 +386,8 @@ def design_report(v: Vehicle):
     P(f"[성능]  최고속 {pf['v_top_kmh']:.0f}km/h . 0-{v.top_kmh:.0f} {pf['accel_0_top_s']:.1f}s . "
       f"등판 {pf['grade_max_pct']:.0f}% . 항속 {pf['range_km']:.0f}km "
       f"(설계 {v.consumption_Wh_km:.0f}Wh/km, 이론순항 {pf['cruise_ideal_Wh_km']:.0f})")
+    P(f"   [X7 질량결합진단] 현실소비 {pf['consumption_mass_Wh_km']:.0f}Wh/km -> 실질항속 {pf['range_mass_km']:.0f}km "
+      f". 순항력 구름분율 {pf['roll_frac_at_top']*100:.0f}%(질량민감도). 설계70은 보수마진 포함")
     P(f"[조향]  휠베이스 {st['wheelbase_m']:.2f}m 트랙 {st['track_m']:.2f}m . "
       f"애커먼 안{st['inner_deg']:.0f}/밖{st['outer_deg']:.0f}deg . 회전반경 {st['turn_radius_m']:.1f}m")
     P(f"[배터리]  {bat['pack_kWh']:.1f}kWh 72V {bat['Ah']:.0f}Ah . "
