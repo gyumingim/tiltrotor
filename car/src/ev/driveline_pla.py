@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ev.gears3d import valid_planetary
 
-# ---- 재료: PLA ----
+# ---- 재료: PLA (레거시 기본 = 보수적 장기허용, 테스트 호환) ----
 PLA_SIGMA_BEND = 10.0
 PLA_TAU_SHEAR = 6.0
 KF = 1.5
@@ -31,6 +31,43 @@ HERRINGBONE = 1.15
 ETA = 0.95
 K_FACE = 4.0
 STD_MODULES = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20]
+
+# ---- 파라메트릭 강도 모델 (채움·소재·방향·층높이·온도·사용유형) ----
+# base = 100% 채움·잘뽑은 FDM 단기 굽힘강도(MPa), shear = 전단/굽힘 비, Tg(°C).
+# 문헌 범위 라벨(PLA 굽힘 70~110). 네 프린터 시편(ASTM D790) 실측 시 교체.
+MATERIALS = {
+    "PLA":    dict(flex=85.0, shear_ratio=0.55, Tg=57),
+    "PETG":   dict(flex=70.0, shear_ratio=0.55, Tg=80),
+    "PLA-CF": dict(flex=95.0, shear_ratio=0.50, Tg=60),
+    "ABS":    dict(flex=60.0, shear_ratio=0.55, Tg=100),
+}
+# 단기강도 -> 설계허용 감쇠(크리프·피로 반영). ultimate=재료천장(설계margin 0).
+DUTY = {"ultimate": 1.00, "single": 0.60, "intermittent": 0.35, "continuous": 0.20}
+
+
+def pla_allowable(material="PLA", infill=1.0, orientation="flat",
+                  layer_mm=0.2, temp_C=25.0, duty="single"):
+    """채움/소재/방향/층높이/온도/사용유형 -> (굽힘허용 σ, 전단허용 τ, 내역).
+    σ = base × k_infill × k_orient × k_layer × k_temp × k_duty.
+      k_infill = 0.30 + 0.70·infill  (100%→1.0, 선형+오프셋)
+      k_orient = flat(축수직·이빨 층내, 강) 1.0 / upright(축수평, 층분리 취약) 0.60
+      k_layer  = 0.2mm 기준 1.0 (얇을수록 접착↑, 완만)
+      k_temp   = 25°C 1.0 → Tg서 0.30 선형(연화)
+      k_duty   = 단기→허용 감쇠(크리프·피로)
+    """
+    mat = MATERIALS[material]
+    infill = max(0.2, min(1.0, infill))
+    k_infill = 0.30 + 0.70 * infill
+    k_orient = 1.0 if orientation == "flat" else 0.60
+    k_layer = max(0.85, min(1.05, 1.0 - (layer_mm - 0.2) * 0.4))
+    k_temp = max(0.30, min(1.0, 1.0 - (temp_C - 25.0) / (mat["Tg"] - 25.0) * 0.7))
+    k_duty = DUTY[duty]
+    sigma = mat["flex"] * k_infill * k_orient * k_layer * k_temp * k_duty
+    tau = sigma * mat["shear_ratio"]
+    return sigma, tau, dict(base=mat["flex"], k_infill=k_infill, k_orient=k_orient,
+                            k_layer=k_layer, k_temp=k_temp, k_duty=k_duty,
+                            material=material, infill=infill, duty=duty,
+                            orientation=orientation, temp_C=temp_C, layer_mm=layer_mm)
 
 
 def lewis_Y(n):
@@ -64,33 +101,37 @@ def gear_stress(T_ref_Nm, Z_ref, Z_gear, m, n_share):
     return Ft * KF / (b * m * lewis_Y(Z_gear))
 
 
-def shaft_dia(T_Nm, sf=1.5):
-    return (16 * T_Nm * 1000 * sf / (math.pi * PLA_TAU_SHEAR)) ** (1 / 3)
+def shaft_dia(T_Nm, sf=1.5, tau=None):
+    return (16 * T_Nm * 1000 * sf / (math.pi * (tau or PLA_TAU_SHEAR))) ** (1 / 3)
 
 
-def planetary_stages(T_in, i_total, n_planet, n_stages):
+def planetary_stages(T_in, i_total, n_planet, n_stages, sigma=None):
     """다단 유성: 총비를 n_stages로 분할. 각 단 (Zs,Zp,Zr,i,module,T_sun) 반환.
-    R1: 단일단 고비율은 링 과대 -> 2단(각 ~sqrt(i))으로 링 축소."""
+    R1: 단일단 고비율은 링 과대 -> 2단(각 ~sqrt(i))으로 링 축소.
+    sigma=메시 허용응력(헤링본 포함). None이면 레거시 기본."""
     i_stage = i_total ** (1.0 / n_stages)
     stages = []
     T = T_in
     for s in range(n_stages):
         Zs, Zp, Zr, i = valid_planetary(i_stage, n_planet)
-        _, m, over = mesh_module(T, Zs, Zs, n_planet)     # sun 기준 단일모듈
+        Zcrit = min(Zs, Zp)                               # 최약(잇수최소)=planet이 지배
+        _, m, over = mesh_module(T, Zs, Zcrit, n_planet, sigma=sigma)  # 최약기어 기준 단일모듈
         stages.append(dict(Zs=Zs, Zp=Zp, Zr=Zr, i=i, m=m, T_sun=T, over=over))
         T = T * i * ETA                                   # 다음 단 입력토크
     return stages
 
 
 def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
-           n_planet=3, n_spider=4, n_stages=1):
+           n_planet=3, n_spider=4, n_stages=1, sigma_bend=None, tau_shear=None):
     r = wheel_dia / 2000.0
     wheel_rpm = (top_kmh / 3.6) / (2 * math.pi * r) * 60
     i_target = motor_rpm / wheel_rpm
     T_in = motor_torque * KS
-    lim = PLA_SIGMA_BEND * HERRINGBONE
+    sb = sigma_bend if sigma_bend is not None else PLA_SIGMA_BEND
+    ts = tau_shear if tau_shear is not None else PLA_TAU_SHEAR
+    lim = sb * HERRINGBONE
 
-    stages = planetary_stages(T_in, i_target, n_planet, n_stages)
+    stages = planetary_stages(T_in, i_target, n_planet, n_stages, sigma=lim)
     i_act = 1.0
     for s in stages:
         i_act *= s["i"]
@@ -100,11 +141,12 @@ def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
     T_wheel = T_out / 2.0
 
     Zside, Zspider = 24, 16
-    _, m_df, over_df = mesh_module(T_out / 2, Zside, Zspider, n_spider // 2)
+    _, m_df, over_df = mesh_module(T_out / 2, Zside, Zspider, n_spider // 2, sigma=lim)
 
     print("=" * 70)
     print(f"DIY 전기차 - PLA 유성({n_stages}단) 구동계 치수 [검증판]")
     print("=" * 70)
+    print(f"재료허용  굽힘 {sb:.1f}MPa(헤링본→{lim:.1f}) . 전단 {ts:.1f}MPa")
     print(f"입력  모터 {motor_torque:.1f} N.m @ {motor_rpm:.0f}rpm . 목표 {top_kmh:.0f}km/h . 휠 D{wheel_dia:.0f}")
     print(f"감속  바퀴 {wheel_rpm:.0f}rpm -> 목표 {i_target:.2f} / 실비 {i_act:.2f}:1")
     print(f"설계토크  입력 {T_in:.1f} -> 출력(바퀴총) {T_out:.1f} -> 바퀴당 {T_wheel:.1f} N.m\n")
@@ -131,7 +173,7 @@ def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
 
     print(f"\n{'샤프트':<18}{'토크':>7}{'PLA D':>9}")
     for name, T in [("모터/입력축", T_in), ("차동입력축(캐리어)", T_out), ("액슬반축 x2", T_wheel)]:
-        print(f"{name:<18}{T:>6.1f}{shaft_dia(T):>7.1f}mm")
+        print(f"{name:<18}{T:>6.1f}{shaft_dia(T, tau=ts):>7.1f}mm")
 
     print("\n" + "-" * 70)
     print("맞물림 메시는 단일모듈(조립가능). 링은 내접이라 같은모듈서 더 강함.")
@@ -147,8 +189,19 @@ def main():
     ap.add_argument("--top-kmh", type=float, default=40.0)
     ap.add_argument("--wheel-dia", type=float, default=450.0)
     ap.add_argument("--stages", type=int, default=2)      # R1: 2단 기본(링 축소)
+    ap.add_argument("--material", default="PLA", choices=list(MATERIALS))
+    ap.add_argument("--infill", type=float, default=1.0)  # 0.2~1.0 (기본 100%)
+    ap.add_argument("--orientation", default="flat", choices=["flat", "upright"])
+    ap.add_argument("--layer", type=float, default=0.2)
+    ap.add_argument("--temp", type=float, default=25.0)
+    ap.add_argument("--duty", default="single", choices=list(DUTY))
     a = ap.parse_args()
-    design(a.motor_torque, a.motor_rpm, a.top_kmh, a.wheel_dia, n_stages=a.stages)
+    sig, tau, br = pla_allowable(a.material, a.infill, a.orientation, a.layer, a.temp, a.duty)
+    print(f"[강도] {a.material} 채움{a.infill*100:.0f}% {a.orientation} {a.layer}mm {a.temp:.0f}C {a.duty}"
+          f" -> 굽힘 {sig:.1f}MPa (base{br['base']:.0f} ×채움{br['k_infill']:.2f}"
+          f" ×방향{br['k_orient']:.2f} ×층{br['k_layer']:.2f} ×온도{br['k_temp']:.2f} ×사용{br['k_duty']:.2f})")
+    design(a.motor_torque, a.motor_rpm, a.top_kmh, a.wheel_dia, n_stages=a.stages,
+           sigma_bend=sig, tau_shear=tau)
 
 
 if __name__ == "__main__":

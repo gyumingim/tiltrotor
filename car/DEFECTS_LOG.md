@@ -43,6 +43,20 @@
 - **D5 개선(부분)**: 차동 베벨을 apex 원점공유·Gleason 콘거리·올바른 비례(사이드>스파이더)로 재배치. 축·방향 정확. **단 프러스텀 콘 접점의 본체 겹침 잔존** — 정밀 비겹침은 인볼류트-온-콘 완전 치형생성 필요(고비용, 향후). 현 상태: 기하근거 있는 인식가능 근사.
 - 추가 서브시스템 3D(조향랙·배터리팩) 완료. 서스암 등 선택[열림].
 
+## 2026-07-29 (강도 파라메트릭化 세션)
+
+### S12 — 유성 모듈을 최약기어 아닌 sun 기준으로 사이징 [닫힘]
+- 발견: 100% 채움 최대강도 재산출 중 planet(9T) 응력이 메시한계 대비 92MPa로 대폭 초과.
+- 원인: `planetary_stages`가 `mesh_module(T, Zs, Zs, ...)` — Z_crit=Zs(24). 실제 최약은 planet(9T, Lewis Y 최소).
+  기존 보수값(σ10)에선 모듈이 커서 가려졌으나(그래도 planet 12.7 초과 플래그), 강도 올리자 노출.
+- 조치: `Zcrit=min(Zs,Zp)`로 최약기어 기준 사이징. planet 이제 한계 내(38.9/52.0 ≤ 58.6). 차동은 이미 spider(약) 기준이라 정상.
+
+### 강도 파라메트릭 모델 추가
+- `pla_allowable(material,infill,orientation,layer,temp,duty)`: 채움·소재·방향·층높이·온도·사용유형 → 굽힘/전단 허용.
+  σ = base × k_infill(0.3+0.7·infill) × k_orient(flat1.0/upright0.6) × k_layer × k_temp(Tg연화) × k_duty.
+- 레거시 기본(σ10/τ6)은 override None시 유지 → 테스트 호환. 100% 채움 single=51MPa로 재산출 시 링 D336→D210.
+- 문헌 라벨(PLA 굽힘 85 base). ASTM D790 시편 실측 시 MATERIALS 교체.
+
 ## 통과 기준
 - 유성기어 렌더에서 sun-planet-ring 삼자 물림이 시각·수치로 확인.
 - 조립조건 assert 통과.

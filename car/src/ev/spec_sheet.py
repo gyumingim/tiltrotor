@@ -54,13 +54,16 @@ def bearing_for(shaft_d):
 
 
 def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
-          n_planet=3, n_spider=4, n_stages=2):
+          n_planet=3, n_spider=4, n_stages=2,
+          material="PLA", infill=1.0, orientation="flat", layer_mm=0.2,
+          temp_C=25.0, duty="single"):
     r = wheel_dia / 2000.0
     wheel_rpm = (top_kmh / 3.6) / (2 * math.pi * r) * 60
     i_target = motor_rpm / wheel_rpm
     T_in = motor_torque * D.KS
-    lim = D.PLA_SIGMA_BEND * D.HERRINGBONE
-    stages = D.planetary_stages(T_in, i_target, n_planet, n_stages)
+    sig_b, tau_b, br = D.pla_allowable(material, infill, orientation, layer_mm, temp_C, duty)
+    lim = sig_b * D.HERRINGBONE
+    stages = D.planetary_stages(T_in, i_target, n_planet, n_stages, sigma=lim)
     T_out = T_in
     for s in stages:
         T_out *= s["i"] * D.ETA
@@ -78,8 +81,11 @@ def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
       f"유성 {n_planet}분담·{n_stages}단, 차동 스파이더 {n_spider}. **프레임 제외**(알루미늄 프로파일 직접).")
     P(f"> 감속: 바퀴 {wheel_rpm:.0f}rpm, 목표비 {i_target:.2f} / 실비 **{i_act:.2f}:1**. "
       f"설계토크 입력 {T_in:.1f} → 바퀴총 {T_out:.1f} → 바퀴당 {T_wheel:.1f} N·m.")
-    P(f"> 재료 PLA: 굽힘허용 {D.PLA_SIGMA_BEND:.0f}MPa(헤링본계수 {D.HERRINGBONE}→{lim:.1f}), 전단 {D.PLA_TAU_SHEAR:.0f}MPa. "
-      f"압력각 {PA:.0f}°, 이폭 b={D.K_FACE:.0f}·m.")
+    P(f"> 재료 {material} **채움 {infill*100:.0f}%** {orientation} {layer_mm}mm {temp_C:.0f}°C **{duty}**: "
+      f"굽힘허용 **{sig_b:.1f}MPa**(헤링본→{lim:.1f}), 전단 {tau_b:.1f}MPa. 압력각 {PA:.0f}°, 이폭 b={D.K_FACE:.0f}·m.")
+    P(f"> 강도내역: base {br['base']:.0f} × 채움{br['k_infill']:.2f} × 방향{br['k_orient']:.2f} × "
+      f"층{br['k_layer']:.2f} × 온도{br['k_temp']:.2f} × 사용{br['k_duty']:.2f}. "
+      f"(연속주행이면 duty=continuous로 재산출 권장)")
     P()
     P("모든 지름 mm. **d**=피치, **d_b**=기초원, **d_a**=이끝(바깥지름), **d_f**=이뿌리, **b**=이폭, **p**=원피치.")
     P()
@@ -111,7 +117,7 @@ def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
 
     # ---- 차동 ----
     Zside, Zspider = 24, 16
-    _, m_df, _ = D.mesh_module(T_out / 2, Zside, Zspider, n_spider // 2)
+    _, m_df, _ = D.mesh_module(T_out / 2, Zside, Zspider, n_spider // 2, sigma=lim)
     gs = bevel_geom(m_df, Zside, Zspider)
     gp = bevel_geom(m_df, Zspider, Zside)
     P(f"## 차동 (개방 베벨) — 공통 모듈 m{m_df:.0f}, Σ축각 90°")
@@ -127,12 +133,12 @@ def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
     P()
 
     # ---- 샤프트/베어링 ----
-    P("## 샤프트 & 베어링 (전단 τ=6MPa, 안전계수 1.5)")
+    P(f"## 샤프트 & 베어링 (전단 τ={tau_b:.1f}MPa, 안전계수 1.5)")
     P()
     P("| 샤프트 | 토크 N·m | PLA 지름 | 권장 베어링(보어) |")
     P("|---|---|---|---|")
     for name, T in [("모터/입력축", T_in), ("차동입력축(캐리어)", T_out), ("액슬 반축 ×2", T_wheel)]:
-        dsh = D.shaft_dia(T)
+        dsh = D.shaft_dia(T, tau=tau_b)
         bb, bs = bearing_for(dsh)
         P(f"| {name} | {T:.1f} | {dsh:.1f} mm | {bs} (보어 {bb}mm) |")
     P("- 액슬은 바퀴토크 전량(분담 불가)이라 지름 그대로. PLA 샤프트는 Tg 55~60°C·크리프 한계 → 고토크축은 금속봉 권장(도구가 지름 제시).")
