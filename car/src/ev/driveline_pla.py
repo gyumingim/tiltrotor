@@ -25,7 +25,7 @@ from ev.gears3d import valid_planetary
 # ---- 재료: PLA (레거시 기본 = 보수적 장기허용, 테스트 호환) ----
 PLA_SIGMA_BEND = 10.0
 PLA_TAU_SHEAR = 6.0
-KF = 1.5
+KF = 1.7    # 응력집중·적용계수. X1 기어치 FEA로 검증: FEA/Lewis=1.71(vM)~2.06(주응력), 잘필렛뿌리 ~1.7 -> 1.5(낙관)→1.7(보수) 격상
 KS = 1.5
 HERRINGBONE = 1.15
 ETA = 0.95
