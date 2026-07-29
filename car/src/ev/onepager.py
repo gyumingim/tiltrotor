@@ -505,6 +505,13 @@ def build():
     hero_img = figure("vehicle_render.png", "완성 어셈블리 — 백본 섀시 + 코액셜 e-액슬", "조립도")
     dims_img = figure("dimensions_sheet.png", "공식 산출 치수 종합 시트", "치수도")
 
+    # 차량 다각도 뷰
+    view_imgs = "".join(filter(None, [
+        figure("vehicle_render.png", "앞 3/4 뷰 — 전체 어셈블리", "조립도"),
+        figure("vehicle_render_rear.png", "뒤 3/4 뷰 — 반대편", "조립도"),
+        figure("vehicle_render_top.png", "탑 뷰 — 패키징 레이아웃", "조립도"),
+    ]))
+
     pt_imgs = "".join(filter(None, [
         figure("powertrain_render.png", "코액셜 e-액슬 (모터 → 2단 유성 → 차동)", "3D"),
         figure("planetary_render.png", "유성 감속기 — 인볼류트 sun·planet·ring", "3D"),
@@ -514,8 +521,11 @@ def build():
     ]))
     ch_imgs = "".join(filter(None, [
         figure("frame_render.png", "알루미늄 8080 / 4040 백본 공간 프레임", "3D"),
-        figure("corner_render.png", "코너 모듈 — 업라이트+허브+로터+캘리퍼+조향암", "3D"),
-        figure("wheel_render.png", "벌집 비공기압 휠 (PLA / TPU)", "3D"),
+        figure("suspension_render.png", "전륜 더블위시본 코너 — A암+코일오버+너클+조향", "3D"),
+        figure("wheel_render.png", "비공기압 휠 — 타이어+합금림+스포크", "3D"),
+        figure("steering_render.png", "랙 & 피니언 조향 — 타이로드+유니버설조인트+부츠", "3D"),
+        figure("battery_render.png", "24S LFP 프리즈매틱 팩 — 셀+부스바+BMS", "3D"),
+        figure("corner_render.png", "코너 모듈(레거시) — 업라이트+허브+로터+캘리퍼", "3D"),
     ]))
 
     # --------------------------------------------------------- 원문 리포트
@@ -593,6 +603,7 @@ def build():
     <div class="kv">{overview_kv_html}</div>
   </div>
   {("<div style='margin-top:26px'>" + dims_img + "</div>") if dims_img else ""}
+  {("<div style='margin-top:26px'><div class='grid-3'>" + view_imgs + "</div></div>") if view_imgs else ""}
 </div></section>
 
 <section id="powertrain"><div class="wrap">
