@@ -160,6 +160,10 @@ def front_corner(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0, rotor_dia
     cal = bd.Pos(x_axle - rotor_dia / 2 + 14, y - side * 30, axle_z + rotor_dia / 2 - 16) * \
         bd.Box(48, 40, 62)
     cal.label = "METAL_caliper"; parts.append(cal)
+    # X9 결함 구현: 캘리퍼-업라이트 사이 금속 브래킷(PLA 직결 금지 - 로터 열소킹 Tg57C 초과).
+    brk = bd.Pos(x_axle - rotor_dia / 2 + 30, y - side * 66, axle_z + rotor_dia / 2 - 16) * \
+        bd.Box(60, 22, 46)
+    brk.label = "STEEL_caliper_bracket"; parts.append(brk)
 
     # --- 조향암 + 타이로드(양단 볼조인트) + 스티어링 랙 스터브 ---
     # 애커먼 개선: 볼 14.2도 인보드(킹핀->볼 선이 후축중심 지향) — X4 기구학 근거
