@@ -43,8 +43,108 @@ class Vehicle:
         return self.wheel_dia_mm / 2000.0
 
 
-# ---------------- 중량 (바텀업) ----------------
-def mass_budget(v: Vehicle, battery_kg: float) -> dict:
+# ---------------- 중량: 재료·형상 계수 (라벨 근거) ----------------
+# 재료 밀도 [g/mm^3]. PLA/TPU/알루미늄/강. 라벨 접두사로 매핑.
+DENSITY = {"aluminum": 2.70e-3, "steel": 7.85e-3, "pla": 1.24e-3, "tpu": 1.21e-3}
+
+# FDM/폼 형상계수: 3D 솔리드 부피 -> 실제 부품 질량.
+# 3D 모델의 솔리드는 시각/구조 대역이다. 실제 프린트 부품은 '벽 셸 + 성긴 인필'
+# 이라 솔리드가 아니고, 시트는 폼, T-슬롯 프레임은 속 빈 압출이다. 따라서 솔리드
+# 부피에 형상계수를 곱해 실물 질량으로 환산(안 하면 마이크로카가 ~580kg 비현실).
+INFILL_PRINT = 0.35   # FDM 구조부품(기어·업라이트·휠 림/허브/스포크): 벽 3겹+인필 ~25%
+INFILL_PANEL = 0.15   # 외피 패널(플로어팬/실/노즈/리어/대시): 얇은 셸(속 비움)
+INFILL_TIRE = 0.35    # 벌집(허니컴) 프린트 타이어
+FOAM_SEAT = 0.10      # 시트 = 폼+커버+프레임(솔리드 블록은 대역)
+WIRING_KG = 12.0      # 배선/하네스/커넥터(3D 미모델 -> 추정 유지)
+FASTENER_FRAC = 0.03  # 볼트/브래킷/체결(3D 미모델 -> 추정 유지)
+MOTOR_KG = 15.0       # 모터: 3D는 중공 셸 근사라 부피x밀도 대신 추정(전기모터 ~15kg)
+
+_GEOM_CACHE = {}
+
+
+def _classify_material(label: str) -> str:
+    """라벨 접두사 -> 재료 카테고리(밀도 매핑). motor/battery는 별도 고정처리."""
+    L = (label or "").upper()
+    if L.startswith("MOTOR_") or L.startswith("STEEL_ENDBELL") or L.startswith("STEEL_TERMINAL"):
+        return "motor"            # 모터 하우징: 고정 추정으로 흡수(부피x밀도 안 함)
+    if L.startswith("CELL_") or L.startswith("COPPER_"):
+        return "battery"          # 셀/버스바: 팩 고정질량으로 흡수(이중계산 방지)
+    if L.startswith("AL"):
+        return "aluminum"         # AL8080/AL4080/AL_gearbox/AL_motor_mount
+    if L.startswith("STEEL_") or L.startswith("METAL_"):
+        return "steel"
+    if L.startswith("TIRE") or L.startswith("TPU_") or L.startswith("SEAT"):
+        return "tpu"              # 타이어/부츠/시트(고무·폼 대역)
+    return "pla"                  # PLA_*/RIM/hub 및 기본(프린트 부품)
+
+
+def _classify_component(sub_label: str, leaf_label: str) -> str:
+    """서브어셈블리 + 리프 라벨 -> mass_budget 컴포넌트 버킷."""
+    L = (leaf_label or "").upper()
+    if L.startswith("TIRE") or L.startswith("RIM") or L.startswith("PLA_HUB") \
+            or L.startswith("PLA_SPOKE"):
+        return "wheels"           # 휠 부품은 어느 축이든 wheels로
+    if sub_label == "chassis":
+        return "frame"
+    if sub_label == "powertrain_rear":
+        if L.startswith("MOTOR_") or L.startswith("STEEL_ENDBELL") \
+                or L.startswith("STEEL_TERMINAL"):
+            return "motor"
+        return "driveline"        # 유성·차동·하우징·반축·베어링·커플링
+    if sub_label in ("front_axle", "steering"):
+        return "susp_steer_brake"
+    if sub_label == "battery":
+        return "battery"
+    if sub_label == "body":
+        return "seats_body_wiring"
+    return "other"
+
+
+# ---------------- 중량: 실측 3D 솔리드 부피 적분 ----------------
+def mass_from_geometry(v: Vehicle, battery_kg: float, motor_kg: float = MOTOR_KG) -> dict:
+    """실제 3D 어셈블리를 만들어 리프 솔리드의 부피x밀도를 적분.
+    반환: 컴포넌트x재료, 서브어셈블리, 재료별 '순수 솔리드' 질량(형상계수 미적용).
+    부피는 강체변환 불변이라 로컬 리프에서 계산(전역변환 안 함 -> 260솔리드 ~0.1s).
+    caveat: 배터리=팩 고정질량(셀 솔리드 합 안 씀), 모터=고정 추정(중공 셸)."""
+    from ev.assembly import build_vehicle
+    from ev.inspect3d import _leaves
+    key = (round(v.length_m, 4), round(v.width_m, 4))
+    comp = _GEOM_CACHE.get(key)
+    if comp is None:
+        comp = build_vehicle(v.length_m, v.width_m)
+        _GEOM_CACHE[key] = comp
+
+    comp_mat = {}     # {component: {material: kg_solid}}
+    sub_raw = {}      # {sub_label: kg_solid}
+    mat_total = {}    # {material: kg_solid}
+    n_solids = 0
+    for sub in comp.children:
+        acc = []
+        _leaves(sub, acc)
+        for leaf in acc:
+            n_solids += 1
+            mat = _classify_material(leaf.label)
+            if mat in ("motor", "battery"):
+                continue          # 고정처리(부피x밀도 하지 않음)
+            try:
+                vol = leaf.volume
+            except Exception:
+                vol = 0.0
+            m = vol * DENSITY[mat] / 1000.0        # g -> kg
+            bucket = _classify_component(sub.label, leaf.label)
+            comp_mat.setdefault(bucket, {})
+            comp_mat[bucket][mat] = comp_mat[bucket].get(mat, 0.0) + m
+            sub_raw[sub.label] = sub_raw.get(sub.label, 0.0) + m
+            mat_total[mat] = mat_total.get(mat, 0.0) + m
+
+    comp_raw = {c: sum(d.values()) for c, d in comp_mat.items()}
+    return {"component_material": comp_mat, "component_raw": comp_raw,
+            "subassembly_raw": sub_raw, "material_total": mat_total,
+            "n_solids": n_solids, "motor_fixed": motor_kg, "battery_fixed": battery_kg}
+
+
+# ---------------- 중량 (바텀업): 추정 기반(원본 보존) ----------------
+def _mass_budget_estimate(v: Vehicle, battery_kg: float) -> dict:
     # 프레임: 실제 생성 프레임(frame3d)에서 길이x(kg/m) 산출 -> 3D와 단일 진실원천
     from ev.frame3d import frame_length_mass
     _, frame = frame_length_mass(v.length_m, v.width_m)
@@ -58,6 +158,83 @@ def mass_budget(v: Vehicle, battery_kg: float) -> dict:
             "battery": battery_kg, "susp_steer_brake": susp_steer_brake,
             "seats_body_wiring": seats_body_wiring, "curb": curb,
             "total_with_driver": curb + v.driver_kg}
+
+
+# ---------------- 중량 (바텀업): 기하 기반(형상계수 보정) ----------------
+def mass_budget(v: Vehicle, battery_kg: float, use_geometry: bool = True) -> dict:
+    """컴포넌트 질량 산출. 기본은 실측 3D 솔리드 부피 기반(형상계수 보정).
+    신뢰 가능한 곳은 기하로: 서스펜션 금속·구동계 금속(솔리드 실물), 휠·바디(프린트).
+    대역인 곳은 추정 유지: 모터(중공 셸), 배선/체결(3D 미모델).
+    프레임은 T-슬롯 압출이 속 비어서 솔리드 부피가 3배 과대 -> 공표 선밀도(kg/m) 유지.
+    기존 키(frame/wheels/motor/driveline/battery/susp_steer_brake/seats_body_wiring/
+    curb/total_with_driver) 전부 보존. use_geometry=False면 원본 추정치."""
+    from ev.frame3d import frame_length_mass
+    if not use_geometry:
+        return _mass_budget_estimate(v, battery_kg)
+    try:
+        gm = mass_from_geometry(v, battery_kg)
+        cm = gm["component_material"]
+
+        def g(comp, mat):
+            return cm.get(comp, {}).get(mat, 0.0)
+
+        # 프레임: 압출 공표 선밀도(솔리드 부피는 T-슬롯 중공 무시로 과대) -> 3D 길이 정합
+        _, frame = frame_length_mass(v.length_m, v.width_m)
+        # 휠: 허니컴 타이어(TPU) + 프린트 림/허브/스포크(PLA), 둘 다 인필 보정
+        wheels = g("wheels", "tpu") * INFILL_TIRE + g("wheels", "pla") * INFILL_PRINT
+        # 구동계: 프린트 기어(PLA) 인필 + 솔리드 금속(강 반축·베어링·커플링, 알루미늄 하우징)
+        driveline = (g("driveline", "pla") * INFILL_PRINT
+                     + g("driveline", "steel") + g("driveline", "aluminum"))
+        # 서스/조향/제동: 솔리드 강(암·코일오버·스핀들·로터·랙) + 프린트 업라이트 + TPU 부츠
+        susp_steer_brake = (g("susp_steer_brake", "steel")
+                            + g("susp_steer_brake", "pla") * INFILL_PRINT
+                            + g("susp_steer_brake", "tpu"))
+        # 시트/바디/배선: 외피 패널(얇은 셸) + 시트(폼) + 배선 추정
+        seats_body_wiring = (g("seats_body_wiring", "pla") * INFILL_PANEL
+                             + g("seats_body_wiring", "tpu") * FOAM_SEAT + WIRING_KG)
+        motor = MOTOR_KG
+        subtotal = (frame + wheels + motor + driveline + battery_kg
+                    + susp_steer_brake + seats_body_wiring)
+        fasteners = subtotal * FASTENER_FRAC          # 볼트/브래킷(3D 미모델)
+        curb = subtotal + fasteners
+        return {"frame": frame, "wheels": wheels, "motor": motor, "driveline": driveline,
+                "battery": battery_kg, "susp_steer_brake": susp_steer_brake,
+                "seats_body_wiring": seats_body_wiring, "fasteners": fasteners,
+                "curb": curb, "total_with_driver": curb + v.driver_kg,
+                "source": "geometry", "geometry": gm}
+    except Exception as e:                            # 3D 실패 시 추정치로 폴백(견고성)
+        mb = _mass_budget_estimate(v, battery_kg)
+        mb["source"] = "estimate(fallback: %s)" % type(e).__name__
+        return mb
+
+
+# ---------------- 중량: 추정 vs 기하 비교표 ----------------
+def mass_compare(v: Vehicle, battery_kg: float):
+    """컴포넌트별 추정치 vs 기하유도(보정) + 원시 솔리드 부피 질량을 표로 출력."""
+    est = _mass_budget_estimate(v, battery_kg)
+    geo = mass_budget(v, battery_kg, use_geometry=True)
+    gm = geo.get("geometry", {})
+    raw = gm.get("component_raw", {})
+    keys = ["frame", "wheels", "motor", "driveline", "battery",
+            "susp_steer_brake", "seats_body_wiring"]
+    print("[중량 비교]  추정 vs 실측3D솔리드(보정)  단위 kg")
+    print("  %-20s %8s %10s %8s   %s" % ("component", "estimate", "geom(보정)",
+                                          "delta", "원시솔리드"))
+    for k in keys:
+        e = est.get(k, 0.0)
+        gv = geo.get(k, 0.0)
+        rv = raw.get(k, None)
+        # 모터=중공 셸(부피x밀도 미적용), 배터리=팩 고정질량 -> 원시 솔리드 무의미
+        rs = "   (고정)" if k in ("motor", "battery") or rv is None else "%8.1f" % rv
+        print("  %-20s %8.1f %10.1f %+8.1f   %s" % (k, e, gv, gv - e, rs))
+    print("  %-20s %8.1f %10.1f %+8.1f" % ("curb", est["curb"], geo["curb"],
+                                           geo["curb"] - est["curb"]))
+    print("  %-20s %8.1f %10.1f %+8.1f" % ("total_with_driver",
+          est["total_with_driver"], geo["total_with_driver"],
+          geo["total_with_driver"] - est["total_with_driver"]))
+    mt = gm.get("material_total", {})
+    print("  원시 솔리드 재료합:  " + " ".join("%s %.0f" % (m, mt[m])
+          for m in sorted(mt)) + "  (형상계수 前, %d솔리드)" % gm.get("n_solids", 0))
 
 
 # ---------------- 도로부하 / 파워트레인 ----------------
@@ -182,10 +359,13 @@ def design_report(v: Vehicle):
     P(f"제원 L{v.length_m}xW{v.width_m}m . 휠 D{v.wheel_dia_mm:.0f} . {v.n_seat}인 . 목표 {v.top_kmh:.0f}km/h")
     P(f"입력 모터 {v.motor_torque_Nm:.0f}Nm@{v.motor_rpm:.0f}rpm . 항속 {v.range_km:.0f}km . 등판 {v.grade_pct:.0f}%\n")
 
-    P(f"[중량 바텀업]  공차 {mb['curb']:.0f}kg + 운전자 {v.driver_kg:.0f} = 총 {m:.0f}kg")
+    src = mb.get("source", "geometry")
+    P(f"[중량 바텀업]  공차 {mb['curb']:.0f}kg + 운전자 {v.driver_kg:.0f} = 총 {m:.0f}kg  (출처: {src})")
     P(f"   프레임{mb['frame']:.0f} 배터리{mb['battery']:.0f} 휠{mb['wheels']:.0f} "
       f"모터{mb['motor']:.0f} 구동{mb['driveline']:.0f} 서스/조향/제동{mb['susp_steer_brake']:.0f} "
-      f"시트/바디/배선{mb['seats_body_wiring']:.0f}\n")
+      f"시트/바디/배선{mb['seats_body_wiring']:.0f} 체결{mb.get('fasteners', 0.0):.0f}")
+    mass_compare(v, bat["mass_LFP_kg"])
+    P("")
 
     P(f"[파워트레인]  순항 {rl['P_cruise_kW']:.2f}kW . {v.grade_pct:.0f}%등판 {rl['P_grade_kW']:.2f}kW")
     P(f"   바퀴수요토크 {rl['T_demand_axle']:.0f}Nm . 트랙션한계 {rl['T_traction_axle']:.0f}Nm "
