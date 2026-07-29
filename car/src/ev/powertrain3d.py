@@ -167,6 +167,17 @@ def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_plan
     ls = bd.Pos(0, 0, -half / 2) * bd.Cylinder(22, half)      # 좌측 반축(코액셜 관통)
     ls.label = "STEEL_halfshaft_L"; parts.append(ls)
 
+    # --- 후륜 디스크 브레이크 2 (X12: BOM 발견 - 후륜 제동 누락 해소. 아웃보드 로터+캘리퍼+금속브래킷) ---
+    rear_rotor_dia = 200.0                                # 후륜 로터(스펙: 전220/후200)
+    for s in (+1, -1):
+        zc = s * (half - 95)                             # 바퀴 안쪽
+        rotor = bd.Pos(0, 0, zc) * (bd.Cylinder(rear_rotor_dia / 2, 4) - bd.Cylinder(35, 6))
+        rotor.label = "STEEL_rear_rotor"; parts.append(rotor)
+        cal = bd.Pos(rear_rotor_dia / 2 - 16, 0, zc) * bd.Box(44, 60, 36)   # 캘리퍼(로터 가장자리)
+        cal.label = "METAL_rear_caliper"; parts.append(cal)
+        brk = bd.Pos(rear_rotor_dia / 2 - 34, -22, zc) * bd.Box(50, 20, 44)  # 금속 마운트브래킷
+        brk.label = "STEEL_rear_caliper_bracket"; parts.append(brk)
+
     # --- 바퀴 2 (반축 끝) ---
     for s in (+1, -1):
         wl = bd.Pos(0, 0, s * half) * (bd.Rot(0, 0, 0) * wheel(wheel_dia, bore=60))
