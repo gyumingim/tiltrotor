@@ -57,35 +57,42 @@ def render(comp, path, az=52, el=20, title=None, light=(-0.3, -0.5, 0.8),
             items.append((acc * c, getattr(c, "label", None)))
     walk(comp, bd.Location())
 
-    polys2d, cols, depths = [], [], []
+    # 부품별로 삼각형 배치를 numpy 벡터화(파이썬 삼각형 루프 제거 -> 대규모 어셈블리 고속).
+    R2 = np.stack([right, tup], axis=1)          # (3,2) 투영행렬
+    all_xy, all_col, all_depth = [], [], []
     for c, label in items:
-        base = _basecolor(label)
+        base = np.array(_basecolor(label))
         try:
             verts, faces = c.tessellate(tol)
         except Exception:
             continue
-        P = np.array([[v.X, v.Y, v.Z] for v in verts])
-        if not len(P):
+        if not len(verts) or not len(faces):
             continue
-        for t in faces:
-            tri = P[list(t)]
-            n = np.cross(tri[1] - tri[0], tri[2] - tri[0])
-            nn = np.linalg.norm(n)
-            if nn < 1e-9:
-                continue
-            n /= nn
-            if np.dot(n, fwd) < 0:               # 후면 컬링(카메라 반대)
-                n = -n
-            sh = 0.28 + 0.72 * max(0.0, float(np.dot(n, L)))
-            col = tuple(min(1.0, ch * sh) for ch in base)
-            xy = np.column_stack([tri @ right, tri @ tup])
-            polys2d.append(xy)
-            cols.append(col)
-            depths.append(float(tri.mean(axis=0) @ fwd))
+        P = np.array([[v.X, v.Y, v.Z] for v in verts])
+        F = np.asarray(faces, dtype=np.int64)
+        tris = P[F]                              # (M,3,3)
+        n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+        ln = np.linalg.norm(n, axis=1)
+        ok = ln > 1e-9
+        if not ok.any():
+            continue
+        tris, n, ln = tris[ok], n[ok], ln[ok]
+        n /= ln[:, None]
+        n[np.einsum("ij,j->i", n, fwd) < 0] *= -1        # 후면 법선 뒤집기
+        sh = 0.28 + 0.72 * np.clip(n @ L, 0.0, 1.0)      # (M,)
+        col = np.clip(base[None, :] * sh[:, None], 0, 1)  # (M,3)
+        xy = tris @ R2                            # (M,3,2)
+        depth = (tris.mean(axis=1) @ fwd)         # (M,)
+        all_xy.append(xy); all_col.append(col); all_depth.append(depth)
 
-    order = np.argsort(depths)                   # 먼 것(작은 깊이) 먼저
-    polys2d = [polys2d[i] for i in order]
-    cols = [cols[i] for i in order]
+    if not all_xy:
+        raise RuntimeError("no triangles")
+    xy = np.concatenate(all_xy)                   # (T,3,2)
+    cols = np.concatenate(all_col)                # (T,3)
+    depths = np.concatenate(all_depth)            # (T,)
+    order = np.argsort(depths)                    # 먼 것 먼저
+    polys2d = list(xy[order])
+    cols = cols[order]
 
     fig, ax = plt.subplots(figsize=figsize, dpi=130)
     fig.patch.set_facecolor(bg); ax.set_facecolor(bg)

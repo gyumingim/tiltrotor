@@ -18,6 +18,7 @@ from ev.frame3d import build_frame
 from ev.powertrain3d import build_powertrain, wheel
 from ev.subsystems3d import steering_rack, battery_pack
 from ev.suspension3d import front_corner
+from ev.bodyshell3d import build_body
 
 WHEEL_DIA = 450.0
 AXLE_Z = WHEEL_DIA / 2                    # 축 높이 = 바퀴 반경
@@ -33,20 +34,6 @@ def _front_axle(x, track_mm=1250.0):
         wl.label = f"wheel_F{'R' if s>0 else 'L'}"
         parts.append(wl)
     g = bd.Compound(children=parts); g.label = "front_axle"
-    return g
-
-
-def _seats():
-    parts = []
-    for s in (+1, -1):
-        base = bd.Pos(50, s * 360, AXLE_Z + 70) * bd.Box(420, 460, 90)
-        back = bd.Pos(-180, s * 360, AXLE_Z + 320) * bd.Box(80, 460, 520)
-        seat = bd.Compound(children=[base, back])
-        for c in seat.children:
-            c.label = "TPU_seat"
-        seat.label = f"seat_{'R' if s>0 else 'L'}"
-        parts.append(seat)
-    g = bd.Compound(children=parts); g.label = "seats"
     return g
 
 
@@ -70,7 +57,9 @@ def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=2.1):
     bat.label = "battery"
     subs.append(bat)
 
-    subs.append(_seats())
+    body = build_body(length_m, width_m)          # 플로어팬+시트+실+노즈/리어
+    body.label = "body"
+    subs.append(body)
 
     st = bd.Pos(ax_f - 120, 0, AXLE_Z - 40) * steering_rack()
     st.label = "steering"

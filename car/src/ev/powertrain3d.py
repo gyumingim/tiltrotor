@@ -113,8 +113,52 @@ def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_plan
 
     # --- 모터 (기어박스 뒤, 중공 코액셜) ---
     zc -= (160 / 2 + 12)
+    motor_z = zc
     mot = bd.Pos(0, 0, zc) * motor(bore=60.0)
     parts.append(mot)
+
+    # --- 기어박스 하우징 (개방형: 스테이지 경계 엔드플레이트 + 둘레 타이로드) ---
+    #  최대 링기어 외경보다 약간 큰 지름. 옆면은 열려 있어 기어가 렌더에 보임.
+    ring_ro = [s["m"] * s["Zr"] / 2 + 1.25 * s["m"] + 8 for s in stages]
+    r_house = max(ring_ro) + 12.0                        # 하우징 외반경(약간 여유)
+    r_hole = 70.0                                        # 중앙 보어(샤프트/커플링 통과)
+    t_plate = 8.0
+    # 각 스테이지 경계의 z (플레이트 위치): 앞(차동측), 스테이지 사이, 뒤(모터측)
+    tops = [stage_z[i] + stages[i]["width"] / 2 for i in range(len(stages))]
+    bots = [stage_z[i] - stages[i]["width"] / 2 for i in range(len(stages))]
+    plate_z = [tops[0] + 7.0]                            # 앞 엔드플레이트
+    for i in range(len(stages) - 1):                     # 스테이지 사이 격벽
+        plate_z.append((bots[i] + tops[i + 1]) / 2)
+    plate_z.append(bots[-1] - 7.0)                       # 뒤 엔드플레이트
+    for pz in plate_z:
+        pl = bd.Pos(0, 0, pz) * (bd.Cylinder(r_house, t_plate) - bd.Cylinder(r_hole, t_plate * 1.4))
+        pl.label = "AL_gearbox_housing"
+        parts.append(pl)
+    strut_span = plate_z[0] - plate_z[-1]                # 앞~뒤 길이(양수)
+    strut_cz = (plate_z[0] + plate_z[-1]) / 2
+    for a_deg in (45, 135, 225, 315):                    # 4개 둘레 타이로드(옆면 개방 유지)
+        a = math.radians(a_deg)
+        st = bd.Pos(r_house * math.cos(a), r_house * math.sin(a), strut_cz) * \
+            bd.Cylinder(9.0, strut_span)
+        st.label = "AL_gearbox_housing"
+        parts.append(st)
+
+    # --- 모터 마운트 브래킷 (기어박스+모터를 프레임 레일로 연결, +X가 프레임측) ---
+    x_rail = r_house + 52.0                              # 프레임 부착면 x
+    for foot_z, r_start in ((strut_cz, r_house - 6.0), (motor_z, 150 / 2 - 4.0)):
+        arm_len = x_rail - r_start
+        arm = bd.Pos((r_start + x_rail) / 2, 0, foot_z) * bd.Box(arm_len, 28, 16)
+        arm.label = "AL_motor_mount"
+        parts.append(arm)
+        pad = bd.Pos(x_rail, 0, foot_z) * bd.Box(16, 66, 46)   # 프레임 볼트 풋패드
+        pad.label = "AL_motor_mount"
+        parts.append(pad)
+
+    # --- 베어링 캐리어 (각 반축 출구의 소형 링) ---
+    bc_r = bd.Pos(0, 0, diff_half) * (bd.Cylinder(44, 12) - bd.Cylinder(28, 14))
+    bc_r.label = "STEEL_bearing"; parts.append(bc_r)
+    bc_l = bd.Pos(0, 0, motor_z - 80) * (bd.Cylinder(40, 12) - bd.Cylinder(24, 14))
+    bc_l.label = "STEEL_bearing"; parts.append(bc_l)
 
     # --- 좌/우 반축 (우=차동서 바퀴, 좌=기어박스·모터 관통 코액셜) ---
     half = track_mm / 2
