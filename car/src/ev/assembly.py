@@ -17,25 +17,21 @@ import build123d as bd
 from ev.frame3d import build_frame
 from ev.powertrain3d import build_powertrain, wheel
 from ev.subsystems3d import steering_rack, battery_pack
+from ev.suspension3d import front_corner
 
 WHEEL_DIA = 450.0
 AXLE_Z = WHEEL_DIA / 2                    # 축 높이 = 바퀴 반경
 
 
 def _front_axle(x, track_mm=1250.0):
-    """전륜 2 + 업라이트 + 조향암 (조향륜)."""
+    """전륜 2 + 기능형 더블위시본 코너(암·코일오버·너클·조향)."""
     parts = []
     half = track_mm / 2
     for s in (+1, -1):
-        wl = bd.Pos(x, s * half, AXLE_Z) * (bd.Rot(90, 0, 0) * wheel(WHEEL_DIA, bore=30))
+        parts.append(front_corner(s, x_axle=x, track_mm=track_mm, axle_z=AXLE_Z))
+        wl = bd.Pos(x, s * half, AXLE_Z) * (bd.Rot(90, 0, 0) * wheel(WHEEL_DIA, bore=32))
         wl.label = f"wheel_F{'R' if s>0 else 'L'}"
         parts.append(wl)
-        up = bd.Pos(x, s * (half - 90), AXLE_Z) * bd.Box(60, 40, 180)   # 업라이트
-        up.label = "PLA_upright"
-        parts.append(up)
-        arm = bd.Pos(x - 70, s * (half - 90), AXLE_Z) * bd.Box(140, 24, 24)  # 조향암
-        arm.label = "PLA_steer_arm"
-        parts.append(arm)
     g = bd.Compound(children=parts); g.label = "front_axle"
     return g
 
