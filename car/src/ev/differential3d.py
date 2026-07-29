@@ -62,9 +62,14 @@ def build_differential(m=5.0, z_side=24, z_spider=16, n_spider=4):
 
 
 if __name__ == "__main__":
-    import os
-    comp = build_differential(m=5.0, z_side=24, z_spider=16, n_spider=4)
+    import os, sys
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    # D8 수정: 모듈을 driveline 사이징(연속강도)과 동기화 -> CAD와 강도치수 일치
+    from ev import driveline_pla as D
+    from ev.powertrain3d import _stage_params
+    _stages, m_diff = _stage_params()
+    comp = build_differential(m=m_diff, z_side=24, z_spider=16, n_spider=4)
     os.makedirs("car/outputs", exist_ok=True)
     bd.export_step(comp, "car/outputs/differential.step")
-    print("bodies:", len(comp.children), "-> car/outputs/differential.step")
+    print(f"module m{m_diff} (driveline 동기화) bodies:", len(comp.children), "-> car/outputs/differential.step")
     print("vols>0:", all(c.volume > 0 for c in comp.children))
