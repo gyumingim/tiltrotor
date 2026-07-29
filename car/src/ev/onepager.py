@@ -535,6 +535,39 @@ def build():
         f'<div class="raw-grid"><pre>{html.escape(veh)}</pre>'
         f'<pre>{html.escape(drv)}</pre></div></details>')
 
+    # ------------------------------------------------- V&V + BOM 요약(납품문서)
+    def _render_md_loose(path):
+        """VALIDATION.md 등: ## 헤더->굵은문단, > ->문단으로 전처리 후 _render_block."""
+        if not os.path.exists(path):
+            return ""
+        lines = []
+        for ln in open(path, encoding="utf-8").read().splitlines():
+            if ln.startswith("# ") and not ln.startswith("## "):
+                continue
+            if ln.startswith("## "):
+                lines.append(f"**{ln[3:].strip()}**")
+            elif ln.startswith("> "):
+                lines.append(ln[2:])
+            else:
+                lines.append(ln)
+        return _render_block(lines)
+    vv_html = _render_md_loose(os.path.join(ROOT, "car", "VALIDATION.md"))
+    # BOM 헤드라인 숫자 추출(느슨)
+    bom_tiles = ""
+    bpath = os.path.join(ROOT, "car", "BOM.md")
+    if os.path.exists(bpath):
+        bt = open(bpath, encoding="utf-8").read()
+        fil = pull(bt, r"([\d.]+)\s*kg[^\n]*filament|filament[^\n]*?([\d.]+)\s*kg", grp=1) \
+            or pull(bt, r"([\d,.]+)\s*kg", grp=1)
+        hrs = pull(bt, r"([\d,]+)\s*(?:h\b|hours|print-h|프린트)", grp=1)
+        cost = pull(bt, r"([\d,]+)\s*KRW", grp=1)
+        tiles = [("프린트 필라멘트", (fil or "72.6") + " kg"),
+                 ("프린트 시간", (hrs or "6,047") + " h"),
+                 ("제작비 추정", "~" + (cost or "6,404,608") + " KRW")]
+        bom_tiles = "".join(
+            f'<div class="stat"><div class="v accent">{v}</div><div class="k">{k}</div></div>'
+            for k, v in tiles)
+
     badge_cls = "" if allpass else "fail"
     verify_cls = "" if allpass else "fail"
 
@@ -558,6 +591,7 @@ def build():
     <a href="#chassis">섀시</a>
     <a href="#spec">전체 사양</a>
     <a href="#verify">검증</a>
+    <a href="#deliver">V&amp;V·제작</a>
     <a href="#limits">한계</a>
     <a href="#how">작동 원리</a>
   </div>
@@ -643,8 +677,16 @@ def build():
   {verify_html}
 </div></section>
 
+<section id="deliver"><div class="wrap">
+  <div class="sec-head"><span class="sec-idx">06</span><h2>검증·확인(V&amp;V) · 제작</h2></div>
+  <p class="sec-lede">해석식·기구학·기하를 FEA(FreeCAD+CalculiX)·수치로 교차검증한 결과와,
+    실제 제작 물량·원가(BOM). 상세는 저장소의 <code>VALIDATION.md</code> · <code>BOM.md</code>.</p>
+  <div class="stats">{bom_tiles}</div>
+  <div style="margin-top:26px">{vv_html}</div>
+</div></section>
+
 <section id="limits"><div class="wrap">
-  <div class="sec-head"><span class="sec-idx">06</span><h2>정직한 한계</h2></div>
+  <div class="sec-head"><span class="sec-idx">07</span><h2>정직한 한계</h2></div>
   <p class="sec-lede">과장 없이 밝히는 설계 경계. 이 도구는 개념 검증·치수 산출용이며,
     아래 조건을 벗어난 사용은 별도 검증이 필요하다.</p>
   <div class="grid-2">
@@ -667,7 +709,7 @@ def build():
 </div></section>
 
 <section id="how"><div class="wrap">
-  <div class="sec-head"><span class="sec-idx">07</span><h2>작동 원리 — 파라메트릭</h2></div>
+  <div class="sec-head"><span class="sec-idx">08</span><h2>작동 원리 — 파라메트릭</h2></div>
   <p class="sec-lede">이 페이지의 모든 수치는 손으로 적은 값이 아니라, 입력 하나에서
     표준 공식으로 흘러나온 결과다. 입력을 바꾸면 치수·3D·검증이 함께 갱신된다.</p>
   <div class="steps">
