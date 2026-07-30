@@ -79,6 +79,8 @@ def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
       f"설계토크 입력 {T_in:.1f} → 바퀴총 {T_out:.1f} → 바퀴당 {T_wheel:.1f} N·m.")
     P(f"> 재료 {material} **채움 {infill*100:.0f}%** {orientation} {layer_mm}mm {temp_C:.0f}°C **{duty}**: "
       f"굽힘허용 **{sig_b:.1f}MPa**(헤링본→{lim:.1f}), 전단 {tau_b:.1f}MPa. 압력각 {PA:.0f}°, 이폭 b={D.K_FACE:.0f}·m.")
+    P(f"> **프린트 필수조건: 기어 루트필렛 r ≥ 0.38·m** (예: m6→2.3mm). FEA 검증조건 — 소필렛(0.25m)에선 "
+      f"9T planet Kt 1.92~2.33으로 허용 초과, 풀필렛에서 Kt 1.60~1.89 = KF 1.7 성립.")
     hint = "**연속주행 안전측**(크리프·피로 감안)." if duty == "continuous" \
         else f"({duty}=단기. 연속주행이면 duty=continuous로 재산출)."
     P(f"> 강도내역: base {br['base']:.0f} × 채움{br['k_infill']:.2f} × 방향{br['k_orient']:.2f} × "

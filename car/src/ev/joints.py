@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""볼트 조인트 정밀검증 (VDI2230-lite 손계산) — B4 마운트가 만든 모든 체결부.
+"""볼트 조인트 정밀검증 (VDI2230-lite 손계산) - B4 마운트가 만든 모든 체결부.
 
 목적(OPUS_GUIDELINES D-6, 사용자 승인): 하중경로 마운트 4종이 생긴 뒤 '실제로
 해석할 조인트'가 존재하게 되었다. 각 조인트의 수요하중을 부재 리포트에서 그대로
@@ -7,8 +7,9 @@
 마찰)를 각각 손계산하고 지배모드와 SF를 낸다. FEA 없이 닫히는 부분을 먼저 닫고,
 닫히지 않는 것만 [!] 로 남긴다.
 
-수요하중 출처(재계산 금지 — 부재 리포트가 단일 진실원천):
+수요하중 출처(재계산 금지 - 부재 리포트가 단일 진실원천):
   suspension3d.tower_report   : 쇼크타워 3다리 축력 -> 발 A/B 반력
+  suspension3d.strap_geom     : U스트랩/Y타이 유효 베어링 치수(형상과 같은 선언)
   frame3d.saddle_stop_report  : 새들 X 수요 + 타이 플레이트 용량
   frame3d.seat_mount_report   : 시트 마운트 척추 조인트 전단
   subsystems3d.rack_mount_report : 랙 브래킷 볼트 반력
@@ -23,12 +24,16 @@ Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe car/src/ev/joints.py
 cp949 안전(ASCII 화살표).
 """
 from __future__ import annotations
+import math
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ev.frame3d import (AL_YIELD, STEEL_YIELD, SLOT_LIP_T, SADDLE_TIE,
-                        saddle_stop_report, seat_mount_report)
+from ev.frame3d import (AL_YIELD, AL_E, STEEL_YIELD, SLOT_LIP_T, SADDLE_TIE,
+                        SPINE_HALF_W, saddle_stop_report, seat_mount_report)
+# J1/J2 신설 U스트랩/Y타이의 '치수'는 형상을 만드는 쪽이 유일 선언이다(E 지침).
+from ev.suspension3d import (strap_geom, FOOT_STRAP, YTIE, CROSS_SEC, SLOT_W,
+                             FILLET_R, SPINE_SLOT_CY, STEEL_E)
 
 # ============================ LITERATURE 상수 ================================
 # 전부 문헌/벤더 라벨값. 실측·시험 데이터가 나오면 여기만 교체한다.
@@ -36,15 +41,15 @@ BOLT_D = 8.0            # M8 공칭경 [mm]
 BOLT_AS = 36.6          # M8 응력단면적 [mm^2] (ISO 898-1 표값)
 F_YB = 640.0            # 8.8급 항복(f_yb) [MPa]
 F_UB = 800.0            # 8.8급 인장강도(f_ub) [MPa]
-TAU_ALLOW = 240.0       # 볼트 전단허용 [MPa] — 간이 손계산 관용값(= 0.6*f_yb/1.6).
+TAU_ALLOW = 240.0       # 볼트 전단허용 [MPa] - 간이 손계산 관용값(= 0.6*f_yb/1.6).
                         #   참고: EN1993-1-8 은 0.6*f_ub/1.25 = 384MPa -> 본 값은 보수측.
 SIG_BOLT_ALLOW = 400.0  # 볼트 인장허용 [MPa] (= f_yb/1.6)
 PRELOAD_STEEL = 0.60 * F_YB * BOLT_AS      # 강-강 체결 프리로드 [N] (0.6 x proof)
 MU = 0.20               # 건조 알루미늄-강 마찰계수 (문헌 0.15~0.30 중앙값)
-TNUT_PRELOAD = 3000.0   # M8 T너트 실용 프리로드 상한 [N] — 슬롯 립이 항복하기 전.
+TNUT_PRELOAD = 3000.0   # M8 T너트 실용 프리로드 상한 [N] - 슬롯 립이 항복하기 전.
                         #   (강-강 14kN 를 T슬롯에 그대로 걸 수 없다. 이게 마찰 용량의 천장.)
 TNUT_PULLOUT = 3000.0   # M8 T너트 슬롯 인발 허용 [N] (40계열, 벤더 2.5~5kN 중 하한측)
-WALL_T = 2.0            # 압출재 외벽 두께 [mm] (관통 드릴 볼트 베어링용, 벤더 전형값)
+WALL_T = 2.0            # 압출재 외벽 두께 [mm] (벽 국부압축/관통볼트 베어링용, 벤더 전형값)
 # SLOT_LIP_T (=2.0, frame3d) : T슬롯 립 두께. 3D 단면은 솔리드 근사라 모델 실측 불가.
 
 SF_MIN = 2.0            # 이 미만은 [!] (조인트는 단일 고장점 -> 부재보다 높게 요구)
@@ -63,11 +68,6 @@ def cap_bolt_tension(n):
 def cap_slot_bearing(n, lip=SLOT_LIP_T):
     """T슬롯 립 베어링 [N]. 하중이 슬롯 축과 '직교'할 때만 유효(구조적 정지)."""
     return n * AL_YIELD * BOLT_D * lip
-
-
-def cap_through_bearing(n, walls=2):
-    """관통 드릴 볼트가 압출 외벽 walls장에 베어링 [N] (T슬롯 대안)."""
-    return n * AL_YIELD * BOLT_D * WALL_T * walls
 
 
 def cap_plate_bearing(n, t, yld=STEEL_YIELD):
@@ -89,9 +89,47 @@ def cap_face_bearing(area, yld=AL_YIELD):
     return area * yld
 
 
+def cap_wall_comp(n_wall, length, t=WALL_T, yld=AL_YIELD):
+    """압출재 벽 국부압축(웹 크리플링) [N]. 강성 스트랩이 면압을 벽선으로 재분배할 때
+    실제로 하중을 위/아래로 나르는 단면 = 벽 두께 x 접촉길이 x 벽 장수."""
+    return n_wall * t * length * yld
+
+
+def cap_wall_buckle(n_wall, length, b, t=WALL_T, k=4.0, nu=0.33):
+    """벽 국부좌굴(사방단순지지 판, 폭 b = 벽 높이) [N]. sig_cr 이 항복보다 크면
+    항복이 선행한다(그 경우 이 행은 참고값)."""
+    sig_cr = k * math.pi ** 2 * AL_E / (12.0 * (1 - nu ** 2)) * (t / b) ** 2
+    return n_wall * t * length * sig_cr
+
+
+def cap_key_bearing(L_key, lip=SLOT_LIP_T, yld=AL_YIELD):
+    """전단 키 -> T슬롯 립 베어링 [N] (새들 타이 J3 와 같은 모델: L x 립두께 x 항복).
+    하중이 슬롯 축과 '직교'할 때만 유효(구조적 정지)."""
+    return L_key * lip * yld
+
+
+def cap_plate_bend_udl(width, t, span, yld=STEEL_YIELD):
+    """등분포 단순지지 판(폭 width, 두께 t, 스팬 span) 굽힘 한계 총하중 [N].
+    M=wL^2/8, Z=width t^2/6 -> F = 8 Z yld / span."""
+    return 8.0 * (width * t ** 2 / 6.0) * yld / span
+
+
+def cap_tab_bend(L_key, t_key, arm, yld=STEEL_YIELD):
+    """세운 키(탭)의 뿌리 굽힘 한계 하중 [N]. Z = L t^2/6, M = F x arm."""
+    return (L_key * t_key ** 2 / 6.0) * yld / arm
+
+
+def cap_wall_udl_bend(area, land_span, t=WALL_T, yld=AL_YIELD):
+    """(참고) 얇은 외벽을 '균일압력'으로 볼 때의 판굽힘 한계 총하중 [N].
+    벽 스트립(슬롯 립 ~ 코너 사이 land_span)이 단순지지 판이라는 이상화.
+    강성 스트랩이 압력을 지지선으로 재분배하면 이 모드는 지배하지 않는다."""
+    p_allow = 8.0 * t ** 2 * yld / (6.0 * land_span ** 2)
+    return area * p_allow
+
+
 # ============================ 조인트 정의 ====================================
 def _tower_feet():
-    """쇼크타워 발 A/B 반력벡터 [N] (suspension3d 실측 — 재계산 금지)."""
+    """쇼크타워 발 A/B 반력벡터 [N] (suspension3d 실측 - 재계산 금지)."""
     import numpy as np
     from ev.suspension3d import tower_report
     tr = tower_report(side=+1)
@@ -108,56 +146,116 @@ def _tower_feet():
 def build_joints():
     """조인트 목록. 각 항목: dict(id, name, note, demand_txt, modes[])
     modes: (모드명, 수요[N], 용량[N], 축방향구분, 비고)"""
-    import math
     feet, tr = _tower_feet()
     (fxA, fyA, fzA, NA), (fxB, fyB, fzB, NB), (fxC, fyC, fzC, NC) = feet
     J = []
 
-    # ---- J1: 쇼크타워 발B -> 전축크로스 C클램프 (다리B 인장 = 최대 수요) ------
+    # ===== J1/J2 공통: 신설 U스트랩/Y타이 유효 치수 (suspension3d 가 유일 선언) =====
+    sg = strap_geom()
+    sw, yt = FOOT_STRAP, YTIE
+    cw, ch = CROSS_SEC                        # 크로스 4080 (X폭 40, Z높이 80)
+    A_brg = sg["brg_w"] * sg["strap_w"]       # 상/하면 순접촉 (라운드+홈 제외)
+    A_face = sg["face_h"] * sg["strap_w"]     # 전/후면 순접촉
+    n_wall = 2                                # 하중을 나르는 압출 외벽 장수
+    land = sg["brg_w"] / 2.0                  # 하면 벽 스트립(코너~슬롯립) 스팬
+    # 좌우 타워의 Y분력은 미러 대칭이라 합이 0 -> Y타이가 발A/발B 를 묶으면
+    # 척추로 넘기는 '순 Y분력'은 두 발의 대수합만 남는다(측당).
+    Fy_net = abs(fyA + fyB)
+    tab_arm = (sg["z_key_top"] - sg["z_bot"]) - yt["key_d"] / 2.0   # 키 탭 굽힘 팔
+    y_feet = [float(f[1]) for f in tr["nodes"]["feet"]]             # 발 Y (실측 절점)
+    span_ab = abs(y_feet[0] - y_feet[1])                            # 발A~발B Y타이 스팬
+    I_tie = yt["w"] * yt["t"] ** 3 / 12.0                           # 타이 약축 관성
+
+    # ---- J1: 쇼크타워 발B -> 전축크로스 U스트랩 (다리B 인장 = 최대 수요) ------
     FB = math.sqrt(fxB ** 2 + fyB ** 2 + fzB ** 2)
-    FB_perp = math.hypot(fxB, fzB)            # 슬롯축(Y)에 직교하는 성분 -> 베어링
-    FB_par = abs(fyB)                         # 슬롯축 평행 성분 -> 마찰뿐
-    nb = 4                                    # C클램프 전단볼트 4xM8 (기설계)
+    FB_perp = math.hypot(fxB, fzB)            # 슬롯축(Y)에 직교하는 성분
+    nb = 4                                    # 전/후면 웹의 T슬롯 볼트 4xM8(클램프)
     J.append(dict(
-        id="J1", name="쇼크타워 발B -> 전축크로스 C클램프",
-        note=("다리B 축력 %+.0fN(인장) -> 발 반력 (%.0f, %.0f, %.0f)N. C클램프는 "
-              "프로파일 전/후면(법선 X)을 감싸고 볼트는 그 면의 T슬롯(축 Y)에 들어간다. "
-              "-> X,Z 성분 %.0fN 은 슬롯 직교(베어링 가능), Y 성분 %.0fN 은 평행(마찰뿐)."
-              % (NB, fxB, fyB, fzB, FB_perp, FB_par)),
-        demand_txt="합력 %.0f N (직교 %.0f / 평행 %.0f) / %dxM8 = %.0f N/볼트" % (
-            FB, FB_perp, FB_par, nb, FB / nb),
+        id="J1", name="쇼크타워 발B -> 전축크로스 U스트랩",
+        note=("다리B 축력 %+.0fN(인장) -> 발 반력 (%.0f, %.0f, %.0f)N. 종전 C클램프는 "
+              "수직 인상 %.0fN 을 '전/후면 T슬롯 볼트 전단 = 립 베어링'으로 받아 SF 0.69 "
+              "였다. 신설 U스트랩은 상면 발판 -> 전/후면 웹 -> 크로스 '하면' 스트랩판"
+              "(%.0ft)으로 감싸 인상을 하면 면베어링으로 받고, 하판 상면의 전단 키가 "
+              "하면 슬롯(축 Y)에 물려 X분력 %.0fN 을 형상으로 정지시킨다. 볼트는 "
+              "클램프(위치유지)로 격하 -> 1차 하중경로에서 마찰/립 전단이 사라졌다."
+              % (NB, fxB, fyB, fzB, abs(fzB), sw["bot_t"], abs(fxB))),
+        demand_txt="Z 인상 %.0f / X %.0f / Y %.0f N (합력 %.0f) - 하면접촉 %.0fx%.0f=%.0fmm2"
+                   % (abs(fzB), abs(fxB), abs(fyB), FB, sg["brg_w"], sg["strap_w"], A_brg),
         modes=[
-            ("볼트 전단 %dxM8" % nb, FB, cap_bolt_shear(nb), "-", "8.8 tau 240MPa"),
-            ("C클램프 강판 베어링(6t)", FB, cap_plate_bearing(nb, 6.0), "-", ""),
-            ("AL T슬롯 립 베어링(직교분력)", FB_perp, cap_slot_bearing(nb), "직교",
-             "립 %.1fmm 보수" % SLOT_LIP_T),
-            ("Y(슬롯 평행) 마찰", FB_par, cap_friction(nb), "평행", "mu %.2f" % MU),
-            ("(참고) 프리로드 마찰만", FB, cap_friction(nb), "보조", "종전 상정"),
-            ("직교 베어링 + 마찰 병렬", FB_perp,
-             cap_friction(nb) + cap_slot_bearing(nb), "직교", "실제 합성 경로"),
-            ("(대안) 관통드릴 볼트 2벽 베어링", FB_perp, cap_through_bearing(nb),
-             "직교", "T슬롯 대신 드릴"),
+            ("Z 인상 -> 하면 순접촉 면베어링", abs(fzB), cap_face_bearing(A_brg),
+             "직교", "%.0fx%.0f (R%.0fx2+홈%.0f 제외)"
+             % (sg["brg_w"], sg["strap_w"], FILLET_R, SLOT_W)),
+            ("Z 인상 -> AL 측벽 %d장 국부압축" % n_wall, abs(fzB),
+             cap_wall_comp(n_wall, sg["strap_w"]), "직교",
+             "%dx%.1fx%.0fmm 웹 크리플링" % (n_wall, WALL_T, sg["strap_w"])),
+            ("Z 인상 -> 측벽 국부좌굴(판)", abs(fzB),
+             cap_wall_buckle(n_wall, sg["strap_w"], ch), "직교", "항복이 선행"),
+            ("Z 인상 -> 스트랩 하판 굽힘(%.0ft)" % sw["bot_t"], abs(fzB),
+             cap_plate_bend_udl(sg["strap_w"], sw["bot_t"], cw), "-",
+             "스팬 %.0f 등분포" % cw),
+            ("Z 인상 -> 스트랩 웹 2장 인장(%.0ft)" % sw["fl_t"], abs(fzB),
+             2 * sw["fl_t"] * sg["strap_w"] * STEEL_YIELD, "-", ""),
+            ("X -> 하면 슬롯 전단 키 립베어링", abs(fxB),
+             cap_key_bearing(sg["strap_w"]), "직교",
+             "L%.0f x 립%.1f" % (sg["strap_w"], SLOT_LIP_T)),
+            ("X -> 웹 면베어링 -> 상하벽 압축", abs(fxB),
+             cap_wall_comp(n_wall, sg["strap_w"]), "직교",
+             "면압 %.1fMPa (%.0fx%.0f)" % (abs(fxB) / A_face, sg["face_h"],
+                                          sg["strap_w"])),
+            ("Y -> Y타이 랩 볼트 %dxM8 전단" % yt["n_bolt_foot"], abs(fyB),
+             cap_bolt_shear(yt["n_bolt_foot"]), "-", "강-강, 경로는 J2"),
+            ("볼트 전단 %dxM8(합력)" % nb, FB, cap_bolt_shear(nb), "-", "클램프 여유"),
+            ("[종전] AL T슬롯 립 베어링(직교분력)", FB_perp, cap_slot_bearing(nb),
+             "직교", "설계결함 확인 -> U스트랩으로 대체"),
+            ("(참고) 하면 벽 균일압력 판굽힘", abs(fzB),
+             cap_wall_udl_bend(A_brg, land), "직교",
+             "land %.0fmm 이상화 / 아래 소견" % land),
         ]))
 
-    # ---- J2: 쇼크타워 발A -> 전축크로스 C클램프 (압축 + 횡) -------------------
+    # ---- J2: 쇼크타워 발A -> 전축크로스 U스트랩 + Y타이 (압축 + 횡) -----------
     na = 4
-    A_pad = 40.0 * 70.0                       # 발판 Box(cross_w=40, 70, pad_t)
     J.append(dict(
-        id="J2", name="쇼크타워 발A -> 전축크로스 C클램프",
+        id="J2", name="쇼크타워 발A -> 전축크로스 U스트랩 + Y타이",
         note=("다리A %+.0fN(압축). 수직분력은 발판이 크로스 상면을 직접 누른다(무해). "
-              "문제는 Y분력 %+.0fN: C클램프가 물린 면의 슬롯축이 Y라서 '슬롯 평행' "
-              "= 걸릴 벽이 없다 -> 마찰 지배." % (NA, fyA)),
-        demand_txt="Fz %+.0f / Fy %+.0f / Fx %+.0f N" % (fzA, fyA, fxA),
+              "문제였던 Y분력 %+.0fN 은 크로스 T슬롯(축 Y)과 평행이라 마찰뿐이었다"
+              "(SF 0.78). 신설 Y타이가 같은 측 발A(%+.0fN)/발B(%+.0fN)를 묶어 순분력 "
+              "%.0fN 만 남기고, 그것을 '척추 하면 T슬롯(축 X = Y하중과 직교)'의 전단 "
+              "키로 넘긴다. 좌우 타워의 Y는 미러 대칭이므로 척추 안에서 자기평형"
+              "(좌우 키가 y=+-%.0f 홈의 반대쪽 벽을 민다). 새들 타이(J3)와 동일 처방."
+              % (NA, fyA, fyA, fyB, Fy_net, SPINE_SLOT_CY)),
+        demand_txt="Fz %+.0f / Fy %+.0f / Fx %+.0f N -> Y타이 순분력 %.0f N" % (
+            fzA, fyA, fxA, Fy_net),
         modes=[
-            ("수직압축 발판 면베어링", abs(fzA), cap_face_bearing(A_pad), "-",
-             "40x70 AL 상면"),
-            ("Y(슬롯 평행) 프리로드 마찰", abs(fyA), cap_friction(na), "평행",
-             "구조적 정지 없음"),
-            ("X(슬롯 직교) 립 베어링", abs(fxA), cap_slot_bearing(na), "직교", ""),
-            ("볼트 전단(Y,X 합력)", math.hypot(fyA, fxA), cap_bolt_shear(na), "-", ""),
+            ("수직압축 -> 상면 순접촉 면베어링", abs(fzA), cap_face_bearing(A_brg),
+             "직교", "%.0fx%.0f AL 상면" % (sg["brg_w"], sg["strap_w"])),
+            ("수직압축 -> AL 측벽 %d장 국부압축" % n_wall, abs(fzA),
+             cap_wall_comp(n_wall, sg["strap_w"]), "직교", ""),
+            ("Y -> Y타이 바 인장(%.0fx%.0f)" % (yt["w"], yt["t"]), abs(fyA),
+             yt["w"] * yt["t"] * STEEL_YIELD, "-", "강재"),
+            ("Y -> 타이-발판 랩 볼트 %dxM8 전단" % yt["n_bolt_foot"], abs(fyA),
+             cap_bolt_shear(yt["n_bolt_foot"]), "-", "강-강"),
+            ("Y 역방향 압축시 타이 좌굴", abs(fyA),
+             math.pi ** 2 * STEEL_E * I_tie / span_ab ** 2, "-",
+             "오일러 양단핀, 스팬 %.0f(발A~발B)" % span_ab),
+            ("Y순 -> 척추 하면 슬롯 전단 키 립베어링", Fy_net,
+             cap_key_bearing(sg["key_len"]), "직교",
+             "L%.0f x 립%.1f (홈 축 X)" % (sg["key_len"], SLOT_LIP_T)),
+            ("Y순 -> 키 탭 뿌리 굽힘(강재)", Fy_net,
+             cap_tab_bend(sg["key_len"], yt["key_w"], tab_arm), "-",
+             "탭 팔 %.1fmm" % tab_arm),
+            ("Y순 -> 척추 하면 벽 슬롯벽~코너 압축", Fy_net,
+             cap_wall_comp(1, sg["key_len"]), "직교",
+             "%.1fmm 벽, 스팬 %.0f" % (WALL_T, SPINE_HALF_W - SPINE_SLOT_CY
+                                    - SLOT_W / 2)),
+            ("X -> 하면 슬롯 전단 키 립베어링", abs(fxA),
+             cap_key_bearing(sg["strap_w"]), "직교", ""),
+            ("X(슬롯 직교) 볼트 립 베어링", abs(fxA), cap_slot_bearing(na), "직교",
+             "병렬 여유"),
+            ("[종전] Y(슬롯 평행) 프리로드 마찰", abs(fyA), cap_friction(na), "평행",
+             "설계결함 확인 -> Y타이로 대체"),
         ]))
 
-    # ---- J3: 새들 X 정지구조 (frame3d.saddle_tie — 본 세션 신설) -------------
+    # ---- J3: 새들 X 정지구조 (frame3d.saddle_tie - 본 세션 신설) -------------
     st = saddle_stop_report()
     t = SADDLE_TIE
     Fx = st["Fx"]
@@ -249,24 +347,39 @@ def build_joints():
 
 # ============================ 리포트 =========================================
 HANDOFF = {
-    "J1": ("suspension3d(shock_tower): C클램프를 크로스 '하면'까지 감싸는 U스트랩으로 "
-           "바꿔 수직 인장을 하면 면베어링(40x70=2800mm2 -> 3.7MPa, SF 30)으로 받게 하라. "
-           "T슬롯 볼트 4개로 10kN 수직은 어떤 조합으로도 SF2 를 못 넘는다."),
-    "J2": ("suspension3d(shock_tower): 발A 의 Y분력 3.1kN 은 슬롯 평행이라 마찰뿐이다. "
-           "발판 사이에 크로스 상면 슬롯(축 Y)이 아니라 '상면 위 도웰/키' 또는 좌우 발을 "
-           "잇는 스트럿(Y 자기평형)을 넣어라 — 새들 타이(J3)와 같은 처방."),
+    # J1/J2 는 본 세션에서 닫았다(suspension3d: U스트랩 + 하면 전단 키 + Y타이 +
+    # 척추 하면 슬롯 전단 키). 남은 handoff 는 J5 뿐.
     "J5": ("subsystems3d(rack_mounts): SF 자체는 충분하나 Y(슬롯 평행) 경로가 마찰뿐이다. "
            "조향은 단일 고장점이므로 볼트 2 -> 4개(마찰 2배)로 올리고, 브래킷 웹 하단에 "
            "크로스 하면을 감싸는 짧은 립(면베어링)을 추가해 미끄럼 경로를 없애라. "
            "웹은 이미 56mm 폭이라 상/하 슬롯(z=+-20) 2열 배치가 가능하다."),
 }
 
+# 지배모드가 SF>=2 라도 반드시 남겨야 하는 가정/한계(정직한 천장). 통과해도 출력한다.
+CAVEATS = (
+    ("J1", "수직 인상의 '실제' 지배는 AL 측벽 국부압축(웹 크리플링)이다. 같은 하중을 "
+           "'하면 2mm 벽에 균일압력'으로 이상화하면 SF 0.72 로 떨어진다(위 참고행). "
+           "차이는 접촉압 재분배 여부다: 하판 8t 강판의 굽힘강성은 AL 2mm 벽의 "
+           "~195배(E비 3.0 x 두께비^3 64)라 압력이 코너/슬롯벽 지지선으로 몰린다 "
+           "-> 벽 압축이 1차 경로. 따라서 (a) 하판 8t 는 이 가정의 전제조건이다"
+           "(6t 로 낮추면 재검토), (b) 이 한 항목만은 FEA 또는 벤더 립/면압 시험치로 "
+           "확정할 것을 권고한다. 균일압력 이상화로도 SF2 를 만들려면 스트랩 폭이 "
+           "292mm 필요한데 하암 부싱(y 105~135)이 막는다 = 기하가 닫아준 문제 아님."),
+    ("J1", "X 지배모드(하면 슬롯 전단 키 립베어링 SF 2.86)는 립 두께 2.0mm 보수값에 "
+           "정비례한다. 벤더 단면도 실측 립이 2.5mm 면 SF 3.6 -> 상수만 교체하면 된다."),
+    ("J2", "Y 경로의 최종 반력점은 척추다. 좌우 동상 하중이면 좌우 키가 서로 상쇄해 "
+           "척추 순하중 0 이지만, 편측 범프(한쪽 타워만 가력)에서는 척추가 1088N 을 "
+           "횡으로 받는다. 가력점이 전축 크로스 접합부에서 40mm 뒤라 팔이 짧아 "
+           "국부적으로 무해(M~0.05kNm)하나, frame3d.strength_report 에 이 횡하중 "
+           "항목은 아직 없다(추가 권고)."),
+)
+
 
 def report():
     J, tr = build_joints()
     line = "=" * 78
     print(line)
-    print("  볼트 조인트 정밀검증 (VDI2230-lite 손계산) — B4 마운트 전 체결부")
+    print("  볼트 조인트 정밀검증 (VDI2230-lite 손계산) - B4 마운트 전 체결부")
     print(line)
     print("  볼트    : M8 8.8  As %.1fmm2  tau_allow %.0fMPa  sig_allow %.0fMPa"
           % (BOLT_AS, TAU_ALLOW, SIG_BOLT_ALLOW))
@@ -320,7 +433,7 @@ def report():
 
     print("")
     print(line)
-    print("  요약 — 조인트별 지배모드 / 최소 SF")
+    print("  요약 - 조인트별 지배모드 / 최소 SF")
     print(line)
     print("  %-4s%-32s%-26s%7s%7s" % ("ID", "조인트", "지배모드", "SF", "합성"))
     for jid, name, gname, sf, sfp, ok, slip in summary:
@@ -337,12 +450,20 @@ def report():
                 print("      handoff: %s" % HANDOFF[jid])
     else:
         print("전 조인트 SF >= %.1f, 마찰 지배 없음" % SF_MIN)
+    if CAVEATS:
+        print("가정·한계(통과했어도 남긴다 - 정직한 천장):")
+        for jid, txt in CAVEATS:
+            print("  [~] %s %s" % (jid, txt))
     print(line)
+    j1, j2, j3 = summary[0][3], summary[1][3], summary[2][3]
     print("  구조적 결론: T슬롯 프레임에서 '슬롯 평행' 하중은 마찰뿐이므로 1차 하중경로로")
-    print("  쓸 수 없다(SF 숫자가 커도 미끄럼 = 위치 상실). 새들(J3)은 전단 키로 슬롯")
-    print("  직교 경로를 만들어 닫혔다(SF %.2f). 남은 J1/J2/J5 는 같은 처방(면베어링/"
-          % summary[2][3])
-    print("  도웰·키/볼트 증설)이 필요한 handoff 다.")
+    print("  쓸 수 없다(SF 숫자가 커도 미끄럼 = 위치 상실). 처방은 하나로 통일됐다 -")
+    print("  '하중과 직교하는 슬롯의 전단 키 + 면베어링'. 새들 J3 %.2f, 타워 발 J1 %.2f"
+          % (j3, j1))
+    print("  (U스트랩 하면 면베어링 + 하면슬롯 키), 발A/Y J2 %.2f (Y타이 + 척추 하면슬롯"
+          % j2)
+    print("  키, 좌우 자기평형). 남은 handoff 는 J5(조향랙) 하나 - 마찰 지배는 SF 가")
+    print("  커도 위치 상실이므로 볼트 증설 + 하면 립을 권고한다.")
     print(line)
     return findings
 

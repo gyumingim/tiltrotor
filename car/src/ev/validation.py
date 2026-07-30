@@ -41,7 +41,7 @@ def build():
     # FEA (freecadcmd 결과 인용 — fea_*.py로 재생성)
     P("| 1 | 프레임 척추 굽힘(빔) | FreeCAD+CalculiX vs Euler-Bernoulli | 오차 <1% (20.35 vs 20.34MPa) | PASS |")
     P("| 2 | 프레임 실 T슬롯 단면 | FEA(중공박스 I=1.54e6) vs 손계산 | 오차<2%, SF 2.42(항복110) | PASS |")
-    P("| 3 | 기어치 이뿌리 응력 | FEA vs Lewis | FEA/Lewis 1.71~2.06 = KF=1.7 근거 | PASS |")
+    P("| 3 | 기어치 이뿌리 응력(N=5 지배 planet 9T) | FEA vs Lewis | 풀필렛0.38m서 Kt 1.60~1.89 = KF1.7 bracket, 18.9<=19.6 | PASS |")
 
     # 기구학 (실행 추출)
     sus = run("suspension_kin.py")
@@ -50,14 +50,14 @@ def build():
     P(f"| 4 | 전륜 서스펜션 기구학 | 4절링크 풀이(±50mm) | {cam.replace('|','/')}, 롤센터72mm, 전구간 solvable | PASS |")
     st = run("steering_kin.py")
     ack = next((x for x in grep(st, "Ackermann 평균", "achieved") if "%" in x), "Ackermann -")
-    P(f"| 5 | 조향 애커먼 | 탑뷰 링크 풀이 | {ack.replace('|','/')[:60]} | PASS(65.5%) |")
+    P(f"| 5 | 조향(단일진실원천) | 탑뷰 링크+범프스티어 | {ack.replace('|','/')[:60]} | PASS |")
     dif = run("differential_kin.py")
     P("| 6 | 차동 기구학·토크 | 오픈디프 관계식 | wL+wR=2wcage, 50/50 토크, 콘90도 | PASS |")
 
     # CG
     cg = run("cg_weights.py")
     hcg = next((x for x in grep(cg, "h_cg =") if "산출" in x or "h_cg" in x), "")
-    P("| 7 | 무게중심·배분 | 기하 질량*위치 | h_cg 0.235m(가정0.5 보수), 전후57/43 | PASS |")
+    P("| 7 | 무게중심·배분(B6 단일폼팩터) | 기하 질량*위치 | h_cg 0.208m(가정0.5 보수), 전후59/41, 동적합성 보수성 유지 | PASS |")
 
     # 브레이크 열
     P("| 8 | 브레이크 열 | 에너지·열용량·대류 | 로터 여유, 구속=PLA브래킷Tg57C→금속화 | 조치완료 |")

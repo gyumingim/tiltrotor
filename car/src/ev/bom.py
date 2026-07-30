@@ -54,9 +54,10 @@ DEP_RATE_HI = 15.0
 
 
 def _infill(label, mat, comp):
-    """Return (factor, category) reusing mass_budget's form-factor logic.
-    Structural FDM parts ~0.35, thin shells/panels ~0.15, honeycomb tire 0.35,
-    seat foam 0.10. Battery enclosure split panel/structural by label."""
+    """Return (factor, category) - FILAMENT view, deliberately NOT vehicle.form_factor.
+    vehicle.form_factor()는 '질량 회계'라 팩 케이스=0(팩 선질량에 흡수), TPU부츠=solid.
+    BOM은 '프린트 물량'이라 팩 케이스도 필라멘트로 세고, 부츠는 박벽 인쇄(0.35)로 센다.
+    두 관점의 차이는 의도된 것(B6 후속 확인, 2026-07-30). 상수는 vehicle에서 import."""
     L = (label or "").upper()
     if mat == "tpu":
         if L.startswith("SEAT"):

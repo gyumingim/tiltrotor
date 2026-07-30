@@ -92,7 +92,10 @@ NU = 0.36
 # mesh sizes are scaled by the module m (set once GEAR is known)
 CL_GLOBAL_PER_M = 0.34     # global gmsh characteristic length / m   (m6 -> 2.0)
 CL_ROOT_PER_M = 0.085      # refined length at the loaded-tooth root / m (-> 0.5)
-FILLET_PER_M = 0.25        # root fillet radius / m                  (-> 1.5)
+FILLET_PER_M = 0.38        # root fillet radius / m (-> m6: 2.28mm). 0.25 소필렛에선
+                           # 9T planet Kt(vM)=1.92>KF1.7 로 허용 초과 -> 표준 풀필렛
+                           # 0.38m 을 '인쇄 형상 요구'로 못박고(SPEC 명기) 그 조건의
+                           # Kt 로 KF 를 검증한다. 필렛은 우리가 통제하는 설계변수다.
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
