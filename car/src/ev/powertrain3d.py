@@ -5,6 +5,16 @@
   → 좌/우 반축 → 바퀴.  드라이브축 = Z(유성 네이티브축). 모든 축 동심 정렬 = 기능.
   좌측 반축은 중공 기어박스·모터 보어를 관통(코액셜 e-axle 정석).
 치수는 driveline_pla(연속주행 안전강도) 산출과 정합 → 뇌피셜 없음.
+
+기본 = N=5 유성 (2026-07-30 사용자 승인): stage1 m4 27/13/53 . stage2 m6 31/9/49,
+최대 링 D294. 유성 5개를 360/5=72deg 등간격 배치(build_planetary 가 자전위상까지 계산).
+헤링본 정합(B2 해소): 사이징이 HERRINGBONE=1.15 강도보너스를 쓰므로 차량 3D도
+herringbone=True 로 조립한다(구버전은 스퍼여서 사이징과 불일치했다). 헬릭스 hand 는
+gears3d 가 sun=-beta / planet,ring=+beta 로 잡는다. 전위는 derive()의 stages[i]['shift_p'].
+맞물림 검증: python car/src/ev/powertrain3d.py --mesh-check (조립 배치 그대로 간섭부피 출력).
+축방향 패키징(2026-07-30 교정): 차동 케이지 반폭을 상수 90mm 로 '추정'하던 것을 실측
+(bbox 147.4mm)으로 바꿨다 - 구버전은 케이지가 유성 1단을, 커플링이 sun 보어를 관통했다.
+회귀 방지: test_geom3d.test_eaxle_axial_packaging (차동/커플링/각 단 z구간 미겹침).
 """
 from __future__ import annotations
 import math, sys
@@ -61,19 +71,24 @@ def wheel(dia=450.0, width=150.0, bore=55.0, n_spoke=6):
     return g
 
 
+HERRINGBONE_3D = True    # B2: 사이징(1.15 보너스)과 기하를 일치시킨다. False=스퍼(구거동)
+
+
 def _stage_params(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
-                  n_planet=3, n_stages=2):
+                  n_planet=5, n_stages=2):
     """[호환 래퍼] 유도는 driveline_pla.derive() 단일진실원천(B1)이 전담.
-    연속주행 안전강도로 각 단 (Zs,Zp,Zr,m,width) + 차동 모듈."""
+    연속주행 안전강도로 각 단 (Zs,Zp,Zr,m,width,shift_p) + 차동 모듈."""
     d = D.derive(motor_torque, motor_rpm, top_kmh, wheel_dia,
                  n_planet=n_planet, n_stages=n_stages, duty="continuous")
     return d["stages"], d["m_diff"]
 
 
-def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_planet=3):
+def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_planet=5,
+                     herringbone=HERRINGBONE_3D):
     des = D.derive(motor_torque, wheel_dia=wheel_dia, n_planet=n_planet,
                    n_stages=2, duty="continuous")
     stages, m_df = des["stages"], des["m_diff"]
+    n_planet = des["n_planet"]                           # 유도결과가 진실원천(B1)
     parts = []
     z = 0.0                                              # 차동 중심 z=0
 
@@ -84,7 +99,9 @@ def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_plan
                                                  n_spider=des["n_spider"])
     diff.label = "differential"
     parts.append(diff)
-    diff_half = 90.0                                     # 차동 케이지 반폭(근사)
+    # 차동 축방향 반폭은 '실측'한다(추정 금지). 구버전 상수 90.0 은 실제 값을 과소평가해서
+    # 케이지(PLA_carrier: 외경 r147.4 튜브)가 유성 1단을 관통했다 -> 축방향 겹침 0 으로 교정.
+    diff_half = diff.bounding_box().max.Z + 6.0          # 실측 반폭 + 클리어런스 6mm
 
     # --- 유성 2단 (음의 Z쪽 적층, 실제 맞물림) ---
     zc = -diff_half
@@ -93,14 +110,22 @@ def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_plan
         w = s["width"]
         zc -= (w / 2 + 12)
         pl = bd.Rot(0, 0, 0) * build_planetary(s["m"], s["Zs"], s["Zp"], s["Zr"],
-                                               n_planet, w, sun_bore=60.0, herringbone=False)
+                                               n_planet, w, sun_bore=60.0,
+                                               herringbone=herringbone,
+                                               shift_p=s["shift_p"])
         pl = bd.Pos(0, 0, zc) * pl
         pl.label = f"planetary_stage{si+1}"
         parts.append(pl)
         stage_z.append(zc)
         zc -= (w / 2 + 12)
-    # 기어박스 출력 -> 차동 케이지 커플링
-    coupl = bd.Pos(0, 0, (stage_z[0] + 0) / 2) * bd.Cylinder(34, abs(stage_z[0]))
+    # 기어박스 출력 -> 차동 케이지 커플링. 기어박스 출력면(1단 상면)과 케이지 좌측면 사이만
+    # 채운다. 구버전은 1단 '중심'에서 z=0 까지 뻗어 sun 보어(r30)를 r34 로 관통했다:
+    # 겹침 = 환형 r30..34 x 축방향 8mm = pi(34^2-30^2)*8 = 6434mm3 (해석·boolean 일치).
+    # 케이지 내부(측면기어 영역)까지 침범 -> 기어·케이지 밖에만 존재하게 교정.
+    z_gb_out = stage_z[0] + stages[0]["width"] / 2        # 1단 상면(차동측)
+    z_cage = -diff_half + 6.0                            # 케이지 좌측 실측면
+    coupl = bd.Pos(0, 0, (z_gb_out + z_cage) / 2) * \
+        bd.Cylinder(34, max(abs(z_cage - z_gb_out), 4.0))
     coupl.label = "STEEL_coupling"
     parts.append(coupl)
 
@@ -112,7 +137,9 @@ def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_plan
 
     # --- 기어박스 하우징 (개방형: 스테이지 경계 엔드플레이트 + 둘레 타이로드) ---
     #  최대 링기어 외경보다 약간 큰 지름. 옆면은 열려 있어 기어가 렌더에 보임.
-    ring_ro = [s["m"] * s["Zr"] / 2 + 1.25 * s["m"] + 8 for s in stages]
+    # 링 외반경: 피치 + 뿌리 1.25m + 전위 x*m + 림 8 (ring_gear 와 동일 공식)
+    ring_ro = [s["m"] * s["Zr"] / 2 + 1.25 * s["m"] + s["shift_p"] * s["m"] + 8
+               for s in stages]
     r_house = max(ring_ro) + 12.0                        # 하우징 외반경(약간 여유)
     r_hole = 70.0                                        # 중앙 보어(샤프트/커플링 통과)
     t_plate = 8.0
@@ -179,11 +206,43 @@ def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_plan
 
     comp = bd.Compound(children=parts); comp.label = "powertrain_eaxle"
     return comp, dict(stages=[(s["m"], s["Zs"], s["Zp"], s["Zr"]) for s in stages],
-                      m_diff=m_df, n_planet=n_planet, n_spider=des["n_spider"])
+                      m_diff=m_df, n_planet=n_planet, n_spider=des["n_spider"],
+                      herringbone=herringbone,
+                      shift_p=[s["shift_p"] for s in stages],
+                      i_act=des["i_act"], max_ring_dia=des["max_ring_dia"],
+                      select_mode=des["select_mode"])
+
+
+def mesh_report(motor_torque=32.0, wheel_dia=450.0, herringbone=HERRINGBONE_3D):
+    """조립된 파워트레인의 각 단을 '숫자'로 검사 (사진 금지).
+    build_powertrain 과 같은 인자(모듈·잇수·폭·전위·헤링본)로 유성세트를 만들어
+    gears3d.mesh_check 로 링-유성 / 태양-유성 간섭부피[mm3]를 출력한다."""
+    from ev.gears3d import mesh_check
+    des = D.derive(motor_torque, wheel_dia=wheel_dia, n_stages=2, duty="continuous")
+    rows = []
+    for si, s in enumerate(des["stages"]):
+        r = mesh_check(s["m"], s["Zs"], s["Zp"], s["Zr"], des["n_planet"], s["width"],
+                       herringbone=herringbone, shift_p=s["shift_p"])
+        r["stage"] = si + 1
+        rows.append(r)
+    return des, rows
 
 
 if __name__ == "__main__":
-    import os
+    import os, sys
+    if "--mesh-check" in sys.argv:
+        des, rows = mesh_report()
+        print(f"[맞물림 간섭검사] N={des['n_planet']} 헤링본={HERRINGBONE_3D}"
+              f" 선정={des['select_mode']} i_act={des['i_act']:.2f}")
+        for r in rows:
+            rp = [r[f"ring_planet{i}"] for i in range(1, r["N"] + 1)]
+            sp = [r[f"sun_planet{i}"] for i in range(1, r["N"] + 1)]
+            print(f"  stage{r['stage']} m{r['m']} {r['Zs']}/{r['Zp']}/{r['Zr']} x={r['x']}"
+                  f" {r['build_s']}s | 링부피 {r['ring_vol']:.0f}mm3"
+                  f" | 링-유성 max {max(rp):.3f} | 태양-유성 max {max(sp):.3f} mm3")
+            print(f"          overlap {r['overlap_mm']}mm root_clear {r['root_clear_mm']}mm"
+                  f"  링-유성 {rp}  태양-유성 {sp}")
+        sys.exit(0)
     comp, info = build_powertrain()
     os.makedirs("car/outputs", exist_ok=True)
     bd.export_step(comp, "car/outputs/powertrain.step")

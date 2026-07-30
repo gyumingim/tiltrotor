@@ -22,17 +22,23 @@ def chk(cond, msg):
 
 # ---------- 유성 기하/조립 ----------
 def test_planetary_conditions():
-    for ratio in [3.0, 5.0, 7.63, 9.0]:
-        for N in [3, 4]:
+    # N=5 는 프로젝트 기본(승인설계). 유성이 많을수록 무충돌 조건이 고비율을 막으므로
+    # '목표비 근접'은 그 N 에서 기하학적으로 도달 가능한 최대비 이내에서만 요구한다.
+    # (최대비를 테스트가 재선언하지 않는다: valid_planetary 에 초대비를 물어 얻는다.)
+    for N in [3, 4, 5]:
+        i_max = valid_planetary(1e6, N)[3]
+        for ratio in [3.0, 5.0, 7.63, 9.0]:
             Zs, Zp, Zr, i = valid_planetary(ratio, N)
             chk(Zr == Zs + 2 * Zp, f"유성 메싱 Zr=Zs+2Zp (r{ratio} N{N})")
             chk((Zs + Zr) % N == 0, f"유성 조립 (Zs+Zr)%N==0 (r{ratio} N{N})")
             chk(Zr - Zp > 9, f"유성 무간섭 Zr-Zp>9 (r{ratio} N{N})")
             chk((Zs + Zp) * math.sin(math.pi / N) > Zp + 2, f"유성 무충돌 (r{ratio} N{N})")
             chk(abs((1 + Zr / Zs) - i) < 1e-9, f"유성 비율 일치 (r{ratio} N{N})")
-            # 목표비 근접은 '실현 가능' 구성만: 단일단 N=4 고비율(>5)은 유성충돌로 불가(정상).
-            if not (N == 4 and ratio > 5):
-                chk(abs(i - ratio) / ratio < 0.15, f"유성 목표비 근접 15% (r{ratio} N{N})")
+            # 목표비 근접은 '실현 가능' 구성만: 무충돌 조건상 N 이 클수록 단일단 최대비가
+            # 낮다(N4 i<=5.0 / N5 i<=4.5). 그 위는 다단으로 나눠야 하며 여기선 면제.
+            if ratio <= i_max:
+                chk(abs(i - ratio) / ratio < 0.15,
+                    f"유성 목표비 근접 15% (r{ratio} N{N}, i_max{i_max:.2f})")
 
 
 # ---------- 사이징: 단일모듈·응력한계 ----------
@@ -117,14 +123,21 @@ def test_deep():
     from ev import driveline_pla as d2
     with contextlib.redirect_stdout(io.StringIO()):
         dd = d2.design(32.0, n_stages=2)
-    # 감속비·분담수·허용은 유도결과에서 (B5: 테스트가 설계값을 재선언하지 않는다)
+    # 감속비·분담수·허용은 유도결과에서 (B5: 테스트가 설계값을 재선언하지 않는다.
+    # 단분할도 유도결과 stages 를 그대로 쓴다 - 테스트가 잇수선정을 재계산하면
+    # practical 탐색(N=5 기본)과 등비분할이 갈라져 조용히 깨진다 = B1 위반.)
     T_in = dd["T_in"]
-    stages = d2.planetary_stages(T_in, dd["i_target"], dd["n_planet"], dd["n_stages"],
-                                 sigma=dd["sigma_lim"])
+    stages = dd["stages"]
+    chk(len(stages) == dd["n_stages"], f"단수 = {dd['n_stages']} ({len(stages)}단 유도)")
     T_prop = T_in
     for s in stages:
         T_prop *= s["i"] * d2.ETA
     chk(abs(dd["T_out"] - T_prop) < 1e-6, "2단 토크 보존 T_out=T_in*i1*i2*eta^2")
+    # 전위 규칙: 소잇수 유성(<=SHIFT_Z_MAX)에는 양의 전위가 붙어 있어야 한다
+    for si, s in enumerate(stages):
+        want = d2.SHIFT_PLANET if s["Zp"] <= d2.SHIFT_Z_MAX else 0.0
+        chk(abs(s["shift_p"] - want) < 1e-9,
+            f"전위 규칙 stage{si+1} Zp{s['Zp']} x={s['shift_p']} (기대 {want})")
     # 감속 관계: wheel_rpm * i = motor_rpm
     v = veh.Vehicle()
     rl = veh.roadload(v, 371)

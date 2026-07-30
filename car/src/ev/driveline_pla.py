@@ -12,6 +12,21 @@
   -> m^3 = 2 T_ref Kf /(Z_ref n_share k Y_crit sigma)
   힘은 메시 전체에 보존되므로 sun 기준 사이징이 planet·ring에 자동 정합(내접 ring은 더 강함).
 
+★ N=5 유성 기본 (2026-07-30 사용자 승인, OPUS_GUIDELINES C-1/D-3):
+  유성 5개 = 하중경로 5분담 -> 지배단 모듈 m8 -> m6, 최대 링 D336 -> D294.
+  단분할은 등비(sqrt)가 아닌 비대칭 탐색해(practical=True): stage1 i2.96 / stage2 i2.58.
+  선정 제약: Zs>=17(무언더컷) . Zp>=9 . 전 기어응력<=허용 . m in STD_MODULES .
+             valid_planetary 4조건(메싱/조립/무간섭/무충돌).
+  목적함수: 최대 링지름 최소 -> 동률시 기어질량 최소 (탐색 출처 optimize_driveline.py
+  '실용 패스'. 결정론적: 같은 입력이면 항상 같은 해).
+  유성 잇수<=13(9T/13T)은 언더컷 -> 양의 전위 x=+0.3 (stages[i]['shift_p']).
+  3D는 이 전위를 그대로 적용(planet +x / sun -x / ring +x = 중심거리 불변).
+
+★ 헤링본 정합 (B2 해소, 2026-07-30): 사이징의 HERRINGBONE=1.15 강도보너스와
+  차량 3D 기하가 이제 일치한다 - powertrain3d 가 herringbone=True 로 조립한다.
+  (구버전은 사이징만 헤링본, 3D는 스퍼였다. gears3d 에 내접 헬리컬 링을 구현하고
+  헬릭스 hand 를 sun=-beta / planet,ring=+beta 로 바로잡아 해소. 수치는 gears3d 참조.)
+
 계수 라벨. 실측 나오면 교체. cp949 안전(특수문자 없음).
 """
 from __future__ import annotations
@@ -31,6 +46,16 @@ HERRINGBONE = 1.15
 ETA = 0.95
 K_FACE = 4.0
 STD_MODULES = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20]
+
+# ---- 유성 잇수 선정 (N=5 실용 탐색) ----
+ZS_RANGE_LEGACY = range(14, 26)      # 구버전 등비분할용 (N=3 회귀 재현)
+ZS_RANGE_PRACTICAL = range(17, 32)   # 무언더컷 sun (Zs>=17). 27/31 도달에 충분
+MIN_PLANET_TEETH = 9                 # i~2.7 유성은 기하학적으로 소잇수 -> 9 하한
+SPLIT_TOL = 0.05                     # 총감속비 허용편차 +-5%
+SPLIT_GRID = 81                      # 단분할 그리드 점수(결정론적)
+SHIFT_PLANET = 0.3                   # 언더컷 보정 양의 전위계수 x
+SHIFT_Z_MAX = 13                     # Zp<=13 이면 전위 적용(17 미만이지만 실효 하한)
+PLA_DENSITY = 1.24e-3                # g/mm^3 (질량 대용치: 동률 타이브레이크용)
 
 # ---- 파라메트릭 강도 모델 (채움·소재·방향·층높이·온도·사용유형) ----
 # base = 100% 채움·잘뽑은 FDM 단기 굽힘강도(MPa), shear = 전단/굽힘 비, Tg(°C).
@@ -105,20 +130,103 @@ def shaft_dia(T_Nm, sf=1.5, tau=None):
     return (16 * T_Nm * 1000 * sf / (math.pi * (tau or PLA_TAU_SHEAR))) ** (1 / 3)
 
 
-def planetary_stages(T_in, i_total, n_planet, n_stages, sigma=None):
-    """다단 유성: 총비를 n_stages로 분할. 각 단 (Zs,Zp,Zr,i,module,T_sun) 반환.
-    R1: 단일단 고비율은 링 과대 -> 2단(각 ~sqrt(i))으로 링 축소.
+def planet_shift(Zp):
+    """유성 전위계수 x: 잇수<=SHIFT_Z_MAX(13) 이면 +SHIFT_PLANET(언더컷 보정), 아니면 0.
+    3D 적용 규칙(gears3d.build_planetary): planet +x / sun -x / ring +x
+    -> 외접쌍 합=0, 내접쌍 차=0 이므로 중심거리 a=m(Zs+Zp)/2 불변."""
+    return SHIFT_PLANET if Zp <= SHIFT_Z_MAX else 0.0
+
+
+def gear_mass_stage(Zs, Zp, Zr, m, N):
+    """단 기어질량 추정(g). 폭 b=K_FACE*m. sun/planet=피치실린더, ring=환형림.
+    절대값이 아닌 '동률 타이브레이크용 대용치'."""
+    b = K_FACE * m
+    rp_s, rp_p, rp_r = m * Zs / 2, m * Zp / 2, m * Zr / 2
+    vol = math.pi * rp_s ** 2 * b + math.pi * rp_p ** 2 * b * N
+    r_tip, r_out = rp_r - m, rp_r + 1.25 * m + 8.0        # ring_gear: 뿌리 rp+1.25m, 림 8
+    vol += math.pi * (r_out ** 2 - r_tip ** 2) * b
+    return vol * PLA_DENSITY
+
+
+def _stage_dict(T_sun, Zs, Zp, Zr, i, m, over, N):
+    return dict(Zs=Zs, Zp=Zp, Zr=Zr, i=i, m=m, T_sun=T_sun, over=over,
+                shift_p=planet_shift(Zp), ring_dia=m * Zr,
+                mass_g=gear_mass_stage(Zs, Zp, Zr, m, N))
+
+
+def planetary_stages(T_in, i_total, n_planet, n_stages, sigma=None,
+                     zs_range=None, stage_split=None):
+    """다단 유성(관용 모드): 총비를 분할해 각 단 사이징. 제약 위반은 플래그만(거부 안 함).
+    stage_split=[i1,i2,..] 로 단별 목표비 직접 지정 가능(없으면 등비 sqrt 분할).
     sigma=메시 허용응력(헤링본 포함). None이면 레거시 기본."""
-    i_stage = i_total ** (1.0 / n_stages)
+    zs = zs_range if zs_range is not None else ZS_RANGE_LEGACY
+    splits = list(stage_split) if stage_split else [i_total ** (1.0 / n_stages)] * n_stages
     stages = []
     T = T_in
-    for s in range(n_stages):
-        Zs, Zp, Zr, i = valid_planetary(i_stage, n_planet)
+    for i_stage in splits:
+        Zs, Zp, Zr, i = valid_planetary(i_stage, n_planet, zs)
         Zcrit = min(Zs, Zp)                               # 최약(잇수최소)=planet이 지배
         _, m, over = mesh_module(T, Zs, Zcrit, n_planet, sigma=sigma)  # 최약기어 기준 단일모듈
-        stages.append(dict(Zs=Zs, Zp=Zp, Zr=Zr, i=i, m=m, T_sun=T, over=over))
+        stages.append(_stage_dict(T, Zs, Zp, Zr, i, m, over, n_planet))
         T = T * i * ETA                                   # 다음 단 입력토크
     return stages
+
+
+def _stage_pick(T_sun, i_target, N, sigma, zs_range, min_planet):
+    """실용 제약을 만족하는 한 단. 하나라도 위반하면 None(호출자가 다른 분할을 시도)."""
+    Zs, Zp, Zr, i = valid_planetary(i_target, N, zs_range)
+    if Zp < min_planet:                                   # 언더컷 극소잇수 유성 배제
+        return None
+    _, m, over = mesh_module(T_sun, Zs, min(Zs, Zp), N, sigma=sigma)
+    if over:                                              # 표준모듈 상한 초과
+        return None
+    for Z in (Zs, Zp, Zr):                                # 전 기어 이뿌리응력 확인
+        if gear_stress(T_sun, Zs, Z, m, N) > sigma + 1e-9:
+            return None
+    return _stage_dict(T_sun, Zs, Zp, Zr, i, m, over, N)
+
+
+def practical_stages(T_in, i_total, n_planet, n_stages, sigma,
+                     zs_range=None, min_planet=MIN_PLANET_TEETH,
+                     tol=SPLIT_TOL, n_grid=SPLIT_GRID):
+    """실용 사이징 탐색(N=5 기본 경로). 단분할을 그리드 탐색해 최적 잇수·모듈 선정.
+
+    제약: Zs in zs_range(기본 17-31, 무언더컷) . Zp>=min_planet(9) .
+          전 기어응력<=sigma . m in STD_MODULES . |i_act-i_total|<=tol(다단만).
+    목적: 최대 링지름 최소 -> 동률이면 총 기어질량 최소.
+    결정론적(고정 그리드, 사전식 비교). 해가 없으면 None -> 호출자가 등비분할로 폴백.
+    출처: optimize_driveline.py '실용 패스'(읽기전용 탐색도구)의 결과를 여기 내재화.
+    """
+    zs = zs_range if zs_range is not None else ZS_RANGE_PRACTICAL
+    if n_stages <= 1:
+        first = [i_total]
+    else:                                  # i1 범위: 등비 sqrt 중심 비대칭 (i^0.35~i^0.65)
+        lo, hi = i_total ** 0.35, i_total ** 0.65
+        first = [lo + (hi - lo) * k / (n_grid - 1) for k in range(n_grid)]
+    best, best_key = None, None
+    for i1 in first:
+        st, T, rem, ok = [], T_in, i_total, True
+        for k in range(n_stages):
+            tgt = i1 if k == 0 else rem ** (1.0 / (n_stages - k))
+            s = _stage_pick(T, tgt, n_planet, sigma, zs, min_planet)
+            if s is None:
+                ok = False
+                break
+            st.append(s)
+            T = T * s["i"] * ETA
+            rem = rem / s["i"]
+        if not ok:
+            continue
+        i_act = 1.0
+        for s in st:
+            i_act *= s["i"]
+        if n_stages > 1 and abs(i_act - i_total) / i_total > tol:
+            continue                       # 총비 이탈(단일단은 기하한계라 면제)
+        key = (round(max(s["ring_dia"] for s in st), 3),
+               round(sum(s["mass_g"] for s in st), 3))
+        if best_key is None or key < best_key:
+            best, best_key = st, key
+    return best
 
 
 Z_SIDE = 24          # 차동 사이드기어 잇수
@@ -126,25 +234,37 @@ Z_SPIDER = 16        # 차동 스파이더(피니언) 잇수
 
 
 def derive(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
-           n_planet=3, n_spider=4, n_stages=2,
+           n_planet=5, n_spider=4, n_stages=2,
            material="PLA", infill=1.0, orientation="flat", layer_mm=0.2,
            temp_C=25.0, duty="continuous",
-           sigma_bend=None, tau_shear=None):
+           sigma_bend=None, tau_shear=None,
+           practical=True, zs_range=None, stage_split=None,
+           min_planet=MIN_PLANET_TEETH):
     """★ 단일진실원천(B1): 구동계 사이징 유도는 여기 한 곳에서만 한다.
 
     design()/powertrain3d/spec_sheet/bom/onepager 는 전부 이 함수 결과만 쓴다.
     (같은 유도를 두 파일에서 계산하지 마라 - D8/B1 결함의 원인.)
 
+    잇수 선정 모드:
+      practical=True (기본, N=5 승인설계) : practical_stages() 로 단분할 그리드 탐색.
+          Zs>=17(무언더컷) . Zp>=min_planet(9) . 최대링지름 최소 -> 질량 최소.
+          해가 없으면 등비분할로 폴백(select_mode='equal_fallback').
+      stage_split=[i1,i2,..] : 단별 목표비 직접 지정(탐색 생략, select_mode='split').
+      practical=False        : 구버전 등비 sqrt 분할(select_mode='equal').
+      zs_range               : sun 잇수 탐색범위 직접 지정(기본 실용 17-31 / 레거시 14-25).
+
     허용응력: sigma_bend/tau_shear 를 주면 그 값을 쓴다(레거시 호출 호환).
     안 주면 pla_allowable(material, infill, ...) 로 산출.
     반환 dict:
-      stages : [dict(Zs,Zp,Zr,i,m,T_sun,over,width)] 단별 사이징
+      stages : [dict(Zs,Zp,Zr,i,m,T_sun,over,width,shift_p,ring_dia,mass_g)] 단별 사이징
+               shift_p = 유성 전위계수(Zp<=13 이면 +0.3; 3D는 planet +x/sun -x/ring +x)
       m_diff, over_diff, Z_side, Z_spider : 차동 베벨
       i_target, i_act, wheel_rpm          : 감속
       T_in, T_out, T_wheel                : 설계토크(N.m)
       sigma_bend, tau_shear, sigma_lim    : 허용(sigma_lim=굽힘x헤링본, 메시 사이징 기준)
       allow_breakdown                     : pla_allowable 내역
           (sigma_bend/tau_shear 를 직접 넘긴 경우 이 내역은 그 값과 무관 - 참고용)
+      select_mode, max_ring_dia, gear_mass_g
       n_planet, n_spider, n_stages, motor_torque, motor_rpm, top_kmh, wheel_dia
     """
     sig_a, tau_a, br = pla_allowable(material, infill, orientation, layer_mm, temp_C, duty)
@@ -157,7 +277,18 @@ def derive(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
     i_target = motor_rpm / wheel_rpm
     T_in = motor_torque * KS
 
-    stages = planetary_stages(T_in, i_target, n_planet, n_stages, sigma=lim)
+    stages, mode = None, "equal"
+    if stage_split:
+        mode = "split"
+    elif practical:
+        stages = practical_stages(T_in, i_target, n_planet, n_stages, lim,
+                                  zs_range=zs_range, min_planet=min_planet)
+        mode = "practical" if stages else "equal_fallback"
+    if stages is None:                                        # 등비분할(폴백/레거시)
+        zr = zs_range if zs_range is not None else (
+            ZS_RANGE_PRACTICAL if practical else ZS_RANGE_LEGACY)
+        stages = planetary_stages(T_in, i_target, n_planet, n_stages, sigma=lim,
+                                  zs_range=zr, stage_split=stage_split)
     i_act = 1.0
     T_out = T_in
     for s in stages:
@@ -174,20 +305,24 @@ def derive(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
                 i_target=i_target, i_act=i_act, wheel_rpm=wheel_rpm,
                 T_in=T_in, T_out=T_out, T_wheel=T_wheel,
                 sigma_bend=sb, tau_shear=ts, sigma_lim=lim,
-                allow_breakdown=br,
+                allow_breakdown=br, select_mode=mode,
+                max_ring_dia=max(s["ring_dia"] for s in stages),
+                gear_mass_g=sum(s["mass_g"] for s in stages),
                 n_planet=n_planet, n_spider=n_spider, n_stages=n_stages,
                 motor_torque=motor_torque, motor_rpm=motor_rpm,
                 top_kmh=top_kmh, wheel_dia=wheel_dia)
 
 
 def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
-           n_planet=3, n_spider=4, n_stages=1, sigma_bend=None, tau_shear=None):
+           n_planet=5, n_spider=4, n_stages=1, sigma_bend=None, tau_shear=None,
+           practical=True, zs_range=None, stage_split=None):
     """CLI 리포트. 유도는 전부 derive()가 한다(여기서 재계산 금지)."""
     # 레거시 기본 허용(테스트 호환): 인자 없으면 보수적 장기허용 상수.
     d = derive(motor_torque, motor_rpm, top_kmh, wheel_dia,
                n_planet=n_planet, n_spider=n_spider, n_stages=n_stages,
                sigma_bend=sigma_bend if sigma_bend is not None else PLA_SIGMA_BEND,
-               tau_shear=tau_shear if tau_shear is not None else PLA_TAU_SHEAR)
+               tau_shear=tau_shear if tau_shear is not None else PLA_TAU_SHEAR,
+               practical=practical, zs_range=zs_range, stage_split=stage_split)
     stages = d["stages"]
     wheel_rpm, i_target, i_act = d["wheel_rpm"], d["i_target"], d["i_act"]
     T_in, T_out, T_wheel = d["T_in"], d["T_out"], d["T_wheel"]
@@ -200,7 +335,12 @@ def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
     print(f"재료허용  굽힘 {sb:.1f}MPa(헤링본→{lim:.1f}) . 전단 {ts:.1f}MPa")
     print(f"입력  모터 {motor_torque:.1f} N.m @ {motor_rpm:.0f}rpm . 목표 {top_kmh:.0f}km/h . 휠 D{wheel_dia:.0f}")
     print(f"감속  바퀴 {wheel_rpm:.0f}rpm -> 목표 {i_target:.2f} / 실비 {i_act:.2f}:1")
-    print(f"설계토크  입력 {T_in:.1f} -> 출력(바퀴총) {T_out:.1f} -> 바퀴당 {T_wheel:.1f} N.m\n")
+    if abs(i_act - i_target) / i_target > SPLIT_TOL:
+        print(f"    [!] 실비가 목표에서 {(i_act-i_target)/i_target*100:+.0f}% 벗어남"
+              f" (유성 {n_planet}개 무충돌 조건의 기하한계. 단수를 늘려라)")
+    print(f"설계토크  입력 {T_in:.1f} -> 출력(바퀴총) {T_out:.1f} -> 바퀴당 {T_wheel:.1f} N.m")
+    print(f"잇수선정  {d['select_mode']}  (유성 {n_planet}개 . 최대 링 D{d['max_ring_dia']:.0f}"
+          f" . 기어질량추정 {d['gear_mass_g']:.0f}g)\n")
 
     max_ring = 0
     for si, s in enumerate(stages):
@@ -213,6 +353,12 @@ def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
         max_ring = max(max_ring, s['m'] * s['Zr'])
         if s['Zs'] < 17:
             print(f"    [!] sun {s['Zs']}<17 언더컷 위험")
+        if s["shift_p"] > 0:
+            print(f"    전위 planet {s['Zp']}T x=+{s['shift_p']:.1f} (언더컷 보정, sun -x / ring +x"
+                  f" -> 중심거리 a={s['m']*(s['Zs']+s['Zp'])/2:.1f}mm 불변)")
+        elif s['Zp'] < 17:
+            print(f"    [i] planet {s['Zp']}T<17 경미 언더컷 - 전위 미적용"
+                  f" (적용기준 Zp<={SHIFT_Z_MAX})")
     print(f"\n[차동 베벨] side{Zside} spider{Zspider}x{n_spider} | 공통모듈 m{m_df:.0f}")
     for tag, Z, Zc in [("side", Zside, Zside), ("spider", Zspider, Zspider)]:
         sig = gear_stress(T_out / 2, Zside, Z, m_df, n_spider // 2)
@@ -234,7 +380,9 @@ def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
                 # 아래는 derive() 결과 그대로 (테스트가 설계값을 재선언하지 않도록)
                 n_planet=n_planet, n_spider=n_spider, n_stages=n_stages,
                 i_target=i_target, T_in=T_in, stages=stages,
-                sigma_bend=sb, tau_shear=ts, sigma_lim=lim)
+                sigma_bend=sb, tau_shear=ts, sigma_lim=lim,
+                select_mode=d["select_mode"], max_ring_dia=d["max_ring_dia"],
+                shift_p=stages[0]["shift_p"])
 
 
 def main():
@@ -244,6 +392,9 @@ def main():
     ap.add_argument("--top-kmh", type=float, default=40.0)
     ap.add_argument("--wheel-dia", type=float, default=450.0)
     ap.add_argument("--stages", type=int, default=2)      # R1: 2단 기본(링 축소)
+    ap.add_argument("--planets", type=int, default=5)     # C-1: N=5 기본(승인)
+    ap.add_argument("--equal-split", action="store_true",  # 구버전 등비 sqrt 분할
+                    help="실용탐색 대신 등비(sqrt) 단분할 사용")
     ap.add_argument("--material", default="PLA", choices=list(MATERIALS))
     ap.add_argument("--infill", type=float, default=1.0)  # 0.2~1.0 (기본 100%)
     ap.add_argument("--orientation", default="flat", choices=["flat", "upright"])
@@ -256,7 +407,8 @@ def main():
           f" -> 굽힘 {sig:.1f}MPa (base{br['base']:.0f} ×채움{br['k_infill']:.2f}"
           f" ×방향{br['k_orient']:.2f} ×층{br['k_layer']:.2f} ×온도{br['k_temp']:.2f} ×사용{br['k_duty']:.2f})")
     design(a.motor_torque, a.motor_rpm, a.top_kmh, a.wheel_dia, n_stages=a.stages,
-           sigma_bend=sig, tau_shear=tau)
+           n_planet=a.planets, sigma_bend=sig, tau_shear=tau,
+           practical=not a.equal_split)
 
 
 if __name__ == "__main__":

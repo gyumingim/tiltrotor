@@ -54,7 +54,7 @@ def bearing_for(shaft_d):
 
 
 def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
-          n_planet=3, n_spider=4, n_stages=2,
+          n_planet=5, n_spider=4, n_stages=2,   # C-1: N=5 유성 기본(사용자 승인)
           material="PLA", infill=1.0, orientation="flat", layer_mm=0.2,
           temp_C=25.0, duty="continuous"):    # 차=연속주행, 안전측
     # 유도는 전부 driveline_pla.derive() (단일진실원천 B1). 여기서 재계산 금지.
@@ -107,6 +107,12 @@ def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
             sig_s = fl if "초과" in fl else f"{sig:.1f}MPa"
             P(f"| {tag} | {Z} | {g['d']:.1f} | {g['db']:.1f} | {g['da']:.1f} | {g['df']:.1f} | {g['b']:.0f} | {sig_s} |")
         P()
+        # 전위(profile shift) — 소잇수 유성 언더컷 보정 (derive() 가 정한 값, 3D에도 적용됨)
+        if s.get("shift_p", 0.0) > 0:
+            P(f"- **전위 필요: planet {s['Zp']}T 에 x=+{s['shift_p']:.1f}** (언더컷 보정). "
+              f"짝: sun x=-{s['shift_p']:.1f} / ring x=+{s['shift_p']:.1f} → 중심거리 a 불변. "
+              f"이끝/이뿌리는 각 기어 부호대로 ±{s['shift_p']*m:.1f}mm 이동.")
+            P()
         # 보어/샤프트 매칭
         P(f"- sun 보어(입력축 통과): 하단 샤프트 지름 참고. planet 핀 보어 ≈ {m*2:.0f}mm(니들베어링). "
           f"원피치 p={math.pi*m:.1f}mm.")

@@ -45,9 +45,10 @@ def _radial(node):
     return math.hypot(c.X, c.Y)
 
 
-# 조립체는 한 번만 만든다 (build_vehicle ~3.4s).
+# 조립체·파워트레인은 각각 한 번만 만든다 (헤링본 링 생성이 들어 있어 재빌드가 비싸다).
 VEH = build_vehicle()
 SUBS = {c.label: c for c in VEH.children}
+PT, PT_INFO = build_powertrain(wheel_dia=WHEEL_DIA)
 
 
 # ---------- 1. 접지: 조립체 최저점 z ~ 0 ----------
@@ -86,26 +87,38 @@ def test_all_solids_valid():
 
 # ---------- 4. 유성 맞물림 중심거리 + 조립조건 ----------
 def test_planetary_mesh():
-    _pt, info = build_powertrain(wheel_dia=WHEEL_DIA)
+    info = PT_INFO
     N = info["n_planet"]                     # 설계값 재선언 금지(B5): 유도결과에서 받는다
+    hb = info["herringbone"]                 # B2: 차량이 실제로 쓰는 치형(헤링본/스퍼)
     for si, (m, Zs, Zp, Zr) in enumerate(info["stages"]):
-        tag = f"stage{si+1}(m{m} Zs{Zs} Zp{Zp} Zr{Zr})"
+        x = info["shift_p"][si]              # 전위계수도 유도결과에서
+        tag = f"stage{si+1}(m{m} Zs{Zs} Zp{Zp} Zr{Zr} x{x} hb{int(hb)})"
         # 맞물림 조건 (정확)
         chk(Zr == Zs + 2 * Zp, f"유성 메싱 Zr=Zs+2Zp {tag}")
         chk((Zs + Zr) % N == 0, f"유성 조립 (Zs+Zr)%{N}==0 {tag}")
+        # 무충돌: 유성끼리 부딪히지 않는가 (N 이 커지면 여기가 지배 제약)
+        chk((Zs + Zp) * math.sin(math.pi / N) > Zp + 2,
+            f"유성 무충돌 (Zs+Zp)sin(pi/{N})>Zp+2 {tag}")
         # 배치반경 a = m(Zs+Zp)/2 가 실제 기하에 반영됐는지 (무게중심으로 측정)
         a = m * (Zs + Zp) / 2.0
         w = D.K_FACE * m
-        pl = build_planetary(m, Zs, Zp, Zr, N, w, sun_bore=60.0, herringbone=False)
-        planet = next(c for c in pl.children if c.label == "PLA_planet1")
+        pl = build_planetary(m, Zs, Zp, Zr, N, w, sun_bore=60.0,
+                             herringbone=hb, shift_p=x)
+        kids = {c.label: c for c in pl.children}
+        planet = kids["PLA_planet1"]
         r_meas = _radial(planet)
         chk(abs(r_meas - a) <= 1e-3,
             f"유성 배치반경 실측 {r_meas:.3f} = a=m(Zs+Zp)/2 {a:.3f} {tag}")
+        # 실제 맞물림 간섭부피(사진 금지, 숫자): 백래시 클리어런스 규모여야 한다
+        v_rp = max((kids["PLA_ring"] & kids[f"PLA_planet{i+1}"]).volume for i in range(N))
+        v_sp = max((kids["PLA_sun"] & kids[f"PLA_planet{i+1}"]).volume for i in range(N))
+        chk(v_rp < 80.0 and v_sp < 80.0,
+            f"맞물림 간섭 링-유성 {v_rp:.2f} / 태양-유성 {v_sp:.2f} mm3 < 80 {tag}")
 
 
 # ---------- 4b. 기어/차동 sanity ----------
 def test_gear_sanity():
-    _pt, info = build_powertrain(wheel_dia=WHEEL_DIA)
+    info = PT_INFO
     for si, (m, Zs, Zp, Zr) in enumerate(info["stages"]):
         tag = f"stage{si+1}"
         chk(Zr - Zp > 9, f"유성 무간섭 Zr-Zp>9 ({Zr-Zp}) {tag}")
@@ -114,6 +127,29 @@ def test_gear_sanity():
             f"링 피치경 m*Zr={d_ring:.0f}>0, Zr>Zp {tag}")
     md = info["m_diff"]
     chk(md in D.STD_MODULES, f"차동 모듈 표준값 m_diff={md}")
+
+
+# ---------- 4c. e-axle 축방향 패키징: 차동/유성단/커플링이 서로 파고들지 않는가 ----------
+def test_eaxle_axial_packaging():
+    """차동 케이지 반폭을 '추정'(구버전 90mm)하면 실제 147mm 케이지가 유성 1단을
+    관통한다. 축방향 구간이 겹치지 않는지를 실측 bbox 로 확인(부피 boolean 대신
+    z구간 비교: Compound 자식은 로컬좌표라 boolean 이 신뢰되지 않는다)."""
+    z = {}
+    for ch in PT.children:
+        b = ch.bounding_box()
+        if ch.label in z:                        # 같은 라벨 여러 개면 합집합 구간
+            z[ch.label] = (min(z[ch.label][0], b.min.Z), max(z[ch.label][1], b.max.Z))
+        else:
+            z[ch.label] = (b.min.Z, b.max.Z)
+    keys = ["differential", "STEEL_coupling"] + \
+           [k for k in z if k.startswith("planetary_stage")]
+    for i in range(len(keys)):
+        for j in range(i + 1, len(keys)):
+            a, b = z[keys[i]], z[keys[j]]
+            ov = min(a[1], b[1]) - max(a[0], b[0])
+            chk(ov <= 1e-6,
+                f"축방향 미겹침 {keys[i]}[{a[0]:.0f},{a[1]:.0f}] vs "
+                f"{keys[j]}[{b[0]:.0f},{b[1]:.0f}] 겹침={max(ov,0):.1f}mm")
 
 
 # ---------- 5. 서브어셈블리 최장축/풋프린트 ----------
@@ -149,8 +185,8 @@ def test_key_pair_no_overlap():
 
 if __name__ == "__main__":
     for fn in [test_ground_contact, test_four_wheels_corners, test_all_solids_valid,
-               test_planetary_mesh, test_gear_sanity, test_subassembly_extents,
-               test_key_pair_no_overlap]:
+               test_planetary_mesh, test_gear_sanity, test_eaxle_axial_packaging,
+               test_subassembly_extents, test_key_pair_no_overlap]:
         fn()
     print("\n" + ("=" * 50))
     if FAIL:

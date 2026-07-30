@@ -20,7 +20,93 @@ def _cyl_y(r, h):   # Y축 실린더
     return bd.Rot(90, 0, 0) * bd.Cylinder(r, h)
 
 
-def steering_rack(track_mm=1250.0):
+STEEL_YIELD = 250.0        # MPa 구조용강 항복 하한(문헌라벨)
+
+# --- B4 랙 마운트 지오메트리(랙 로컬: 원점=랙축 중심, +X=차량 전방, Z상) ------
+# 랙은 전축 크로스멤버 뒤·위에 놓이고 이어->브래킷->크로스멤버 후면 T슬롯으로 하중이
+# 간다. 브래킷 웹 앞면(로컬 x = web_x+web_w/2 = +25)이 크로스 후면과 '면접촉'하도록
+# assembly.STEER_DX 가 맞춰져 있다(랙 x855, 크로스 후면 x880). 이 정합은
+# assembly.verify_mounts()의 '랙마운트 -> AL4080 거리 0.000mm' 항목이 회귀 감시한다.
+# 브래킷은 랙 하우징(Ø32)을 위로 우회한다(플랜지 하면 z=+25 > 하우징 상면 +16).
+RACK_MOUNT = dict(ear_x=-30.0, ear_z=20.0, ear=(46.0, 34.0, 10.0),
+                  web_x=21.0, web=(8.0, 56.0, 130.0),
+                  flange_z=25.0, flange=(78.0, 56.0, 8.0),   # flange_z = 이어 상면(ear_z+5)
+                  ear_y=175.0, pinion_y=250.0)
+
+
+def rack_mounts(ear_y=None):
+    """랙 하우징 이어 -> 전축 크로스멤버 후면으로 가는 L 브래킷(강판) 2개.
+
+    조향력 추정: 전륜 1개 횡력 1653N(337kg x 1g 횡, 전축 50%) x 트레일 40mm
+    = 66Nm 킹핀모멘트 / 조향암 95mm = 타이로드 695N. 양측 동상(주차/연석) 최악
+    1390N -> 브래킷 1개당 695N. PLA(항복 50MPa)로도 SF 8 나오지만 조향은 단일
+    고장점(제어상실)이라 강재 채택 + 열/크리프 회피."""
+    m = RACK_MOUNT
+    y0 = m["ear_y"] if ear_y is None else ear_y
+    parts = []
+    for s in (+1, -1):
+        web = bd.Pos(m["web_x"], s * y0, m["flange_z"] + m["flange"][2] / 2
+                     - m["web"][2] / 2) * bd.Box(*m["web"])
+        # 플랜지: 이어 상면(ear_z+ear_h/2)에 앉고 웹 앞면(web_x+web_w/2)까지 뻗음
+        fx1 = m["web_x"] + m["web"][0] / 2
+        fx0 = fx1 - m["flange"][0]
+        fl = bd.Pos((fx0 + fx1) / 2, s * y0, m["flange_z"] + m["flange"][2] / 2) * \
+            bd.Box(*m["flange"])
+        br = web + fl
+        br.label = f"STEEL_rack_mount_{'R' if s > 0 else 'L'}"
+        parts.append(br)
+    return parts
+
+
+def rack_mount_report(F_tie=695.0):
+    """랙 마운트 강도(공식): 플랜지 캔틸레버 굽힘 + 볼트군 요구하중."""
+    m = RACK_MOUNT
+    fw, fy, ft = m["flange"]
+    arm = fw - m["ear"][0] / 2                       # 웹->이어 중심 캔틸레버 팔
+    M = F_tie * arm
+    Z = fy * ft ** 2 / 6.0
+    sig = M / Z
+    Mz = F_tie * arm                                 # 슬롯 길이방향 볼트 이격 50mm로 반력
+    return dict(F_tie=F_tie, arm=arm, M_Nm=M / 1000, sigma=sig,
+                SF=STEEL_YIELD / sig, bolt=Mz / 50.0)
+
+
+def pack_cradle(pack=(444.0, 110.0, 120.0), spine_top_dz=-70.0, spine_half_w=40.0,
+                lid_top_dz=41.0, strap_x=140.0, tray=(460.0, 130.0, 10.0)):
+    """배터리 팩 크래들(팩 로컬 좌표: 원점=팩 중심). 팩을 척추 상면에 고정.
+
+      PLA_pack_cradle : 척추 상면(dz=spine_top_dz) <-> 팩 하면 사이 트레이 + 측면 립
+      STEEL_pack_strap: 팩 상면(리드 림)을 넘어 척추 측면 T슬롯으로 내려가는 스트랩 2
+
+    압축 하중은 트레이가(3g에서 0.03MPa, 무의미), 인발(리바운드 3g=883N)은 스트랩
+    4각 = 221N/각, 단면 30x3 -> 2.5MPa (SF 100). 즉 기하가 지배, 응력 무해."""
+    bx, by, bz = pack
+    parts = []
+    tw, td, tt = tray
+    z_bot = -bz / 2.0
+    tr = bd.Pos(0, 0, spine_top_dz + tt / 2) * bd.Box(tw, td, tt)
+    for s in (+1, -1):                                # 팩 측면 위치잡이 립
+        tr = tr + bd.Pos(0, s * (by / 2 + 4), z_bot + 13) * bd.Box(tw, 8, 26)
+    tr.label = "PLA_pack_cradle"
+    parts.append(tr)
+
+    z_link = spine_top_dz - 9.0                       # 링크 상면(트레이 하면 아래 4mm)
+    for sx in (+1, -1):
+        st = bd.Pos(sx * strap_x, 0, lid_top_dz + 2.0) * bd.Box(30, by + 30, 4)
+        for s in (+1, -1):
+            leg_z0, leg_z1 = z_link - 4.0, lid_top_dz + 4.0
+            st = st + bd.Pos(sx * strap_x, s * (by / 2 + 12.5),
+                             (leg_z0 + leg_z1) / 2) * bd.Box(30, 3, leg_z1 - leg_z0)
+            st = st + bd.Pos(sx * strap_x, s * (spine_half_w + 14), z_link - 4.0) * \
+                bd.Box(30, 28, 8)                     # 링크(레그 -> 척추 측면 발)
+            st = st + bd.Pos(sx * strap_x, s * (spine_half_w + 1.5), z_link - 27.0) * \
+                bd.Box(30, 3, 46)                     # 척추 측면 발판(슬롯 체결)
+        st.label = "STEEL_pack_strap"
+        parts.append(st)
+    return parts
+
+
+def steering_rack(track_mm=1250.0, mounts=True):
     """랙&피니언 스티어링. 로컬 프레임: 랙 축 = Y(차량 횡). 타이로드 ±Y로 뻗음."""
     parts = []
     span = track_mm * 0.6          # 총 랙 폭 ~ track*0.6
@@ -56,25 +142,32 @@ def steering_rack(track_mm=1250.0):
         ball.label = f"METAL_rod_end_{'R' if s > 0 else 'L'}"
         parts.append(ball)
 
-    # 피니언 하우징(METAL) — 한쪽 끝, 조향컬럼 연결부
-    py = hy * 0.72
-    pin_house = bd.Pos(24, py, 6) * (bd.Box(52, 54, 62) - bd.Cylinder(11, 72))
+    # 피니언 하우징(METAL) — 한쪽 끝, 조향컬럼 연결부.
+    # 위치 변경(B4): 로컬 x -20 / z +20 / y 250. 종전 (24, hy*0.72, 6) 은 하암 판재
+    # (z 158~182)와 36287mm^3 관통, 컬럼도 차량 '전방'으로 기울어 있었다(운전자 반대).
+    py = RACK_MOUNT["pinion_y"]
+    pin_house = bd.Pos(-20, py, 20) * (bd.Box(52, 54, 62) - bd.Cylinder(11, 72))
     pin_house.label = "METAL_pinion_housing"
     parts.append(pin_house)
 
-    # 입력축 스텁(METAL) — 피니언에서 위+뒤로 기울여 뻗음(스티어링 컬럼)
-    shaft = bd.Pos(24, py, 6) * (bd.Rot(0, 22, 0) * bd.Pos(0, 0, 55) * bd.Cylinder(9, 95))
+    # 입력축 스텁(METAL) — 피니언에서 위+뒤(-X, 운전자 쪽)로 기울여 뻗음
+    shaft = bd.Pos(-20, py, 20) * (bd.Rot(0, -25, 0) * bd.Pos(0, 0, 55) * bd.Cylinder(9, 95))
     shaft.label = "METAL_input_shaft"
     parts.append(shaft)
-    ujoint = bd.Pos(24, py, 6) * (bd.Rot(0, 22, 0) * bd.Pos(0, 0, 100) * bd.Box(22, 22, 26))
+    ujoint = bd.Pos(-20, py, 20) * (bd.Rot(0, -25, 0) * bd.Pos(0, 0, 100) * bd.Box(22, 22, 26))
     ujoint.label = "METAL_u_joint"
     parts.append(ujoint)
 
-    # 마운팅 이어(METAL) — 하우징에서 앞으로 뻗는 볼트 탭 2
+    # 마운팅 이어(METAL) — 하우징 상면에 얹힌 볼트 탭 2 (브래킷 플랜지가 위에 앉음)
+    m = RACK_MOUNT
     for s in (+1, -1):
-        ear = bd.Pos(-20, s * 165, 0) * (bd.Box(46, 34, 10) - bd.Pos(-12, 0, 0) * bd.Cylinder(6, 14))
+        ear = bd.Pos(m["ear_x"], s * m["ear_y"], m["ear_z"]) * \
+            (bd.Box(*m["ear"]) - bd.Pos(-12, 0, 0) * bd.Cylinder(6, 14))
         ear.label = f"METAL_mount_ear_{'R' if s > 0 else 'L'}"
         parts.append(ear)
+
+    if mounts:                                  # B4: 프레임(전축 크로스) 체결 브래킷
+        parts += rack_mounts()
 
     return bd.Compound(children=parts)
 
@@ -146,8 +239,20 @@ if __name__ == "__main__":
     os.makedirs("car/outputs", exist_ok=True)
     sr = steering_rack()
     bd.export_step(sr, "car/outputs/steering_rack.step")
-    bp = battery_pack()
+    bp = bd.Compound(children=list(battery_pack().children) + pack_cradle())
     bd.export_step(bp, "car/outputs/battery_pack.step")
     print("steering solids", len(sr.solids()), "vols>0", all(c.volume > 0 for c in sr.solids()))
-    print("battery solids", len(bp.solids()), "vols>0", all(c.volume > 0 for c in bp.solids()))
+    print("battery+cradle solids", len(bp.solids()), "vols>0",
+          all(c.volume > 0 for c in bp.solids()))
+    # --- B4 마운트 강도(공식) ---
+    r = rack_mount_report()
+    print(f"[B4 랙마운트] 타이로드력 {r['F_tie']:.0f}N (킹핀모멘트 66Nm / 조향암 95mm) "
+          f"팔 {r['arm']:.0f}mm M {r['M_Nm']:.1f}Nm")
+    print(f"  플랜지 56x8t 강판: 굽힘 {r['sigma']:.1f}MPa SF {r['SF']:.2f} "
+          f"(볼트군 요구 {r['bolt']:.0f}N, 크로스 후면 슬롯 2열)")
+    W = 30.0 * 9.81 * 3.0
+    print(f"[B4 배터리 크래들] 팩 30kg x3g = {W:.0f}N -> 스트랩 4각 {W/4:.0f}N/각, "
+          f"단면 30x3=90mm2 -> {W/4/90:.2f}MPa SF {STEEL_YIELD/(W/4/90):.0f}")
+    print(f"  PLA 트레이 압축: {W:.0f}N / (460x72 접촉) = {W/(460*72):.3f}MPa "
+          f"(PLA 항복 50MPa 대비 SF>1000, 기하가 지배)")
     print("-> car/outputs/steering_rack.step, battery_pack.step")
