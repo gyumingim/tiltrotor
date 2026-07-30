@@ -47,14 +47,21 @@ class Vehicle:
 # 재료 밀도 [g/mm^3]. PLA/TPU/알루미늄/강. 라벨 접두사로 매핑.
 DENSITY = {"aluminum": 2.70e-3, "steel": 7.85e-3, "pla": 1.24e-3, "tpu": 1.21e-3}
 
-# FDM/폼 형상계수: 3D 솔리드 부피 -> 실제 부품 질량.
+# FDM/폼 형상계수: 3D 솔리드 부피 -> 실제 부품 질량. **단일 진실원천(B6)**
 # 3D 모델의 솔리드는 시각/구조 대역이다. 실제 프린트 부품은 '벽 셸 + 성긴 인필'
 # 이라 솔리드가 아니고, 시트는 폼, T-슬롯 프레임은 속 빈 압출이다. 따라서 솔리드
 # 부피에 형상계수를 곱해 실물 질량으로 환산(안 하면 마이크로카가 ~580kg 비현실).
+# 이 상수와 form_factor()/leaf_mass_kg()가 유일한 정의다. cg_weights는 import만 한다
+# (예전엔 cg_weights가 자체 FORM={AL 0.48, PLA 0.28, TPU 0.30}을 두어 질량예산과
+#  다른 차를 봤다 -> CG 총질량 290kg vs 예산 235kg. 그 이중정의를 제거했다).
 INFILL_PRINT = 0.35   # FDM 구조부품(기어·업라이트·휠 림/허브/스포크): 벽 3겹+인필 ~25%
 INFILL_PANEL = 0.15   # 외피 패널(플로어팬/실/노즈/리어/대시): 얇은 셸(속 비움)
 INFILL_TIRE = 0.35    # 벌집(허니컴) 프린트 타이어
 FOAM_SEAT = 0.10      # 시트 = 폼+커버+프레임(솔리드 블록은 대역)
+SOLID_METAL = 1.00    # 절삭/판재/봉재 금속(강 암·로터·반축, AL 하우징) = 솔리드 그대로
+AL_EXTRUSION = 0.48   # T-슬롯 AL 압출(AL8080/AL4080): 중공. 공표 선밀도(kg/m) 정합값.
+#                       검증: AL_EXTRUSION x 척추/크로스 솔리드합 == frame_length_mass
+#                       (오차 <2%, __main__ 자기검사에서 수치 출력)
 WIRING_KG = 12.0      # 배선/하네스/커넥터(3D 미모델 -> 추정 유지)
 FASTENER_FRAC = 0.03  # 볼트/브래킷/체결(3D 미모델 -> 추정 유지)
 MOTOR_KG = 15.0       # 모터: 3D는 중공 셸 근사라 부피x밀도 대신 추정(전기모터 ~15kg)
@@ -100,6 +107,54 @@ def _classify_component(sub_label: str, leaf_label: str) -> str:
     return "other"
 
 
+def _is_al_extrusion(label: str) -> bool:
+    """AL + 숫자 라벨(AL8080/AL4080) = T-슬롯 압출. AL_gearbox_housing 등은 솔리드."""
+    L = (label or "").upper()
+    return L.startswith("AL") and len(L) > 2 and L[2].isdigit()
+
+
+# 배터리 서브어셈블리 중 '차체측 마운트'(팩 고정질량 밖 -> 별도 계상).
+# 나머지(PLA_pack_tray/PLA_lid_rim/PLA_bms_box)는 팩 케이스라 팩 선질량
+# (LFP 165Wh/kg x 0.70 팩계수)에 이미 포함 -> 질량 이중계산 금지(형상계수 0).
+# 주의: BOM은 이 케이스도 '프린트해야 하는 부품'으로 계속 계상한다(필라멘트 시간·비용).
+PACK_MOUNT_LABELS = ("PLA_PACK_CRADLE", "STEEL_PACK_STRAP")
+
+
+def form_factor(sub_label: str, leaf_label: str) -> float:
+    """리프 1개의 형상계수(솔리드 부피 -> 실물 질량). 형상계수 정의의 유일한 분기.
+    0.0 = 부피x밀도로 세지 않는 리프(모터 셸/셀·버스바/팩 케이스 = 고정질량으로 흡수).
+    mass_budget(질량예산)과 cg_weights(무게중심)가 **같은 함수**를 쓰므로 두 산출이
+    정확히 같은 차를 본다."""
+    mat = _classify_material(leaf_label)
+    if mat in ("motor", "battery"):
+        return 0.0                                  # 고정 추정질량으로 별도 배치
+    bucket = _classify_component(sub_label, leaf_label)
+    L = (leaf_label or "").upper()
+    if bucket == "battery" and not L.startswith(PACK_MOUNT_LABELS):
+        return 0.0                                  # 팩 케이스 = 팩 선질량에 이미 포함
+    if mat == "aluminum":
+        return AL_EXTRUSION if _is_al_extrusion(L) else SOLID_METAL
+    if mat == "steel":
+        return SOLID_METAL
+    if mat == "tpu":
+        if L.startswith("SEAT"):
+            return FOAM_SEAT                        # 폼+커버(솔리드 블록은 대역)
+        if L.startswith("TIRE"):
+            return INFILL_TIRE                      # 허니컴 프린트 타이어
+        return SOLID_METAL                          # TPU 부츠/그로밋 = 실물 솔리드
+    # pla
+    return INFILL_PANEL if bucket == "seats_body_wiring" else INFILL_PRINT
+
+
+def leaf_mass_kg(sub_label: str, leaf_label: str, volume_mm3: float) -> float:
+    """리프 실물질량[kg] = 부피 x 밀도 x 형상계수. 질량 관련 모든 산출의 최소단위."""
+    mat = _classify_material(leaf_label)
+    f = form_factor(sub_label, leaf_label)
+    if f <= 0.0:
+        return 0.0
+    return volume_mm3 * DENSITY[mat] * f / 1000.0   # g -> kg
+
+
 # ---------------- 중량: 실측 3D 솔리드 부피 적분 ----------------
 def mass_from_geometry(v: Vehicle, battery_kg: float, motor_kg: float = MOTOR_KG) -> dict:
     """실제 3D 어셈블리를 만들어 리프 솔리드의 부피x밀도를 적분.
@@ -114,9 +169,12 @@ def mass_from_geometry(v: Vehicle, battery_kg: float, motor_kg: float = MOTOR_KG
         comp = build_vehicle(v.length_m, v.width_m)
         _GEOM_CACHE[key] = comp
 
-    comp_mat = {}     # {component: {material: kg_solid}}
-    sub_raw = {}      # {sub_label: kg_solid}
-    mat_total = {}    # {material: kg_solid}
+    comp_mat = {}      # {component: {material: kg_solid}}       형상계수 前(원시)
+    comp_eff = {}      # {component: {material: kg_effective}}   형상계수 後(실물)
+    sub_raw = {}       # {sub_label: kg_solid}
+    sub_eff = {}       # {sub_label: kg_effective}
+    mat_total = {}     # {material: kg_solid}
+    mat_eff = {}       # {material: kg_effective}
     n_solids = 0
     for sub in comp.children:
         acc = []
@@ -130,16 +188,24 @@ def mass_from_geometry(v: Vehicle, battery_kg: float, motor_kg: float = MOTOR_KG
                 vol = leaf.volume
             except Exception:
                 vol = 0.0
-            m = vol * DENSITY[mat] / 1000.0        # g -> kg
+            m = vol * DENSITY[mat] / 1000.0        # g -> kg (원시 솔리드)
+            me = leaf_mass_kg(sub.label, leaf.label, vol)   # 실물(형상계수 적용)
             bucket = _classify_component(sub.label, leaf.label)
             comp_mat.setdefault(bucket, {})
             comp_mat[bucket][mat] = comp_mat[bucket].get(mat, 0.0) + m
+            comp_eff.setdefault(bucket, {})
+            comp_eff[bucket][mat] = comp_eff[bucket].get(mat, 0.0) + me
             sub_raw[sub.label] = sub_raw.get(sub.label, 0.0) + m
+            sub_eff[sub.label] = sub_eff.get(sub.label, 0.0) + me
             mat_total[mat] = mat_total.get(mat, 0.0) + m
+            mat_eff[mat] = mat_eff.get(mat, 0.0) + me
 
     comp_raw = {c: sum(d.values()) for c, d in comp_mat.items()}
+    comp_effs = {c: sum(d.values()) for c, d in comp_eff.items()}
     return {"component_material": comp_mat, "component_raw": comp_raw,
-            "subassembly_raw": sub_raw, "material_total": mat_total,
+            "component_material_eff": comp_eff, "component_eff": comp_effs,
+            "subassembly_raw": sub_raw, "subassembly_eff": sub_eff,
+            "material_total": mat_total, "material_eff": mat_eff,
             "n_solids": n_solids, "motor_fixed": motor_kg, "battery_fixed": battery_kg}
 
 
@@ -167,40 +233,51 @@ def mass_budget(v: Vehicle, battery_kg: float, use_geometry: bool = True) -> dic
     대역인 곳은 추정 유지: 모터(중공 셸), 배선/체결(3D 미모델).
     프레임은 T-슬롯 압출이 속 비어서 솔리드 부피가 3배 과대 -> 공표 선밀도(kg/m) 유지.
     기존 키(frame/wheels/motor/driveline/battery/susp_steer_brake/seats_body_wiring/
-    curb/total_with_driver) 전부 보존. use_geometry=False면 원본 추정치."""
+    curb/total_with_driver) 전부 보존. use_geometry=False면 원본 추정치.
+    형상계수는 leaf_mass_kg()가 리프별로 이미 적용 -> 여기서 다시 곱하지 않는다."""
     from ev.frame3d import frame_length_mass
     if not use_geometry:
         return _mass_budget_estimate(v, battery_kg)
     try:
         gm = mass_from_geometry(v, battery_kg)
-        cm = gm["component_material"]
+        ce = gm["component_material_eff"]          # 형상계수 적용된 실물질량
 
         def g(comp, mat):
-            return cm.get(comp, {}).get(mat, 0.0)
+            return ce.get(comp, {}).get(mat, 0.0)
 
-        # 프레임: 압출 공표 선밀도(솔리드 부피는 T-슬롯 중공 무시로 과대) -> 3D 길이 정합
-        _, frame = frame_length_mass(v.length_m, v.width_m)
+        # 프레임: AL 압출은 공표 선밀도(솔리드 부피는 T-슬롯 중공 무시로 과대) + 섀시에
+        # 붙은 구조 마운트(강: 시트빔/레일/클램프/새들 ~9kg)를 기하에서 가산.
+        # 예전엔 frame = frame_length_mass 뿐이라 이 강재가 통째로 누락됐다(B4 지적).
+        _, frame_al = frame_length_mass(v.length_m, v.width_m)
+        frame_mounts = g("frame", "steel") + g("frame", "pla") + g("frame", "tpu")
+        frame = frame_al + frame_mounts
         # 휠: 허니컴 타이어(TPU) + 프린트 림/허브/스포크(PLA), 둘 다 인필 보정
-        wheels = g("wheels", "tpu") * INFILL_TIRE + g("wheels", "pla") * INFILL_PRINT
+        wheels = g("wheels", "tpu") + g("wheels", "pla")
         # 구동계: 프린트 기어(PLA) 인필 + 솔리드 금속(강 반축·베어링·커플링, 알루미늄 하우징)
-        driveline = (g("driveline", "pla") * INFILL_PRINT
-                     + g("driveline", "steel") + g("driveline", "aluminum"))
-        # 서스/조향/제동: 솔리드 강(암·코일오버·스핀들·로터·랙) + 프린트 업라이트 + TPU 부츠
-        susp_steer_brake = (g("susp_steer_brake", "steel")
-                            + g("susp_steer_brake", "pla") * INFILL_PRINT
+        driveline = g("driveline", "pla") + g("driveline", "steel") + g("driveline", "aluminum")
+        # 서스/조향/제동: 솔리드 강(암·코일오버·스핀들·로터·랙, 쇼크타워·랙마운트 포함)
+        #                 + 프린트 업라이트 + TPU 부츠
+        susp_steer_brake = (g("susp_steer_brake", "steel") + g("susp_steer_brake", "pla")
                             + g("susp_steer_brake", "tpu"))
         # 시트/바디/배선: 외피 패널(얇은 셸) + 시트(폼) + 배선 추정
-        seats_body_wiring = (g("seats_body_wiring", "pla") * INFILL_PANEL
-                             + g("seats_body_wiring", "tpu") * FOAM_SEAT + WIRING_KG)
+        seats_body_wiring = (g("seats_body_wiring", "pla")
+                             + g("seats_body_wiring", "tpu") + WIRING_KG)
         motor = MOTOR_KG
-        subtotal = (frame + wheels + motor + driveline + battery_kg
+        # 배터리: 팩 고정질량 + 차체측 마운트(크래들·스트랩) 기하.
+        # 예전엔 팩 고정질량뿐이라 마운트가 누락됐다(B4 지적). 팩 케이스는 battery_case
+        # 버킷으로 분리돼 형상계수 0 -> 팩 선질량과 이중계산되지 않는다.
+        battery_mount = g("battery", "steel") + g("battery", "pla") + g("battery", "aluminum")
+        battery = battery_kg + battery_mount
+        subtotal = (frame + wheels + motor + driveline + battery
                     + susp_steer_brake + seats_body_wiring)
         fasteners = subtotal * FASTENER_FRAC          # 볼트/브래킷(3D 미모델)
         curb = subtotal + fasteners
         return {"frame": frame, "wheels": wheels, "motor": motor, "driveline": driveline,
-                "battery": battery_kg, "susp_steer_brake": susp_steer_brake,
+                "battery": battery, "susp_steer_brake": susp_steer_brake,
                 "seats_body_wiring": seats_body_wiring, "fasteners": fasteners,
                 "curb": curb, "total_with_driver": curb + v.driver_kg,
+                "frame_al": frame_al, "frame_mounts": frame_mounts,
+                "battery_pack": battery_kg, "battery_mount": battery_mount,
                 "source": "geometry", "geometry": gm}
     except Exception as e:                            # 3D 실패 시 추정치로 폴백(견고성)
         mb = _mass_budget_estimate(v, battery_kg)
@@ -233,8 +310,24 @@ def mass_compare(v: Vehicle, battery_kg: float):
           est["total_with_driver"], geo["total_with_driver"],
           geo["total_with_driver"] - est["total_with_driver"]))
     mt = gm.get("material_total", {})
+    me = gm.get("material_eff", {})
     print("  원시 솔리드 재료합:  " + " ".join("%s %.0f" % (m, mt[m])
           for m in sorted(mt)) + "  (형상계수 前, %d솔리드)" % gm.get("n_solids", 0))
+    print("  형상계수 後 실물합:  " + " ".join("%s %.1f" % (m, me[m])
+          for m in sorted(me)) + "  (leaf_mass_kg 단일정의)")
+    # 구조 마운트 계상 확인(예전엔 두 항목이 통째로 누락)
+    print("  frame = AL압출 선밀도 %.1f + 섀시 구조마운트(기하) %.1f  |  "
+          "battery = 팩 %.1f + 마운트(크래들·스트랩) %.2f"
+          % (geo.get("frame_al", 0.0), geo.get("frame_mounts", 0.0),
+             geo.get("battery_pack", 0.0), geo.get("battery_mount", 0.0)))
+    # AL 압출 형상계수 자기검사: 0.48 x 섀시 AL 솔리드 == 공표 선밀도 질량?
+    al_solid = gm.get("component_material", {}).get("frame", {}).get("aluminum", 0.0)
+    fa = geo.get("frame_al", 0.0)
+    if al_solid > 0 and fa > 0:
+        chk = AL_EXTRUSION * al_solid
+        print("  [자기검사] AL_EXTRUSION %.2f x 솔리드 %.1f = %.1f vs 공표선밀도 %.1f "
+              "-> 오차 %+.1f%% (<2%% 목표)" % (AL_EXTRUSION, al_solid, chk, fa,
+                                              (chk / fa - 1) * 100))
 
 
 # ---------------- 도로부하 / 파워트레인 ----------------

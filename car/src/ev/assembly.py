@@ -10,6 +10,7 @@ Vehicle
 치수는 vehicle/driveline/frame 산출과 정합. 드라이브축 로컬 Z -> 차량 Y(횡배치).
 """
 from __future__ import annotations
+import math
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -17,14 +18,16 @@ import build123d as bd
 from ev.frame3d import build_frame, SADDLE, Z_TOP, SEAT_MOUNT, SEAT_Z_TOP, SPINE_HALF_W
 from ev.powertrain3d import build_powertrain, wheel
 from ev.subsystems3d import steering_rack, battery_pack, pack_cradle
-from ev.suspension3d import front_corner
+from ev.suspension3d import front_corner, STEER_GEOM, steer_hardpoints
 from ev.bodyshell3d import build_body
 
 WHEEL_DIA = 450.0
 AXLE_Z = WHEEL_DIA / 2                    # 축 높이 = 바퀴 반경
 AXLE_CLEAR = 150.0                        # frame3d._segments 와 동일(축 크로스 오프셋)
 BAT_DZ = 110.0                            # 팩 중심 높이 = AXLE_Z + 110 -> 하면 z275
-STEER_DX, STEER_DZ = -195.0, 62.0         # 랙 배치(전축 기준): x 855, z 287
+# 랙 배치(전축 기준): x 855, z 287. 상수 재선언 금지 — 조향 하드포인트 진실원천에서
+# 받는다(서스펜션의 타이로드 인보드 볼도 같은 값으로 찍힌다 -> 링크 폐합).
+STEER_DX, STEER_DZ = STEER_GEOM["rack_dx"], STEER_GEOM["rack_dz"]
 
 
 def _frame_refs(wheelbase_m=2.1):
@@ -285,6 +288,61 @@ def verify_mounts(comp=None):
         print(f"  {'OK ' if ok else 'NG '}{name:44s} 거리 {d:6.3f}mm 간섭 {ov:8.1f}")
         if not ok:
             fails.append(f"{name} (거리 {d:.2f}mm, 간섭 {ov:.0f})")
+
+    # ---- 조향 링크 폐합 + 타이로드 비간섭 (조향 이중모델링 제거 검증) ----
+    # 종전: 서스펜션이 자기 '랙 스터브'를 겨냥해 타이로드 인보드 볼이 실제 랙
+    # 로드엔드와 123mm 어긋나 있었다(링크 미폐합). 이제 두 부재가 같은
+    # steer_hardpoints() 를 읽으므로 조립 좌표에서 거리 0 이어야 한다.
+    print("-" * 74)
+    print("조향 링크: 타이로드 인보드 볼 == 랙 로드엔드 폐합 + 타이로드 간섭")
+    print("-" * 74)
+    hp = steer_hardpoints(+1, x_axle=1050.0, track_mm=1250.0, axle_z=AXLE_Z)
+    ends = pick("steering", "METAL_rod_end_R")
+    tie = pick("front_axle", "STEEL_tie_rod")
+    arm = pick("front_axle", "STEEL_steer_arm")
+    if ends:
+        c = ends[0][1].bounding_box().center()
+        d_close = math.dist((c.X, c.Y, c.Z), tuple(float(v) for v in hp["rod_end"]))
+        print(f"  {'OK ' if d_close < 1.0 else 'NG '}랙 로드엔드 실측 "
+              f"({c.X:.1f}, {c.Y:.1f}, {c.Z:.1f}) vs 설계 하드포인트 "
+              f"({hp['rod_end'][0]:.1f}, {hp['rod_end'][1]:.1f}, {hp['rod_end'][2]:.1f}) "
+              f"-> 폐합거리 {d_close:.3f} mm (<1mm)")
+        if d_close >= 1.0:
+            fails.append(f"조향 폐합거리 {d_close:.2f}mm")
+        if tie:
+            dt = min(_dist(a, ends[0][1]) for _l, a in tie)
+            vt = sum(max(_ivol(a, ends[0][1]), 0.0) for _l, a in tie)
+            print(f"  {'OK ' if dt <= 1e-6 else 'NG '}타이로드 <-> 로드엔드 구: "
+                  f"거리 {dt:.3f}mm, 삽입부 부피 {vt:.0f} mm^3 "
+                  f"(볼조인트 결합 = 접촉/삽입 정상)")
+            if dt > 1e-6:
+                fails.append(f"타이로드-로드엔드 이격 {dt:.3f}mm")
+    else:
+        print("  [!] 랙 로드엔드 부재 없음")
+        fails.append("랙 로드엔드 부재 없음")
+    for name, ga, gb in (
+            ("타이로드 vs 전축크로스(AL4080)", tie, pick("chassis", "AL4080")),
+            ("타이로드 vs 척추(AL8080)", tie, pick("chassis", "AL8080")),
+            ("타이로드 vs 하암(STEEL_LCA)", tie, pick("front_axle", "STEEL_LCA")),
+            ("타이로드 vs 랙 브래킷/하우징", tie,
+             pick("steering", "STEEL_rack_mount", "rack_housing", "boot")),
+            ("조향암 vs 상암(STEEL_UCA)", arm, pick("front_axle", "STEEL_UCA")),
+            ("조향암 vs 로터/캘리퍼", arm,
+             pick("front_axle", "STEEL_rotor", "caliper"))):
+        if not ga or not gb:
+            print(f"  [!] {name}: 부재 없음 ({len(ga)}/{len(gb)})")
+            fails.append(name + " (부재 없음)")
+            continue
+        d = min(_dist(a, b) for _la, a in ga for _lb, b in gb)
+        ov = 0.0
+        for _la, a in ga:
+            for _lb, b in gb:
+                if _bbox_hit(a, b, pad=0.05):
+                    ov += max(_ivol(a, b), 0.0)
+        ok = ov <= 1.0
+        print(f"  {'OK ' if ok else 'NG '}{name:34s} 최소거리 {d:7.2f}mm 간섭 {ov:8.1f} mm^3")
+        if not ok:
+            fails.append(f"{name} 간섭 {ov:.0f} mm^3")
 
     # ---- 신설부재 vs 회전/이동부 비간섭 (bbox 예선 -> boolean) ----
     print("-" * 74)

@@ -35,8 +35,10 @@ def _orient_z_to(a, d, x_dir=None):
                     x_dir=tuple(np.array(x_dir, float)), z_dir=tuple(d)).location
 
 
-def _rod(p1, p2, r, label, cap=0.0):
-    """p1->p2 원통 로드. cap>0 이면 양단에 작은 볼조인트 구."""
+def _rod(p1, p2, r, label, cap=0.0, caps=(True, True)):
+    """p1->p2 원통 로드. cap>0 이면 지정한 단(caps)에 볼조인트 구.
+    caps=(True,False): p1측만 구를 만든다(상대 부재가 이미 볼을 갖고 있을 때 —
+    같은 볼조인트를 두 번 모델링하지 않기 위함)."""
     a, b = np.array(p1, float), np.array(p2, float)
     L = float(np.linalg.norm(b - a))
     if L < 1e-6:
@@ -46,7 +48,9 @@ def _rod(p1, p2, r, label, cap=0.0):
     rod.label = label
     out = [rod]
     if cap > 0:
-        for c in (a, b):
+        for c, want in zip((a, b), caps):
+            if not want:
+                continue
             s = bd.Pos(*c) * bd.Sphere(cap)
             s.label = label
             out.append(s)
@@ -116,6 +120,83 @@ def _coilover(p_low, p_up, label="STEEL_coilover"):
     top = place(0.99 * L, bd.Cylinder(30, 12))
     top.label = "STEEL_mount"; parts.append(top)
     return parts
+
+
+# ===================== 조향 하드포인트 단일 진실원천 (B4 후속) =====================
+# 종전에는 같은 조향 링크가 3곳에 다른 좌표로 선언돼 있었다(이중모델링):
+#   suspension3d.front_corner : 조향암 + 타이로드 + '랙 스터브'(중복 부재), 인보드
+#                               볼을 (940, ±60, 205)로 찍었다.
+#   subsystems3d.steering_rack: 실제 랙의 로드엔드 (855, ±499, 287).
+#   steering_kin              : 솔버가 KP/암/랙점을 또 하드코딩.
+# 실측 결과 서스펜션의 타이로드 인보드 볼과 실제 랙 로드엔드가 123mm 떨어져 있었다
+# (즉 3D상 링크가 닫히지 않았다). 아래 STEER_GEOM + steer_hardpoints()가 유일한
+# 선언이고, 세 소비자가 전부 이것만 읽는다.
+#
+# 값 선정 근거(수치는 steering_kin.report()가 재생성):
+#  - rack_dx/dz : B4에서 크로스멤버(x880~920, z185~265)와 하암을 피해 확정된 랙 축.
+#  - arm_dz=+60 : 조향암 볼 z=285 = 랙 z=287. 타이로드가 상/하암의 순간중심(IC,
+#                 정적 (y,z)=(-2036,305))을 겨냥하게 하는 높이 -> 범프스티어 1차항 0.
+#                 z를 20씩 낮추면 ±50mm 범프에서 토각이 ~1.5deg씩 커진다(실측).
+#  - rod_end_y=220 : 타이로드를 최대한 '횡방향'으로(길이 302mm). 랙을 넓히면(로드엔드
+#                 바깥) 타이로드가 전후방향이 되어 랙 병진 전달률과 범프스티어가 동시에
+#                 악화된다(y=380에서 토각 5deg 이상). 반대로 좁히면 마운트 이어/피니언
+#                 하우징이 하우징 위에 못 앉는다 -> 패키징 한계값.
+#  - arm_len=120 : 종전 96mm는 조향게인 과도(inner 40deg에 랙 43mm) 소견이 있었다.
+#                 120mm로 40deg에 62mm -> 게인 완화 + 범프스티어 감도(ΔL/(La·sin))도 감소.
+#  - arm_detune_deg=-8 : 킹핀->후축중심 지향각(=100% 애커만 기하각, 실측 14.03deg)에서
+#                 8deg 되돌림. 이 랙 위치에서 기하각 그대로면 115% 과애커만이 된다.
+#                 -8deg 에서 실사용역 평균 77.6%, 록에서 정확히 100% (30~100% 밴드).
+STEER_GEOM = dict(
+    rack_dx=-195.0,        # 랙 축 X = x_axle + rack_dx  (=855)  -> assembly.STEER_DX
+    rack_dz=+62.0,         # 랙 축 Z = axle_z + rack_dz  (=287)  -> assembly.STEER_DZ
+    rod_end_y=220.0,       # 랙 로드엔드(=타이로드 인보드 볼) 중심 |Y|, 중립
+    rack_travel=65.0,      # 편측 랙 병진 한계(스토퍼). inner 40deg = 62mm
+    arm_len=120.0,         # 조향축 -> 조향암 볼 (조향암 평면 투영 길이)
+    arm_dz=+60.0,          # 조향암 평면 Z = axle_z + arm_dz (=285)
+    arm_detune_deg=-8.0,   # 100% 애커만 기하각에서의 디튠(+ = 더 인보드)
+    ball_r=11.0,           # 볼조인트(로드엔드) 반경
+    rod_r=8.0,             # 타이로드 봉 반경
+    arm_r=10.0,            # 조향암 봉 반경
+)
+
+
+def bj_points(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
+    """너클 볼조인트(=킹핀축 양단) 단일 진실원천: (하부, 상부). front_corner와
+    steer_hardpoints가 이것만 쓴다. suspension_kin.hardpoints()의 (Y,Z)와 동일값
+    (steering_kin.report()가 두 선언의 일치를 수치로 감시한다)."""
+    y = side * track_mm / 2.0
+    lo = np.array([x_axle, y - side * 80.0, axle_z - 78.0])
+    up = np.array([x_axle, y - side * 105.0, axle_z + 92.0])
+    return lo, up
+
+
+def steer_hardpoints(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
+    """조향 링크 하드포인트(차량좌표 3D). 소비자: front_corner(조향암·타이로드),
+    subsystems3d.steering_rack(로드엔드/랙 길이), steering_kin(애커만 솔버).
+
+    kp      : 조향축(킹핀축) 위, 조향암 평면 높이의 점 = 조향암 뿌리
+    ball    : 너클측 타이로드 볼 (조향암 끝)
+    rod_end : 랙측 타이로드 볼 = 랙 로드엔드 중심 (중립)
+    ack_deg : 킹핀->후축중심 지향각(100% 애커만 기하각). 차량좌표에서 후축중심은
+              (-x_axle, 0) 이므로 종거리는 2*x_axle.
+    """
+    g = STEER_GEOM
+    lo, up = bj_points(side, x_axle, track_mm, axle_z)
+    z_arm = axle_z + g["arm_dz"]
+    t = (z_arm - lo[2]) / (up[2] - lo[2])
+    kp = lo + t * (up - lo)                          # 조향축 위 조향암 뿌리
+    ack_deg = math.degrees(math.atan2(abs(kp[1]), 2.0 * x_axle))
+    arm_deg = ack_deg + g["arm_detune_deg"]
+    a = math.radians(arm_deg)
+    ball = np.array([kp[0] - g["arm_len"] * math.cos(a),
+                     kp[1] - side * g["arm_len"] * math.sin(a), z_arm])
+    rod_end = np.array([x_axle + g["rack_dx"], side * g["rod_end_y"],
+                        axle_z + g["rack_dz"]])
+    d = rod_end - ball
+    return dict(kp=kp, ball=ball, rod_end=rod_end, lo_bj=lo, up_bj=up,
+                tie_len=float(np.linalg.norm(d)),
+                tie_len_top=float(np.linalg.norm(d[:2])),
+                ack_deg=ack_deg, arm_deg=arm_deg, z_arm=z_arm, side=side)
 
 
 def coilover_axis(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
@@ -290,9 +371,10 @@ def front_corner(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0, rotor_dia
     parts = []
     p_low, p_up = coilover_axis(side, x_axle, track_mm, axle_z)   # 단일 진실원천
 
-    # --- 볼조인트 위치(암<->너클) ---
-    lo_bj = (x_axle, y - side * 80, axle_z - 78)       # 하부(바깥·아래)
-    up_bj = (x_axle, y - side * 105, axle_z + 92)      # 상부(안쪽·위)
+    # --- 볼조인트 위치(암<->너클) = 킹핀축 양단 (단일 진실원천) ---
+    _lo, _up = bj_points(side, x_axle, track_mm, axle_z)
+    lo_bj = tuple(_lo)                                 # 하부(바깥·아래)
+    up_bj = tuple(_up)                                 # 상부(안쪽·위)
 
     # --- 하부 A암(큼): 전후 피벗 -> 하부 볼조인트 (P7 최적화: 피벗Z -72->-52) ---
     parts += _tri_wishbone((x_axle + 155, yi, axle_z - 52),
@@ -332,17 +414,15 @@ def front_corner(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0, rotor_dia
         bd.Box(60, 22, 46)
     brk.label = "STEEL_caliper_bracket"; parts.append(brk)
 
-    # --- 조향암 + 타이로드(양단 볼조인트) + 스티어링 랙 스터브 ---
-    # 애커먼 개선: 볼 14.2도 인보드(킹핀->볼 선이 후축중심 지향) — X4 기구학 근거
-    steer_knuckle = (x_axle - 93, y - side * 116, axle_z - 6)
-    rack_pt = (x_axle - 110, side * 60, axle_z - 20)
-    parts += _rod((x_axle, y - side * 92, axle_z - 6), steer_knuckle, 10, "STEEL_steer_arm")
-    parts += _rod(steer_knuckle, rack_pt, 8, "STEEL_tie_rod", cap=11)
-    # 랙 튜브 스텁(타이로드 인보드 볼이 붙는 곳) — Y축.
-    # 인보드 끝을 y=45 로 자른다(종전 y=5): 방향버그 수정으로 스텁이 실제로 Y를
-    # 향하게 되면서 척추(y+-40)를 33049mm^3 관통했다. 랙 실체는 subsystems3d 쪽.
-    parts += _rod((x_axle - 110, side * 95, axle_z - 20),
-                  (x_axle - 110, side * 45, axle_z - 20), 13, "STEEL_rack")
+    # --- 조향암 + 타이로드 (하드포인트는 STEER_GEOM/steer_hardpoints가 유일 선언) ---
+    # 종전엔 여기서 조향암·타이로드에 더해 '랙 스터브'까지 만들어(=랙 이중모델링)
+    # 실제 랙(subsystems3d)의 로드엔드와 123mm 어긋난 지점을 겨냥했다. 스터브 삭제,
+    # 타이로드 인보드 끝을 실제 로드엔드 좌표에 물린다(폐합거리 0).
+    # 인보드 볼(구)은 랙이 METAL_rod_end 로 이미 갖고 있으므로 여기선 만들지 않는다.
+    h = steer_hardpoints(side, x_axle, track_mm, axle_z)
+    parts += _rod(tuple(h["kp"]), tuple(h["ball"]), STEER_GEOM["arm_r"], "STEEL_steer_arm")
+    parts += _rod(tuple(h["ball"]), tuple(h["rod_end"]), STEER_GEOM["rod_r"],
+                  "STEEL_tie_rod", cap=STEER_GEOM["ball_r"], caps=(True, False))
 
     # --- B4: 코일오버 상단 마운트 -> 프레임 하중경로(쇼크타워) ---
     if tower:
@@ -386,6 +466,29 @@ if __name__ == "__main__":
     print(f"  조인트 요구하중(항목6 정밀해석 대상): 다리B 인장 "
           f"{max(l['N'] for l in r['legs']):.0f}N -> 발판 C클램프 전단볼트 4개 "
           f"{max(l['N'] for l in r['legs'])/4:.0f}N/볼트")
+
+    # --- 조향 링크 폐합(이중모델링 제거 검증): 서스펜션이 찍은 타이로드 인보드 볼이
+    #     실제 랙(subsystems3d)의 로드엔드 구 중심과 일치하는가. 솔리드 실측 비교. ---
+    from ev.subsystems3d import steering_rack, rack_layout
+    h = steer_hardpoints(+1)
+    print(f"[조향 하드포인트 단일화] 조향축@z{h['z_arm']:.0f} {fmt(h['kp'])} "
+          f"-> 너클볼 {fmt(h['ball'])} -> 랙 로드엔드 {fmt(h['rod_end'])}")
+    print(f"  조향암 {STEER_GEOM['arm_len']:.0f}mm, 인보드각 {h['arm_deg']:.2f}deg "
+          f"(100%애커만 기하각 {h['ack_deg']:.2f} {STEER_GEOM['arm_detune_deg']:+.1f} 디튠), "
+          f"타이로드 {h['tie_len']:.1f}mm")
+    off = bd.Pos(1050.0 + STEER_GEOM["rack_dx"], 0, 225.0 + STEER_GEOM["rack_dz"])
+    ctr = None
+    for ch in steering_rack().children:            # Compound 자식은 로컬좌표 -> 직접 이동
+        if ch.label == "METAL_rod_end_R":
+            b = (off * ch).bounding_box().center()
+            ctr = np.array([b.X, b.Y, b.Z])
+    dcl = float(np.linalg.norm(ctr - h["rod_end"])) if ctr is not None else float("nan")
+    L = rack_layout()
+    print(f"  랙 로드엔드 실측(솔리드 bbox중심) {fmt(ctr)} -> 폐합거리 {dcl:.3f} mm "
+          f"({'OK <1mm' if dcl < 1.0 else '[!] 1mm 초과'})")
+    print(f"  랙 하드웨어 유도: 바 {L['bar_len']:.0f}mm / 하우징 {L['housing_len']:.0f}mm "
+          f"/ 이어 y±{L['ear_y']:.0f} / 피니언 y{L['pinion_y']:.0f} "
+          f"(로드엔드 y±{STEER_GEOM['rod_end_y']:.0f}, 스토퍼 ±{STEER_GEOM['rack_travel']:.0f})")
     sol = comp.solids()
     print("solids:", len(sol), "vols>0:", all(s.volume > 0 for s in sol))
     render(front_corner(+1), "car/outputs/suspension_render.png", az=52, el=18,
