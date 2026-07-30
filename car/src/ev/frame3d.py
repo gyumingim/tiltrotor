@@ -77,8 +77,11 @@ SADDLE = dict(x=790.0, lx=70.0, ly=190.0, t=8.0, flange_t=8.0, flange_h=40.0,
 #   * 브레이스 발판(y 25~85, z 48~56) -> 새들 상판 위 랩은 y +-23 으로 회피.
 #   * 크로스 상면 T슬롯: 폭 8(X, x 896~904) x 깊이 6(z 34~40) -> 키 7x5 (사방 간극).
 SADDLE_TIE = dict(lap_x=(757.0, 825.0), lap_w=46.0, lap_t=6.0, n_bolt=4,
-                  step_x=8.0, run_w=150.0, run_t=4.0,
-                  key_w=7.0, key_d=5.0, key_gap=30.0, key_inset=2.0)
+                  step_x=8.0, run_w=230.0, run_t=4.0,
+                  key_w=7.0, key_d=5.0, key_gap=88.0, key_inset=2.0)
+# key_gap 88 = 2x(척추반폭40+클리어4): 키는 y 44~113 만 — 종전 30(y15~)은 y<40 구간이
+# 척추 몸체를 1163mm3 관통했고 그 구간은 크로스 슬롯 물림도 아니었다(모델 낙관 동시수정).
+# run_w 150->230 으로 물림길이 보상: L_key = 230-4-88 = 138mm -> 립베어링 SF>=3.
 
 
 def profile_face(name):

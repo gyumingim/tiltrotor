@@ -21,6 +21,10 @@ from ev.frame3d import PROFILES, CROSS_PROFILE, SPINE_HALF_W
 STEEL_YIELD = 250.0        # MPa 구조용강 S275/SS400 항복 하한(문헌라벨)
 STEEL_E = 210000.0         # MPa
 TOWER_SEC = (30.0, 30.0, 2.0)   # 쇼크타워 다리: 각강관 30x30x2 (w, h, t)
+# 레그A 도글레그(타이로드 간섭수정): 뿌리 -X 오프셋 수직스텁 + 킥크 -> 편심굽힘을 40x40x3 이 받음
+LEGA_DX = 30.0                  # 뿌리/킥크 x = x_cross - 30 (스윕 최악 로드 x=906.8 서 축간 36.8mm)
+LEGA_KINK_Z = 335.0             # 킥크 높이(로드 평면 z~285 이탈 가속)
+LEGA_SEC = (40.0, 40.0, 3.0)    # 레그A 전용 각강관(편심 M=P*e 대응)
 CROSS_SEC = (PROFILES[CROSS_PROFILE]["w"], PROFILES[CROSS_PROFILE]["h"])   # 40 x 80
 
 # ---- T슬롯 홈 치수 (frame3d.profile_face 의 Rectangle(8,12) 슬롯홈) -----------
@@ -406,16 +410,29 @@ def shock_tower(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0,
     parts.append(top)
 
     # --- 다리 3개 + 발판 ---
+    # 레그A 도글레그(간섭수정): 타이로드가 발판 위 z~285 를 x~917 로 스치므로(직선 레그와
+    # 축간 6.5mm 간섭) 뿌리를 -X 14mm 수직 스텁(z275~310)으로 세우고 킥크에서 상판으로.
+    # 편심(직선 하중선 이탈 ~47mm) 굽힘 M=P*e 를 받도록 레그A만 40x40x3 (아래 combined
+    # stress 출력은 strap_closure_report 에서).
     for i, (f, tp) in enumerate(zip(n["feet"], n["tops"])):
-        parts.append(_tube(f, tp, sec, label=f"STEEL_tower_leg_{'ABC'[i]}"))
+        if i == 0:
+            kink = np.array([x_cross - LEGA_DX, f[1], LEGA_KINK_Z])
+            root = np.array([x_cross - LEGA_DX, f[1], f[2]])
+            parts.append(_tube(root, kink, LEGA_SEC, label="STEEL_tower_leg_A"))
+            parts.append(_tube(kink, tp, LEGA_SEC, label="STEEL_tower_leg_A"))
+        else:
+            parts.append(_tube(f, tp, sec, label=f"STEEL_tower_leg_{'ABC'[i]}"))
     # --- J1: 크로스멤버 U스트랩 발판 (상면 발판 + 전/후면 웹 + 하면 스트랩 + 전단 키) ---
     sg = strap_geom(x_cross=x_cross, cross_top_z=cross_top_z, cross_w=cross_w,
                     cross_h=cross_h)
     sw = FOOT_STRAP
     for i in (0, 1):
         fy = n["feet"][i][1]
-        pad = bd.Pos(x_cross, fy, cross_top_z + pad_t / 2) * \
-            bd.Box(cross_w, sw["pad_w"], pad_t)                  # 상면 발판(하중 유입)
+        # 발A(i==0)는 도글레그 스텁(x_cross-LEGA_DX)까지 -X로 확장(전면 웹 위에 얹힘)
+        pw_x = cross_w + (LEGA_DX if i == 0 else 0.0)
+        pad = bd.Pos(x_cross - (LEGA_DX / 2 if i == 0 else 0.0), fy,
+                     cross_top_z + pad_t / 2) * \
+            bd.Box(pw_x, sw["pad_w"], pad_t)                     # 상면 발판(하중 유입)
         for sx in (+1, -1):                           # 전/후면 감싸는 웹(X 면베어링)
             pad = pad + bd.Pos(x_cross + sx * (cross_w + sw["fl_t"]) / 2, fy,
                                (sg["z_bot"] + cross_top_z) / 2) * \
@@ -500,6 +517,63 @@ def _ivol(a, b):
         return 0.0 if r is None else float(r.volume)
     except Exception:
         return -1.0
+
+
+def _seg_dist(a0, a1, b0, b1):
+    """두 3D 선분 최단거리 [mm]."""
+    a0, a1, b0, b1 = map(lambda p: np.array(p, float), (a0, a1, b0, b1))
+    d1, d2, r = a1 - a0, b1 - b0, a0 - b0
+    A, B, C = d1 @ d1, d1 @ d2, d2 @ d2
+    D, E = d1 @ r, d2 @ r
+    den = A * C - B * B
+    s = min(1.0, max(0.0, (B * E - C * D) / den)) if den > 1e-9 else 0.0
+    t = min(1.0, max(0.0, (A * E - B * D) / den)) if den > 1e-9 else \
+        min(1.0, max(0.0, E / C))
+    # 한 번 상호 클램프 보정
+    t = min(1.0, max(0.0, (B * s + E) / C)) if C > 1e-9 else 0.0
+    s = min(1.0, max(0.0, (B * t - D) / A)) if A > 1e-9 else 0.0
+    return float(np.linalg.norm((a0 + s * d1) - (b0 + t * d2)))
+
+
+def lega_dogleg_report(side=1):
+    """도글레그 레그A: (1) 편심 결합응력 SF (2) 조향 스윕 전체의 타이로드 클리어런스.
+    간섭수정(레그A x 타이로드 2663mm3)의 수치 게이트. 사진 아님, 숫자."""
+    n = tower_nodes(side=side)
+    f, tp = np.array(n["feet"][0]), np.array(n["tops"][0])
+    root = np.array([900.0 - LEGA_DX, f[1], f[2]])
+    kink = np.array([900.0 - LEGA_DX, f[1], LEGA_KINK_Z])
+    # (1) 편심: 킥크가 직선 하중선(foot->top)에서 벗어난 수직거리 e -> M = P*e
+    d = tp - f
+    e = float(np.linalg.norm(np.cross(kink - f, d)) / np.linalg.norm(d))
+    rep = tower_report(side=side)
+    P = abs(rep["legs"][0]["N"])                      # 레그A 축력(압축)
+    w, h, t = LEGA_SEC
+    A = w * h - (w - 2 * t) * (h - 2 * t)
+    Z = (w * h ** 3 - (w - 2 * t) * (h - 2 * t) ** 3) / (12.0 * h / 2.0)
+    sig = P / A + P * e / Z
+    SF = STEEL_YIELD / sig
+    print(f"[레그A 도글레그] 스텁 x={root[0]:.0f} 킥크 z={LEGA_KINK_Z:.0f} "
+          f"편심 e={e:.0f}mm P={P:.0f}N -> 결합응력 {sig:.1f}MPa SF {SF:.2f}"
+          + ("" if SF >= 2.0 else "  [!] SF<2"))
+    # (2) 타이로드 스윕: 랙 +-70mm 전 구간에서 로드축-레그축 거리 - (로드r8+관반폭)
+    from ev import steering_kin as SKN                # 지연 import(순환 회피)
+    g = SKN.geom(side)
+    h3 = steer_hardpoints(side)
+    zb, ze = float(h3["ball"][2]), float(h3["rod_end"][2])
+    worst = 1e9
+    for disp in range(-70, 71, 5):
+        r = SKN.solve_wheel(g, float(disp))
+        if r is None:
+            continue
+        _, ball_xy = r
+        ball = np.array([ball_xy[0], ball_xy[1], zb])
+        rod_end = np.array([g["rack0"][0], g["rack0"][1] + disp, ze])
+        for s0, s1, half in ((root, kink, w / 2.0), (kink, tp, w / 2.0)):
+            clr = _seg_dist(s0, s1, ball, rod_end) - 8.0 - half
+            worst = min(worst, clr)
+    print(f"  타이로드 스윕(랙 +-70, 5mm 스텝) 최소 클리어런스 {worst:.1f}mm"
+          + ("" if worst >= 5.0 else "  [!] <5mm"))
+    return dict(SF=SF, clearance=worst)
 
 
 def strap_closure_report(axle_z=225.0, x_axle=1050.0, track_mm=1250.0):
@@ -752,6 +826,9 @@ if __name__ == "__main__":
           f"(로드엔드 y±{STEER_GEOM['rod_end_y']:.0f}, 스토퍼 ±{STEER_GEOM['rack_travel']:.0f})")
     sol = comp.solids()
     print("solids:", len(sol), "vols>0:", all(s.volume > 0 for s in sol))
+
+    # --- 레그A 도글레그: 편심 결합응력 + 타이로드 스윕 클리어런스 (간섭수정 게이트) ---
+    lega_dogleg_report()
 
     # --- J1/J2 조인트 폐합: 신설 U스트랩/Y타이 실측 검증 (프레임·랙·바퀴와 함께) ---
     fails = strap_closure_report()
