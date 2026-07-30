@@ -120,7 +120,8 @@ def root_edges(s):
         if abs(abs(d.Z) - 1.0) > 1e-3:
             continue
         c = e.center(); r = math.hypot(c.X, c.Y); ang = math.degrees(math.atan2(c.Y, c.X))
-        if 90.0 <= r <= 90.35 and 4.0 <= abs(ang) <= 5.2:
+        # B3 후속: gear_face(root=True)가 뿌리를 rf=m(z-2.5)/2=86.0mm까지 파냄(구 rb 90.0 아님)
+        if 85.9 <= r <= 86.1 and 4.0 <= abs(ang) <= 5.2:
             out.append(e)
     return out
 for rf in ({fillet}, 1.5, 1.0, 0.6):

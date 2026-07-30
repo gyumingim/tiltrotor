@@ -6,7 +6,24 @@
   조립   : (Zs + Zr) mod N == 0   (등간격 배치)
   무간섭 : Zr - Zp > 9            (트로코이드 간섭 회피)
   무충돌 : (Zs+Zp) sin(pi/N) > Zp + 2
-내접 링기어 = 디스크 - 외부기어(Zr) (표준 근사: 내접 이빨 = 외부기어의 음형).
+내접 링기어(B3, 2026-07-30 진짜 인볼류트화):
+  링의 '이빨 사이 공간' = 같은 (m,Zr) 외부기어 이빨의 형상(정확한 인볼류트 음형).
+  이 공간 1개를 단일 폐면 커터로 만들고 Zr개 극배열로 조각컷 -> 자기교차/음부피 회피.
+  (구버전은 직사각 캐슬형 근사였고 실제로는 물리지 않았다. DEFECTS_LOG D1/D4 참조.)
+B3 에서 같이 잡은 부수 결함 (맞물림 간섭부피로 발견, 전부 수치검증):
+  (1) 치고 부족 — 이빨 사이가 기초원 rb 에서 멈춰 표준 뿌리원 rf=rp-1.25m 까지 안 파였다.
+      9T 는 치고가 표준의 57%뿐이어서 상대 팁이 뿌리를 5.6mm 파고들었다(태양-유성 1416mm3).
+      gear_face(root=True, 기본)이 rf 까지 파낸다 -> 태양-유성 간섭 0.0000mm3.
+      **치근이 얇아졌으므로 fea_gear.py / K_F 계열은 재계산 대상이고, fea_gear 의
+      root_edges() 필터(r 90.0~90.35 = 구 rb)는 rf=86.0 으로 고쳐야 한다.**
+  (2) 유성 자전위상 부재 — 유성을 회전 없이 배치해 Zp 가 N 의 배수가 아닌 조합
+      (예: 27/13/53, N=5 세트)이나 Zp 짝수 조합에서 이빨-이빨로 부딪혔다. build_planetary
+      가 psi=theta*(Zs+Zp)/Zp (+Zp 짝수면 반피치)로 회전시킨다.
+  (3) 링 팁 릴리프 0.2m — 유성 뿌리를 트로코이드 대신 반경직선으로 근사한 탓에 남는
+      국소 침투(0.4mm)를 제거. 실기어의 팁 챔퍼와 같은 조치. 링-유성 34.6 -> 2.7mm3.
+전위(profile shift): gear_face(..., shift=x) — 팁/뿌리 +x*m, 피치원 치폭 +2*x*m*tan(PA).
+  잇수 17 미만(예: 유성 9T)은 언더컷이므로 양의 전위(x~+0.3~0.5) 사용 권장.
+  트로코이드 언더컷 자체는 미모델링(반경직선 근사) — 위 (3)이 그 잔차를 흡수한다.
 """
 from __future__ import annotations
 import math
@@ -41,34 +58,61 @@ def _involute(rb, t):
             rb * (math.sin(t) - t * math.cos(t)))
 
 
-def gear_face(m, z, samples=6):
-    """외부 인볼류트 스퍼기어 2D 페이스."""
+def _inv_ang(rb, r):
+    """반경 r 에서의 인볼류트 극각 inv = tan(a)-a = t-atan(t) (r<rb 는 0으로 클램프)."""
+    t = math.sqrt(max((r / rb) ** 2 - 1.0, 0.0))
+    return t - math.atan(t)
+
+
+def gear_face(m, z, samples=6, shift=0.0, root=True):
+    """외부 인볼류트 스퍼기어 2D 페이스.
+
+    shift : 전위계수 x (반경방향 x*m). 팁 ra=rp+m(1+x), 인볼류트 시작 rb+max(x,0)*m,
+            피치원 치폭 +2*x*m*tan(PA) (반각 += x*m*tan(PA)/rp).
+            잇수<17(유성 9T 등)은 언더컷 -> 양의 전위 권장(x=+0.3~0.5).
+    root  : True(기본) = 이빨 사이를 표준 뿌리원 rf=rp-1.25m(+x*m)까지 파낸다.
+            rf<rb 구간은 인볼류트가 없으므로 기초원에서의 각을 유지한 반경방향 연장
+            (= 인볼류트의 t=0 접선방향, 트로코이드 필렛 없는 샤프 루트 근사).
+            False = 구버전(2026-07-30 이전) 거동: 뿌리가 rb 에서 멈춘다.
+            **구버전은 치고(working depth)가 표준의 ~57%(9T)여서 상대기어 팁이
+            뿌리를 5.6mm 파고들었다(태양-유성 간섭 1416mm3). root=True 가 이를 해소한다.
+            대신 치근 두께가 얇아지므로 fea_gear/K_F 계열은 재계산 대상.**
+    """
     rp = m * z / 2
     rb = rp * math.cos(PA)
-    ra = rp + m
+    ra = rp + m * (1.0 + shift)
+    r0 = rb + max(shift, 0.0) * m
+    rf = rp - 1.25 * m + shift * m
+    half = math.pi / (2 * z) + shift * m * math.tan(PA) / rp
+    if shift != 0.0:                      # 전위 과다 시 팁 첨예화(자기교차) 방지
+        eps = 0.02 * math.pi / (2 * z)
+        inv_p = _inv_ang(rb, rp)
+        while ra > r0 + 1e-6 and half - (_inv_ang(rb, ra) - inv_p) < eps:
+            ra -= 0.02 * m
     t_max = math.sqrt(max((ra / rb) ** 2 - 1, 1e-6))
+    t_0 = math.sqrt(max((r0 / rb) ** 2 - 1, 0.0))
     t_p = math.sqrt(max((rp / rb) ** 2 - 1, 1e-9))
     xp, yp = _involute(rb, t_p)
     ang_p = math.atan2(yp, xp)
-    half = math.pi / (2 * z)
     ta = 2 * math.pi / z
+    deep = root and rf < r0 - 1e-9        # 뿌리 반경방향 연장이 필요한가
     pts = []
     for k in range(z):
         base = k * ta
-        left = []
+        left, right = [], []
         for i in range(samples + 1):
-            t = t_max * i / samples
+            t = t_0 + (t_max - t_0) * i / samples
             x, y = _involute(rb, t)
             r = math.hypot(x, y)
-            a = base - half + (math.atan2(y, x) - ang_p)
-            left.append((r * math.cos(a), r * math.sin(a)))
-        right = []
-        for i in range(samples + 1):
-            t = t_max * i / samples
-            x, y = _involute(rb, t)
-            r = math.hypot(x, y)
-            a = base + half - (math.atan2(y, x) - ang_p)
-            right.append((r * math.cos(a), r * math.sin(a)))
+            d = math.atan2(y, x) - ang_p
+            left.append((r * math.cos(base - half + d), r * math.sin(base - half + d)))
+            right.append((r * math.cos(base + half - d), r * math.sin(base + half - d)))
+        if deep:                          # 기초원 -> 뿌리원 반경방향 연장
+            x0, y0 = _involute(rb, t_0)
+            d0 = math.atan2(y0, x0) - ang_p
+            al, ar = base - half + d0, base + half - d0
+            left.insert(0, (rf * math.cos(al), rf * math.sin(al)))
+            right.insert(0, (rf * math.cos(ar), rf * math.sin(ar)))
         pts += left + list(reversed(right))
     return bd.make_face(bd.Polyline(*pts, close=True))
 
@@ -99,22 +143,84 @@ def herringbone_gear(m, z, width, beta_deg=20.0, bore=0.0):
         return spur_gear(m, z, width, bore)
 
 
-def ring_gear(m, z, width, rim=8.0):
-    """내접 링(견고): 환형(팁~외경) 만들고 Zr개 이빨-사이 슬롯을 극배열로 제거.
-    풀 인볼류트 커터는 대잇수에서 자기교차로 무효솔리드(음부피) 발생 -> 캐슬형 근사.
-    이빨: 팁 r=rp-m(안쪽), 뿌리 r=rp+1.25m(바깥). z-중심 정렬."""
+def ring_space_face(m, z, backlash=0.15, samples=8, relief=0.0, r_lo=None, r_hi=None):
+    """내접 링의 '이빨 사이 공간' 1개(각도 0 중심) 폐면 = 맞물리는 외부기어 이빨의 형상.
+
+    양 플랭크는 링과 같은 기초원 rb=rp*cos(PA) 의 인볼류트 -> 진짜 인볼류트 내접치.
+    반경 r 에서 공간 반각 h(r) = pi/(2z) - (inv(r)-inv(rp)) + 백래시 (외부기어 치형과 동일:
+    링 기준으로는 바깥(뿌리)으로 갈수록 공간이 좁아진다 = 링 이빨이 두꺼워진다).
+    r<rb 는 인볼류트 미정의 -> rb 의 각을 유지(반경방향 연장). 잇수 큰 링에서는 발생 안 함.
+    backlash : 피치원 원주 백래시[mm] 총량(양 플랭크로 절반씩 분배) -> 맞물림 시 간섭 0.
+    relief   : 링 이빨 팁 릴리프(챔퍼) 반경깊이[mm]. 팁에서 relief 만큼을 45deg 로 깎는다.
+               상대 피니언(잇수<17)의 뿌리를 트로코이드 대신 반경직선으로 근사한 탓에
+               링 팁 코너가 국소적으로 파고드는 것을 없앤다(실기어의 팁 챔퍼와 동일 조치).
+    """
+    rp = m * z / 2
+    rb = rp * math.cos(PA)
+    r_tip = rp - m                             # 링 이빨 팁(안쪽)
+    if r_lo is None:
+        r_lo = r_tip - min(1.0, 0.2 * m)       # 링 팁보다 안쪽(관통컷 보장)
+    if r_hi is None:
+        r_hi = rp + 1.25 * m                   # 링 뿌리(=피니언 팁 + 0.25m 클리어런스)
+    half = math.pi / (2 * z) + (backlash / 2.0) / rp
+    inv_p = _inv_ang(rb, rp)
+    h_min = 0.05 / rp                          # 자기교차 방지 하한(호 0.05mm)
+
+    def h(r):
+        hh = half - (_inv_ang(rb, r) - inv_p)
+        if relief > 0.0 and r < r_tip + relief:            # 45deg 팁 챔퍼
+            hh += (r_tip + relief - r) / r
+        return max(hh, h_min)
+
+    rs = sorted(set([r_lo + (r_hi - r_lo) * i / samples for i in range(samples + 1)]
+                    + ([r_tip, r_tip + relief] if relief > 0.0 else [])))
+    pts = [(r * math.cos(-h(r)), r * math.sin(-h(r))) for r in rs]
+    pts += [(r * math.cos(h(r)), r * math.sin(h(r))) for r in reversed(rs)]
+    return bd.make_face(bd.Polyline(*pts, close=True))
+
+
+def ring_gear(m, z, width, rim=8.0, backlash=0.15, phase=0.0, samples=8,
+              relief=None, group=6):
+    """내접 인볼류트 링기어. 환형(팁~외경)에서 z개 인볼류트 이빨공간을 극배열로 컷.
+
+    이빨: 팁 r=rp-m(안쪽), 뿌리 r=rp+1.25m(바깥). z-중심 정렬(-w/2..w/2).
+    조각컷(group개씩 boolean) — 풀 인볼류트 단일 폴리곤은 대잇수에서 자기교차로
+    무효솔리드(음부피)를 만든다(D1/D4). 커터는 서로 분리된 면이므로 자기교차 불가.
+    phase : 링 치형 위상[rad] (0 = 각도 0 방향에 '이빨공간' 중심). build_planetary 가 계산.
+    """
     rp = m * z / 2
     r_tip = rp - m
-    r_root = rp + 1.25 * m
-    r_out = r_root + rim
+    r_out = rp + 1.25 * m + rim
+    if relief is None:
+        relief = 0.20 * m                      # 표준 팁 챔퍼(모듈의 20%)
     ring = bd.Cylinder(r_out, width) - bd.Cylinder(r_tip, width * 1.2)
-    slot_len = (r_root - r_tip) + 2.0
-    slot_w = math.pi * m / 2 * 0.9            # 원피치 반 (이빨:홈 = 1:1)
-    with bd.BuildSketch(bd.Plane.XY) as sk:
-        with bd.PolarLocations((r_tip + r_root) / 2, z):
-            bd.Rectangle(slot_len, slot_w)
-    slots = bd.extrude(sk.sketch, width * 1.4, both=True)
-    return ring - slots
+    face = ring_space_face(m, z, backlash=backlash, samples=samples, relief=relief)
+    ta = 360.0 / z
+    ph = math.degrees(phase)
+    cutters = [bd.extrude(bd.Rot(0, 0, ph + k * ta) * face, width * 0.7, both=True)
+               for k in range(z)]
+    try:                                        # 1) 일괄 컷(가장 빠름). 커터는 서로 분리됨
+        one = ring - cutters
+        if one.volume > 0:
+            return one
+    except Exception:
+        pass
+    for i0 in range(0, z, group):               # 2) 조각컷 폴백
+        grp = cutters[i0:i0 + group]
+        try:
+            ring = ring - grp
+        except Exception:                       # 3) 1개씩 폴백(견고성 > 우아함)
+            for c in grp:
+                ring = ring - c
+    return ring
+
+
+def ring_phase(Zp, Zr):
+    """유성(Zp)이 무회전(tooth0 = +X)일 때 링이 sun/planet 과 동시 맞물리는 위상.
+    유성0 의 바깥쪽 이빨중심이 각도 0 을 향하므로 링은 각도 0 에 '이빨공간' 중심 필요.
+    단, 유성이 태양쪽(180deg)에 '이빨공간'을 가지려면 Zp 가 홀수여야 한다.
+    Zp 가 짝수면 링을 반피치 돌려 각도 0 에 '이빨'이 오게 한다."""
+    return 0.0 if Zp % 2 == 1 else math.pi / Zr
 
 
 def build_planetary(m, Zs, Zp, Zr, N, width, sun_bore=16.0, herringbone=False):
@@ -126,10 +232,16 @@ def build_planetary(m, Zs, Zp, Zr, N, width, sun_bore=16.0, herringbone=False):
     a = m * (Zs + Zp) / 2                       # 캐리어 반경(sun-planet 중심거리)
     for i in range(N):
         ang = 2 * math.pi * i / N
-        pl = bd.Pos(a * math.cos(ang), a * math.sin(ang), 0) * ext(Zp, 8.0)
+        # 유성 자전위상: 태양 고정 롤링 psi = theta*(Zs+Zp)/Zp (+ Zp 짝수면 반피치).
+        # 태양 tooth0 이 +X 이므로 유성은 태양쪽(local 180deg)에 '이빨공간'이 와야 한다:
+        # Zp 홀수면 무회전으로 만족, Zp 짝수면 반피치(180/Zp) 돌려야 한다(짝수면 링도 반피치).
+        # 조립조건 (Zs+Zr)%N==0 이 태양측·링측 요구위상의 동시만족을 보증한다.
+        psi = math.degrees(ang * (Zs + Zp) / Zp) + (0.0 if Zp % 2 else 180.0 / Zp)
+        pl = bd.Pos(a * math.cos(ang), a * math.sin(ang), 0) * (bd.Rot(0, 0, psi) * ext(Zp, 8.0))
         pl.label = f"PLA_planet{i+1}"
         parts.append(pl)
-    ring = ring_gear(m, Zr, width); ring.label = "PLA_ring"   # 링은 내접 캐슬형 유지
+    ring = ring_gear(m, Zr, width, phase=ring_phase(Zp, Zr))   # 진짜 인볼류트 내접치
+    ring.label = "PLA_ring"
     parts.append(ring)
     return bd.Compound(children=parts)
 
@@ -141,8 +253,29 @@ def make(ratio=7.63, N=3, module=4.0, width=20.0, herringbone=True):
                       module=module, herringbone=herringbone)
 
 
+def mesh_check(m=8, Zs=24, Zp=9, Zr=42, N=3, width=32.0):
+    """맞물림을 '숫자'로 확인 (사진 금지). 간섭부피 ~0 = 백래시 클리어런스로 물린다."""
+    import time
+    t0 = time.time()
+    comp = build_planetary(m, Zs, Zp, Zr, N, width, sun_bore=60.0)
+    k = {c.label: c for c in comp.children}
+    dt = time.time() - t0
+    rp_r, a = m * Zr / 2, m * (Zs + Zp) / 2
+    out = dict(m=m, Zs=Zs, Zp=Zp, Zr=Zr, N=N, build_s=round(dt, 2),
+               ring_vol=round(k["PLA_ring"].volume, 1),
+               overlap_mm=round((a + m * Zp / 2 + m) - (rp_r - m), 3),
+               root_clear_mm=round((rp_r + 1.25 * m) - (a + m * Zp / 2 + m), 3))
+    for i in range(1, N + 1):
+        p = k[f"PLA_planet{i}"]
+        out[f"ring_planet{i}"] = round((k["PLA_ring"] & p).volume, 4)
+        out[f"sun_planet{i}"] = round((k["PLA_sun"] & p).volume, 4)
+    return out
+
+
 if __name__ == "__main__":
     import os
+    for st in ((6, 24, 9, 42, 3, 24.0), (8, 24, 9, 42, 3, 32.0)):
+        print("mesh:", mesh_check(*st))
     comp, info = make()
     os.makedirs("car/outputs", exist_ok=True)
     bd.export_step(comp, "car/outputs/planetary.step")
