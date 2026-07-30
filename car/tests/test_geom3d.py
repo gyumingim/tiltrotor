@@ -87,15 +87,16 @@ def test_all_solids_valid():
 # ---------- 4. 유성 맞물림 중심거리 + 조립조건 ----------
 def test_planetary_mesh():
     _pt, info = build_powertrain(wheel_dia=WHEEL_DIA)
+    N = info["n_planet"]                     # 설계값 재선언 금지(B5): 유도결과에서 받는다
     for si, (m, Zs, Zp, Zr) in enumerate(info["stages"]):
         tag = f"stage{si+1}(m{m} Zs{Zs} Zp{Zp} Zr{Zr})"
         # 맞물림 조건 (정확)
         chk(Zr == Zs + 2 * Zp, f"유성 메싱 Zr=Zs+2Zp {tag}")
-        chk((Zs + Zr) % 3 == 0, f"유성 조립 (Zs+Zr)%3==0 {tag}")
+        chk((Zs + Zr) % N == 0, f"유성 조립 (Zs+Zr)%{N}==0 {tag}")
         # 배치반경 a = m(Zs+Zp)/2 가 실제 기하에 반영됐는지 (무게중심으로 측정)
         a = m * (Zs + Zp) / 2.0
         w = D.K_FACE * m
-        pl = build_planetary(m, Zs, Zp, Zr, 3, w, sun_bore=60.0, herringbone=False)
+        pl = build_planetary(m, Zs, Zp, Zr, N, w, sun_bore=60.0, herringbone=False)
         planet = next(c for c in pl.children if c.label == "PLA_planet1")
         r_meas = _radial(planet)
         chk(abs(r_meas - a) <= 1e-3,

@@ -57,20 +57,16 @@ def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
           n_planet=3, n_spider=4, n_stages=2,
           material="PLA", infill=1.0, orientation="flat", layer_mm=0.2,
           temp_C=25.0, duty="continuous"):    # 차=연속주행, 안전측
-    r = wheel_dia / 2000.0
-    wheel_rpm = (top_kmh / 3.6) / (2 * math.pi * r) * 60
-    i_target = motor_rpm / wheel_rpm
-    T_in = motor_torque * D.KS
-    sig_b, tau_b, br = D.pla_allowable(material, infill, orientation, layer_mm, temp_C, duty)
-    lim = sig_b * D.HERRINGBONE
-    stages = D.planetary_stages(T_in, i_target, n_planet, n_stages, sigma=lim)
-    T_out = T_in
-    for s in stages:
-        T_out *= s["i"] * D.ETA
-    T_wheel = T_out / 2.0
-    i_act = 1.0
-    for s in stages:
-        i_act *= s["i"]
+    # 유도는 전부 driveline_pla.derive() (단일진실원천 B1). 여기서 재계산 금지.
+    des = D.derive(motor_torque, motor_rpm, top_kmh, wheel_dia,
+                   n_planet=n_planet, n_spider=n_spider, n_stages=n_stages,
+                   material=material, infill=infill, orientation=orientation,
+                   layer_mm=layer_mm, temp_C=temp_C, duty=duty)
+    wheel_rpm, i_target, i_act = des["wheel_rpm"], des["i_target"], des["i_act"]
+    T_in, T_out, T_wheel = des["T_in"], des["T_out"], des["T_wheel"]
+    sig_b, tau_b, br = des["sigma_bend"], des["tau_shear"], des["allow_breakdown"]
+    lim = des["sigma_lim"]
+    stages = des["stages"]
 
     L = []
     def P(x=""): L.append(x)
@@ -117,8 +113,7 @@ def build(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
         P()
 
     # ---- 차동 ----
-    Zside, Zspider = 24, 16
-    _, m_df, _ = D.mesh_module(T_out / 2, Zside, Zspider, n_spider // 2, sigma=lim)
+    Zside, Zspider, m_df = des["Z_side"], des["Z_spider"], des["m_diff"]
     gs = bevel_geom(m_df, Zside, Zspider)
     gp = bevel_geom(m_df, Zspider, Zside)
     P(f"## 차동 (개방 베벨) — 공통 모듈 m{m_df:.0f}, Σ축각 90°")

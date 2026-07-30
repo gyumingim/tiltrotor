@@ -63,32 +63,25 @@ def wheel(dia=450.0, width=150.0, bore=55.0, n_spoke=6):
 
 def _stage_params(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
                   n_planet=3, n_stages=2):
-    """연속주행 안전강도로 각 단 (Zs,Zp,Zr,m,width) + 차동 모듈 산출."""
-    r = wheel_dia / 2000.0
-    wheel_rpm = (top_kmh / 3.6) / (2 * math.pi * r) * 60
-    i_target = motor_rpm / wheel_rpm
-    T_in = motor_torque * D.KS
-    sig, tau, _ = D.pla_allowable("PLA", 1.0, duty="continuous")
-    lim = sig * D.HERRINGBONE
-    stages = D.planetary_stages(T_in, i_target, n_planet, n_stages, sigma=lim)
-    T_out = T_in
-    for s in stages:
-        T_out *= s["i"] * D.ETA
-    _, m_df, _ = D.mesh_module(T_out / 2, 24, 16, 2, sigma=lim)   # 차동 스파이더4 -> 2메시
-    for s in stages:
-        s["width"] = D.K_FACE * s["m"]
-    return stages, m_df
+    """[호환 래퍼] 유도는 driveline_pla.derive() 단일진실원천(B1)이 전담.
+    연속주행 안전강도로 각 단 (Zs,Zp,Zr,m,width) + 차동 모듈."""
+    d = D.derive(motor_torque, motor_rpm, top_kmh, wheel_dia,
+                 n_planet=n_planet, n_stages=n_stages, duty="continuous")
+    return d["stages"], d["m_diff"]
 
 
 def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_planet=3):
-    stages, m_df = _stage_params(motor_torque, wheel_dia=wheel_dia, n_planet=n_planet)
-    axle_r = wheel_dia / 2000.0
+    des = D.derive(motor_torque, wheel_dia=wheel_dia, n_planet=n_planet,
+                   n_stages=2, duty="continuous")
+    stages, m_df = des["stages"], des["m_diff"]
     parts = []
     z = 0.0                                              # 차동 중심 z=0
 
     # --- 차동(베벨 맞물림). sides(X) -> Z축으로 회전 = 반축이 드라이브축 ---
     from ev.differential3d import build_differential
-    diff = bd.Rot(0, 90, 0) * build_differential(m=m_df, z_side=24, z_spider=16, n_spider=4)
+    diff = bd.Rot(0, 90, 0) * build_differential(m=m_df, z_side=des["Z_side"],
+                                                 z_spider=des["Z_spider"],
+                                                 n_spider=des["n_spider"])
     diff.label = "differential"
     parts.append(diff)
     diff_half = 90.0                                     # 차동 케이지 반폭(근사)
@@ -185,7 +178,8 @@ def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_plan
         parts.append(wl)
 
     comp = bd.Compound(children=parts); comp.label = "powertrain_eaxle"
-    return comp, dict(stages=[(s["m"], s["Zs"], s["Zp"], s["Zr"]) for s in stages], m_diff=m_df)
+    return comp, dict(stages=[(s["m"], s["Zs"], s["Zp"], s["Zr"]) for s in stages],
+                      m_diff=m_df, n_planet=n_planet, n_spider=des["n_spider"])
 
 
 if __name__ == "__main__":

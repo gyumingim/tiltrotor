@@ -121,27 +121,78 @@ def planetary_stages(T_in, i_total, n_planet, n_stages, sigma=None):
     return stages
 
 
-def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
-           n_planet=3, n_spider=4, n_stages=1, sigma_bend=None, tau_shear=None):
+Z_SIDE = 24          # 차동 사이드기어 잇수
+Z_SPIDER = 16        # 차동 스파이더(피니언) 잇수
+
+
+def derive(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
+           n_planet=3, n_spider=4, n_stages=2,
+           material="PLA", infill=1.0, orientation="flat", layer_mm=0.2,
+           temp_C=25.0, duty="continuous",
+           sigma_bend=None, tau_shear=None):
+    """★ 단일진실원천(B1): 구동계 사이징 유도는 여기 한 곳에서만 한다.
+
+    design()/powertrain3d/spec_sheet/bom/onepager 는 전부 이 함수 결과만 쓴다.
+    (같은 유도를 두 파일에서 계산하지 마라 - D8/B1 결함의 원인.)
+
+    허용응력: sigma_bend/tau_shear 를 주면 그 값을 쓴다(레거시 호출 호환).
+    안 주면 pla_allowable(material, infill, ...) 로 산출.
+    반환 dict:
+      stages : [dict(Zs,Zp,Zr,i,m,T_sun,over,width)] 단별 사이징
+      m_diff, over_diff, Z_side, Z_spider : 차동 베벨
+      i_target, i_act, wheel_rpm          : 감속
+      T_in, T_out, T_wheel                : 설계토크(N.m)
+      sigma_bend, tau_shear, sigma_lim    : 허용(sigma_lim=굽힘x헤링본, 메시 사이징 기준)
+      allow_breakdown                     : pla_allowable 내역
+          (sigma_bend/tau_shear 를 직접 넘긴 경우 이 내역은 그 값과 무관 - 참고용)
+      n_planet, n_spider, n_stages, motor_torque, motor_rpm, top_kmh, wheel_dia
+    """
+    sig_a, tau_a, br = pla_allowable(material, infill, orientation, layer_mm, temp_C, duty)
+    sb = sigma_bend if sigma_bend is not None else sig_a
+    ts = tau_shear if tau_shear is not None else tau_a
+    lim = sb * HERRINGBONE                                    # 메시 허용(헤링본 보너스)
+
     r = wheel_dia / 2000.0
     wheel_rpm = (top_kmh / 3.6) / (2 * math.pi * r) * 60
     i_target = motor_rpm / wheel_rpm
     T_in = motor_torque * KS
-    sb = sigma_bend if sigma_bend is not None else PLA_SIGMA_BEND
-    ts = tau_shear if tau_shear is not None else PLA_TAU_SHEAR
-    lim = sb * HERRINGBONE
 
     stages = planetary_stages(T_in, i_target, n_planet, n_stages, sigma=lim)
     i_act = 1.0
-    for s in stages:
-        i_act *= s["i"]
     T_out = T_in
     for s in stages:
+        s["width"] = K_FACE * s["m"]                          # 이폭 b=4m
+        i_act *= s["i"]
         T_out = T_out * s["i"] * ETA                          # 최종 출력(바퀴 총)
     T_wheel = T_out / 2.0
 
-    Zside, Zspider = 24, 16
-    _, m_df, over_df = mesh_module(T_out / 2, Zside, Zspider, n_spider // 2, sigma=lim)
+    # 차동 베벨: 스파이더 n개 -> n/2 메시가 분담
+    _, m_df, over_df = mesh_module(T_out / 2, Z_SIDE, Z_SPIDER, n_spider // 2, sigma=lim)
+
+    return dict(stages=stages, m_diff=m_df, over_diff=over_df,
+                Z_side=Z_SIDE, Z_spider=Z_SPIDER,
+                i_target=i_target, i_act=i_act, wheel_rpm=wheel_rpm,
+                T_in=T_in, T_out=T_out, T_wheel=T_wheel,
+                sigma_bend=sb, tau_shear=ts, sigma_lim=lim,
+                allow_breakdown=br,
+                n_planet=n_planet, n_spider=n_spider, n_stages=n_stages,
+                motor_torque=motor_torque, motor_rpm=motor_rpm,
+                top_kmh=top_kmh, wheel_dia=wheel_dia)
+
+
+def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
+           n_planet=3, n_spider=4, n_stages=1, sigma_bend=None, tau_shear=None):
+    """CLI 리포트. 유도는 전부 derive()가 한다(여기서 재계산 금지)."""
+    # 레거시 기본 허용(테스트 호환): 인자 없으면 보수적 장기허용 상수.
+    d = derive(motor_torque, motor_rpm, top_kmh, wheel_dia,
+               n_planet=n_planet, n_spider=n_spider, n_stages=n_stages,
+               sigma_bend=sigma_bend if sigma_bend is not None else PLA_SIGMA_BEND,
+               tau_shear=tau_shear if tau_shear is not None else PLA_TAU_SHEAR)
+    stages = d["stages"]
+    wheel_rpm, i_target, i_act = d["wheel_rpm"], d["i_target"], d["i_act"]
+    T_in, T_out, T_wheel = d["T_in"], d["T_out"], d["T_wheel"]
+    sb, ts, lim = d["sigma_bend"], d["tau_shear"], d["sigma_lim"]
+    Zside, Zspider, m_df = d["Z_side"], d["Z_spider"], d["m_diff"]
 
     print("=" * 70)
     print(f"DIY 전기차 - PLA 유성({n_stages}단) 구동계 치수 [검증판]")
@@ -179,7 +230,11 @@ def design(motor_torque, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
     print("맞물림 메시는 단일모듈(조립가능). 링은 내접이라 같은모듈서 더 강함.")
     print("액슬은 바퀴토크(분담불가)라 지름 그대로. 마모·피로·PLA온도(Tg 55-60) 별도한계.")
     return dict(Zs=Zs, Zp=Zp, Zr=Zr, m_planet=m_pl, m_diff=m_df, i_act=i_act,
-                T_out=T_out, T_wheel=T_wheel)
+                T_out=T_out, T_wheel=T_wheel,
+                # 아래는 derive() 결과 그대로 (테스트가 설계값을 재선언하지 않도록)
+                n_planet=n_planet, n_spider=n_spider, n_stages=n_stages,
+                i_target=i_target, T_in=T_in, stages=stages,
+                sigma_bend=sb, tau_shear=ts, sigma_lim=lim)
 
 
 def main():

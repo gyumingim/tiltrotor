@@ -39,15 +39,16 @@ def test_planetary_conditions():
 def test_sizing():
     with contextlib.redirect_stdout(io.StringIO()):
         d = dl.design(32.0)
-    lim = dl.PLA_SIGMA_BEND * dl.HERRINGBONE
+    # 설계값 재선언 금지(B5): 한계·분담수·입력토크 모두 유도결과에서 받는다.
+    lim, N = d["sigma_lim"], d["n_planet"]
     # 유성 3기어 응력 (단일모듈 m_planet)
     for Zg in [d["Zs"], d["Zp"], d["Zr"]]:
-        s = dl.gear_stress(32 * dl.KS, d["Zs"], Zg, d["m_planet"], 3)
+        s = dl.gear_stress(d["T_in"], d["Zs"], Zg, d["m_planet"], N)
         chk(s <= lim + 1e-6, f"유성 기어 응력<=한계 (Z{Zg}, {s:.1f}<= {lim:.1f})")
     chk(d["m_planet"] in dl.STD_MODULES, "유성 모듈이 표준값")
     chk(d["m_diff"] in dl.STD_MODULES, "차동 모듈이 표준값")
     # i_act 사용 확인 (T_out = T_in*i_act*eta)
-    chk(abs(d["T_out"] - 32 * dl.KS * d["i_act"] * dl.ETA) < 1e-6, "출력토크 i_act 기반")
+    chk(abs(d["T_out"] - d["T_in"] * d["i_act"] * dl.ETA) < 1e-6, "출력토크 i_act 기반")
 
 
 # ---------- 도로부하 물리 sanity ----------
@@ -114,13 +115,15 @@ def test_deep():
         chk(a_sp == a_pr, f"유성 중심거리 정합 sun-planet==planet-ring (r{ratio})")
     # 2단 토크 보존: T_out = T_in * i1 * i2 * eta^2
     from ev import driveline_pla as d2
-    T_in = 32 * d2.KS
-    stages = d2.planetary_stages(T_in, 7.63, 3, 2)
+    with contextlib.redirect_stdout(io.StringIO()):
+        dd = d2.design(32.0, n_stages=2)
+    # 감속비·분담수·허용은 유도결과에서 (B5: 테스트가 설계값을 재선언하지 않는다)
+    T_in = dd["T_in"]
+    stages = d2.planetary_stages(T_in, dd["i_target"], dd["n_planet"], dd["n_stages"],
+                                 sigma=dd["sigma_lim"])
     T_prop = T_in
     for s in stages:
         T_prop *= s["i"] * d2.ETA
-    with contextlib.redirect_stdout(io.StringIO()):
-        dd = d2.design(32.0, n_stages=2)
     chk(abs(dd["T_out"] - T_prop) < 1e-6, "2단 토크 보존 T_out=T_in*i1*i2*eta^2")
     # 감속 관계: wheel_rpm * i = motor_rpm
     v = veh.Vehicle()
