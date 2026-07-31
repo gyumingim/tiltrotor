@@ -192,10 +192,15 @@ def test_steering():
 
 # ---------- 배터리: 에너지·전압·질량 ----------
 def test_battery():
-    b = veh.battery(veh.Vehicle())
-    chk(2 < b["pack_kWh"] < 6, f"팩 2~6kWh ({b['pack_kWh']:.1f})")
-    chk(b["mass_LFP_kg"] > b["mass_NMC_kg"], "LFP질량>NMC")
-    chk(20 < b["mass_LFP_kg"] < 60, f"LFP 20~60kg ({b['mass_LFP_kg']:.0f})")
+    v = veh.Vehicle()
+    b = veh.battery(v)
+    # R2 COTS 실팩(48V 1.55kWh 8.5kg) 기준 - 구 72V 역산 어서션 대체
+    chk(abs(b["pack_kWh"] - veh.COTS_PACK["kWh"] * b["n_packs"]) < 1e-9,
+        f"팩 = COTS 1.55kWh x n ({b['pack_kWh']:.2f})")
+    chk(abs(b["mass_LFP_kg"] - veh.COTS_PACK["mass_kg"] * b["n_packs"]) < 1e-9,
+        f"팩질량 = COTS 8.5kg x n ({b['mass_LFP_kg']:.1f})")
+    chk(b["range_gap"] == (b["range_km_actual"] < v.range_km),
+        f"항속격차 플래그 정직 (실 {b['range_km_actual']:.0f} vs 목표 {v.range_km:.0f})")
 
 
 # ---------- 성능 시뮬 ----------
@@ -207,7 +212,8 @@ def test_performance():
     chk(v.top_kmh - 5 <= pf["v_top_kmh"] <= v.top_kmh + 15, f"최고속>=목표 ({pf['v_top_kmh']:.0f})")
     chk(0 < pf["accel_0_top_s"] < 20, f"0-top 가속 유한 ({pf['accel_0_top_s']:.1f}s)")
     chk(pf["grade_max_pct"] >= v.grade_pct, f"등판능력>=목표 ({pf['grade_max_pct']:.0f}%)")
-    chk(abs(pf["range_km"] - v.range_km) / v.range_km < 0.3, f"항속~목표 ({pf['range_km']:.0f}km)")
+    chk(abs(pf["range_km"] - b["range_km_actual"]) < 1.0,
+        f"성능 항속 = 실팩 항속 정합 ({pf['range_km']:.0f}km, COTS 1팩 - 목표미달은 정직 보고)")
     chk(pf["cruise_ideal_Wh_km"] <= v.consumption_Wh_km, "이론순항<=설계소비(하한)")
 
 
@@ -252,7 +258,9 @@ def test_deep():
     chk(abs(rl["wheel_rpm"] * rl["i_total"] - v.motor_rpm) < 1, "감속 wheel_rpm*i=motor_rpm")
     # 배터리 에너지 정합: Ah * V ~ kWh*1000
     b = veh.battery(v)
-    chk(abs(b["Ah"] * b["V_sys"] - b["pack_kWh"] * 1000) < 1, "배터리 Ah*V=kWh")
+    # 실팩: 공칭 48V ~ 만충 58.8V 창 안에 카탈로그 kWh 가 있어야 정합(14S Li-ion)
+    chk(b["V_sys"] * b["Ah"] <= b["pack_kWh"] * 1000 <= 58.8 / 48.0 * b["V_sys"] * b["Ah"],
+        "배터리 kWh 가 공칭~만충 V x Ah 창 안 (실팩 카탈로그 정합)")
     # 차동 50/50: 바퀴토크 = 출력토크/2
     chk(abs(dd["T_wheel"] - dd["T_out"] / 2) < 1e-6, "차동 50/50 바퀴=출력/2")
     # 브레이크 하중이동: 앞+뒤 토크합 관련(앞>뒤, 둘다 양수)

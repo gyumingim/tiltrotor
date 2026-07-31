@@ -390,15 +390,26 @@ def steering(v: Vehicle) -> dict:
 
 
 # ---------------- 배터리 ----------------
-def battery(v: Vehicle) -> dict:
-    trip = v.range_km * v.consumption_Wh_km / 1000.0
-    pack_kWh = trip / v.dod
-    v_sys = 72.0
-    Ah = pack_kWh * 1000 / v_sys
-    mass_nmc = pack_kWh * 1000 / (230 * 0.70)     # NMC 팩 161Wh/kg
-    mass_lfp = pack_kWh * 1000 / (165 * 0.70)     # 현대 LFP 팩 115Wh/kg
-    return {"pack_kWh": pack_kWh, "V_sys": v_sys, "Ah": Ah,
-            "mass_NMC_kg": mass_nmc, "mass_LFP_kg": mass_lfp}
+# R2 COTS 확정 팩(헌법 개정): 48V 14S Li-ion 30Ah 1.55kWh, 8.5kg, BMS 80A.
+# 구버전은 목표항속(40km)에서 72V/3.5kWh 를 역산했는데 R2 실물과 어긋났다(정직성 격차).
+# 이제 '실물 팩'이 1차이고, 항속은 결과로 보고한다. n_packs 병렬로 확장 가능.
+COTS_PACK = dict(V=48.0, Ah=30.0, kWh=1.55, mass_kg=8.5)   # research/COTS_SELECTION.md
+
+
+def battery(v: Vehicle, n_packs: int = 1) -> dict:
+    """COTS 48V 팩 기준(단일진실원천 = R2). 반환 키는 구버전 호환 유지.
+    range_km_actual: 실물 팩으로 나오는 항속(설계 소비율) - 목표와 다르면 그게 진실이다."""
+    pk = COTS_PACK
+    pack_kWh = pk["kWh"] * n_packs
+    usable = pack_kWh * v.dod * 1000.0
+    rng = usable / v.consumption_Wh_km
+    target_kWh = v.range_km * v.consumption_Wh_km / 1000.0 / v.dod
+    return {"pack_kWh": pack_kWh, "V_sys": pk["V"], "Ah": pk["Ah"] * n_packs,
+            "mass_NMC_kg": pk["mass_kg"] * n_packs,       # 호환키: 실팩 질량으로 통일
+            "mass_LFP_kg": pk["mass_kg"] * n_packs,
+            "n_packs": n_packs, "range_km_actual": rng,
+            "range_km_target": v.range_km, "target_kWh_for_range": target_kWh,
+            "range_gap": rng < v.range_km}
 
 
 # ---------------- 성능 시뮬 (점질량 종방향) ----------------
