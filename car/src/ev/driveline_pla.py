@@ -91,7 +91,7 @@ REAR_FRAC = 0.55     # 후축 하중분담(구동축)
 G_ACC = 9.81
 
 # ---- 결정3: 스퍼 2단(평행축 헤링본). (피니언, 기어) 잇수 ----
-SPUR_TEETH = ((17, 47), (17, 47))     # i = (47/17)^2 = 7.6436
+SPUR_TEETH = ((17, 43), (17, 43))     # i = (43/17)^2 = 6.3979 (R2 실모터 3000rpm 정합)
 # ---- 결정5: 비표준 모듈(프린트). print 정책의 반올림 그리드 ----
 MODULE_STEP = 0.5    # 헌법 확정치 m5.5/m7.5/m6.5 를 그대로 재현하는 그리드(위 docstring)
 MODULE_POLICY = "print"
@@ -346,7 +346,7 @@ Z_SIDE = 24          # 차동 사이드기어 잇수 (결정4)
 Z_SPIDER = 16        # 차동 스파이더(피니언) 잇수 (결정4)
 
 
-def derive(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
+def derive(motor_torque=20.0, motor_rpm=3000.0, top_kmh=40.0, wheel_dia=450.0,
            n_planet=5, n_spider=4, n_stages=2,
            material="PLA", infill=1.0, orientation="flat", layer_mm=0.2,
            temp_C=25.0, duty="continuous",
@@ -499,7 +499,7 @@ def derive(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
                 top_kmh=top_kmh, wheel_dia=wheel_dia)
 
 
-def design(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=450.0,
+def design(motor_torque=20.0, motor_rpm=3000.0, top_kmh=40.0, wheel_dia=450.0,
            n_planet=5, n_spider=4, n_stages=1, sigma_bend=None, tau_shear=None,
            practical=True, zs_range=None, stage_split=None,
            reducer=DEFAULT_REDUCER, duty="continuous", m_total_kg=M_TOTAL_KG,
@@ -656,8 +656,8 @@ def _report_spur(d):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--motor-torque", type=float, default=32.0)
-    ap.add_argument("--motor-rpm", type=float, default=3600.0)
+    ap.add_argument("--motor-torque", type=float, default=20.0)
+    ap.add_argument("--motor-rpm", type=float, default=3000.0)
     ap.add_argument("--top-kmh", type=float, default=40.0)
     ap.add_argument("--wheel-dia", type=float, default=450.0)
     ap.add_argument("--stages", type=int, default=2)      # R1: 2단 기본(링 축소)

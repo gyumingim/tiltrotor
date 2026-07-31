@@ -71,8 +71,8 @@ def test_sizing():
     for s in d["stages"]:
         i_teeth *= s["z_gear"] / s["z_pinion"]
     chk(abs(d["i_act"] - i_teeth) < 1e-12, f"i_act = 잇수곱 ({d['i_act']:.4f})")
-    chk(abs(d["i_act"] - 7.6444) / 7.6444 < 0.005,
-        f"i_act 가 7.6444 의 0.5% 이내 ({d['i_act']:.4f})")
+    chk(abs(d["i_act"] - 6.3979) / 6.3979 < 0.005,
+        f"i_act 가 6.3979(R2 실모터 17/43x2) 의 0.5% 이내 ({d['i_act']:.4f})")
 
 
 # ---------- 트랙션 캡(결정2) ----------
@@ -112,7 +112,7 @@ def test_module_policy():
     with contextlib.redirect_stdout(io.StringIO()):
         d = dl.design()
     m1, m2 = d["stages"][0]["m"], d["stages"][1]["m"]
-    chk((m1, m2) == (5.5, 7.5), f"확정 스퍼 모듈 1단 m5.5 / 2단 m7.5 (m{m1} / m{m2})")
+    chk((m1, m2) == (6.0, 8.0), f"확정 스퍼 모듈 1단 m6.0 / 2단 m8.0 (R2 i6.398 재산출) (m{m1} / m{m2})")
     chk(d["m_diff"] == 6.5, f"확정 차동 모듈 m6.5 (m{d['m_diff']})")
     chk((d["m_diff"] * d["Z_side"], d["m_diff"] * d["Z_spider"]) == (156.0, 104.0),
         f"확정 차동 피치경 side D156 / spider D104 "
