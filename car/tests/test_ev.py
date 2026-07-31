@@ -41,20 +41,128 @@ def test_planetary_conditions():
                     f"유성 목표비 근접 15% (r{ratio} N{N}, i_max{i_max:.2f})")
 
 
-# ---------- 사이징: 단일모듈·응력한계 ----------
+# ---------- 사이징: 스퍼 2단(기본) 단일모듈·응력한계 ----------
 def test_sizing():
+    """기본 경로 = 스퍼 2단 + 트랙션 캡. 설계값 재선언 금지(B5): 전부 유도결과에서."""
     with contextlib.redirect_stdout(io.StringIO()):
-        d = dl.design(32.0)
-    # 설계값 재선언 금지(B5): 한계·분담수·입력토크 모두 유도결과에서 받는다.
+        d = dl.design()
+    lim = d["sigma_lim"]
+    chk(d["reducer"] == "spur", f"기본 감속기 = 스퍼 ({d['reducer']})")
+    for si, s in enumerate(d["stages"]):
+        # 한 메시 = 단일 공통모듈. 두 기어 모두 그 모듈에서 허용 이내라야 한다.
+        for tag, Z in [("피니언", s["z_pinion"]), ("기어", s["z_gear"])]:
+            sg = dl.gear_stress(s["T_pin"], s["z_pinion"], Z, s["m"], 1)
+            chk(sg <= lim + 1e-6,
+                f"스퍼 {si+1}단 {tag} 응력<=한계 (Z{Z}, {sg:.2f}<={lim:.2f})")
+        chk(abs(s["a"] - s["m"] * (s["z_pinion"] + s["z_gear"]) / 2) < 1e-9,
+            f"스퍼 {si+1}단 중심거리 a=m(zp+zg)/2 ({s['a']:.1f}mm)")
+        chk(abs(s["width"] - dl.K_FACE * s["m"]) < 1e-9,
+            f"스퍼 {si+1}단 이폭 b=K_FACE*m ({s['width']:.1f}mm)")
+        chk(s["ok"], f"스퍼 {si+1}단 사이징 성립(ok)")
+    # 차동: 직선베벨이므로 헤링본 보너스 금지(결정4) -> 한계는 sigma_bend 그대로
+    chk(abs(d["sigma_diff"] - d["sigma_bend"]) < 1e-9,
+        f"차동 베벨 허용 = 굽힘 {d['sigma_bend']:.2f} (헤링본 x{dl.HERRINGBONE} 미적용)")
+    for Z in [d["Z_side"], d["Z_spider"]]:
+        sg = dl.gear_stress(d["T_wheel"], d["Z_side"], Z, d["m_diff"], d["n_spider"] // 2)
+        chk(sg <= d["sigma_diff"] + 1e-6,
+            f"차동 베벨 응력<=한계 (Z{Z}, {sg:.2f}<={d['sigma_diff']:.2f})")
+    # 총감속비: 잇수에서만 나온다(재선언 금지)
+    i_teeth = 1.0
+    for s in d["stages"]:
+        i_teeth *= s["z_gear"] / s["z_pinion"]
+    chk(abs(d["i_act"] - i_teeth) < 1e-12, f"i_act = 잇수곱 ({d['i_act']:.4f})")
+    chk(abs(d["i_act"] - 7.6444) / 7.6444 < 0.005,
+        f"i_act 가 7.6444 의 0.5% 이내 ({d['i_act']:.4f})")
+
+
+# ---------- 트랙션 캡(결정2) ----------
+def test_traction_cap():
+    with contextlib.redirect_stdout(io.StringIO()):
+        d = dl.design()
+    ci = d["cap_inputs"]
+    want = ci["mu"] * ci["m_total_kg"] * ci["g"] * ci["rear_frac"] * ci["r_m"]
+    chk(abs(d["T_cap"] - want) < 1e-9,
+        f"캡 공식 mu*m*g*rear*r = {d['T_cap']:.2f} N.m (바퀴총)")
+    chk(abs(d["T_cap"] - 136.57) < 0.05, f"캡 = 136.6 N.m ({d['T_cap']:.2f})")
+    # 모터경로엔 KS, 캡엔 KS 없음
+    chk(abs(d["T_in"] - d["motor_torque"] * dl.KS) < 1e-9,
+        f"모터경로에만 KS={dl.KS} (T_in {d['T_in']:.1f})")
+    chk(abs(d["T_motor_path"] - d["T_in"] * d["i_act"] * dl.ETA ** len(d["stages"])) < 1e-9,
+        f"모터경로 바퀴총 = T_in*i*eta^n ({d['T_motor_path']:.1f})")
+    chk(abs(d["T_out"] - min(d["T_cap"], d["T_motor_path"])) < 1e-9,
+        "설계토크 = min(모터경로, 트랙션캡)")
+    chk(d["torque_governed_by"] == "traction_cap",
+        f"150kg 기본에서 캡이 지배 ({d['torque_governed_by']})")
+    chk(abs(d["T_wheel"] - d["T_out"] / 2) < 1e-9,
+        f"바퀴당 = 총/2 = {d['T_wheel']:.1f} N.m (개방차동 50/50)")
+    # 캡이 안 걸릴 만큼 무거우면 모터가 지배해야 한다(경로 전환 확인)
+    with contextlib.redirect_stdout(io.StringIO()):
+        d2 = dl.design(m_total_kg=600.0)
+    chk(d2["torque_governed_by"] == "motor",
+        f"600kg 이면 모터가 지배 ({d2['torque_governed_by']}, 캡 {d2['T_cap']:.0f})")
+
+
+# ---------- 모듈 정책(결정5) + 확정 치수(결정3/4) ----------
+def test_module_policy():
+    chk(abs(dl.round_module(6.2, "print", 0.25)[0] - 6.25) < 1e-9, "print 0.25: 6.2 -> 6.25")
+    chk(abs(dl.round_module(6.25, "print", 0.25)[0] - 6.25) < 1e-9, "print 0.25: 6.25 유지")
+    chk(abs(dl.round_module(6.224, "print", 0.5)[0] - 6.5) < 1e-9, "print 0.5: 6.224 -> 6.5")
+    chk(abs(dl.round_module(5.323, "print", 0.5)[0] - 5.5) < 1e-9, "print 0.5: 5.323 -> 5.5")
+    chk(dl.round_module(6.224, "std")[0] == 8, "std: 6.224 -> 8 (표준모듈 낭비)")
+    with contextlib.redirect_stdout(io.StringIO()):
+        d = dl.design()
+    m1, m2 = d["stages"][0]["m"], d["stages"][1]["m"]
+    chk((m1, m2) == (5.5, 7.5), f"확정 스퍼 모듈 1단 m5.5 / 2단 m7.5 (m{m1} / m{m2})")
+    chk(d["m_diff"] == 6.5, f"확정 차동 모듈 m6.5 (m{d['m_diff']})")
+    chk((d["m_diff"] * d["Z_side"], d["m_diff"] * d["Z_spider"]) == (156.0, 104.0),
+        f"확정 차동 피치경 side D156 / spider D104 "
+        f"(D{d['m_diff']*d['Z_side']:.0f} / D{d['m_diff']*d['Z_spider']:.0f})")
+    chk((d["stages"][0]["backlash"], d["stages"][1]["backlash"], d["backlash_diff"])
+        == (0.30, 0.40, 0.45), "백래시 1단0.30 / 2단0.40 / 차동0.45 (결정6)")
+    # 모듈은 원시값의 올림이다(정책 준수 자체를 검증)
+    for s in d["stages"]:
+        chk(s["m"] >= s["m_raw"] and s["m"] - s["m_raw"] < d["module_step"],
+            f"모듈 올림 준수 m{s['m']} >= 원시 {s['m_raw']:.3f}")
+
+
+# ---------- 단 토크 역전파(스퍼) ----------
+def test_spur_backprop():
+    with contextlib.redirect_stdout(io.StringIO()):
+        d = dl.design()
+    st = d["stages"]
+    chk(abs(st[-1]["T_gear"] - d["T_out"]) < 1e-9,
+        f"최종단 기어토크 = 설계 바퀴총 ({st[-1]['T_gear']:.1f})")
+    for si, s in enumerate(st):
+        chk(abs(s["T_gear"] - s["T_pin"] * s["i"]) < 1e-9,
+            f"{si+1}단 T_gear = T_pin*i ({s['T_pin']:.1f}x{s['i']:.4f})")
+    for si in range(len(st) - 1):
+        chk(abs(st[si]["T_gear"] - st[si + 1]["T_pin"]) < 1e-9,
+            f"{si+1}단 출력 = {si+2}단 입력 ({st[si]['T_gear']:.1f} N.m)")
+    # 샤프트: 캡 반영된 토크로 사이징 + 전단엔 헤링본 보너스 없음
+    for sh in d["shafts"]:
+        chk(abs(sh["dia"] - dl.shaft_dia(sh["T"], tau=d["tau_shear"])) < 1e-9,
+            f"샤프트 {sh['name']} D{sh['dia']:.1f} = 전단허용 {d['tau_shear']:.2f}MPa 기준")
+    chk(d["shafts"][0]["T"] < d["T_in"],
+        f"입력축 토크 {d['shafts'][0]['T']:.1f} < 모터경로 {d['T_in']:.1f} (캡 지배)")
+
+
+# ---------- 레거시 유성 경로 불변식 ----------
+def test_planetary_legacy():
+    with contextlib.redirect_stdout(io.StringIO()):
+        d = dl.design(32.0, n_stages=2, reducer="planetary")
     lim, N = d["sigma_lim"], d["n_planet"]
-    # 유성 3기어 응력 (단일모듈 m_planet)
     for Zg in [d["Zs"], d["Zp"], d["Zr"]]:
         s = dl.gear_stress(d["T_in"], d["Zs"], Zg, d["m_planet"], N)
-        chk(s <= lim + 1e-6, f"유성 기어 응력<=한계 (Z{Zg}, {s:.1f}<= {lim:.1f})")
-    chk(d["m_planet"] in dl.STD_MODULES, "유성 모듈이 표준값")
-    chk(d["m_diff"] in dl.STD_MODULES, "차동 모듈이 표준값")
-    # i_act 사용 확인 (T_out = T_in*i_act*eta)
-    chk(abs(d["T_out"] - d["T_in"] * d["i_act"] * dl.ETA) < 1e-6, "출력토크 i_act 기반")
+        chk(s <= lim + 1e-6, f"[레거시] 유성 기어 응력<=한계 (Z{Zg}, {s:.1f}<={lim:.1f})")
+    chk(d["m_planet"] in dl.STD_MODULES, "[레거시] 유성 모듈이 표준값")
+    chk(d["m_diff"] in dl.STD_MODULES, "[레거시] 차동 모듈이 표준값")
+    # 레거시는 트랙션 캡을 적용하지 않는다(회귀보존) - 모터경로 그대로
+    chk(d["torque_governed_by"].startswith("motor"),
+        f"[레거시] 캡 미적용 ({d['torque_governed_by']})")
+    T = d["T_in"]
+    for s in d["stages"]:
+        T *= s["i"] * dl.ETA
+    chk(abs(d["T_out"] - T) < 1e-6, "[레거시] 출력토크 = T_in*prod(i*eta)")
 
 
 # ---------- 도로부하 물리 sanity ----------
@@ -119,10 +227,10 @@ def test_deep():
         a_sp = (Zs + Zp)              # /2*m 공통이므로 잇수합 비교
         a_pr = (Zr - Zp)
         chk(a_sp == a_pr, f"유성 중심거리 정합 sun-planet==planet-ring (r{ratio})")
-    # 2단 토크 보존: T_out = T_in * i1 * i2 * eta^2
+    # 2단 토크 보존: T_out = T_in * i1 * i2 * eta^2  (레거시 유성 경로 - 캡 미적용)
     from ev import driveline_pla as d2
     with contextlib.redirect_stdout(io.StringIO()):
-        dd = d2.design(32.0, n_stages=2)
+        dd = d2.design(32.0, n_stages=2, reducer="planetary")
     # 감속비·분담수·허용은 유도결과에서 (B5: 테스트가 설계값을 재선언하지 않는다.
     # 단분할도 유도결과 stages 를 그대로 쓴다 - 테스트가 잇수선정을 재계산하면
     # practical 탐색(N=5 기본)과 등비분할이 갈라져 조용히 깨진다 = B1 위반.)
@@ -155,9 +263,10 @@ def test_deep():
 
 
 if __name__ == "__main__":
-    for fn in [test_planetary_conditions, test_sizing, test_roadload,
-               test_brakes, test_steering, test_battery, test_performance,
-               test_deep, test_3d_valid]:
+    for fn in [test_planetary_conditions, test_sizing, test_traction_cap,
+               test_module_policy, test_spur_backprop, test_planetary_legacy,
+               test_roadload, test_brakes, test_steering, test_battery,
+               test_performance, test_deep, test_3d_valid]:
         fn()
     print("\n" + ("=" * 50))
     if FAIL:

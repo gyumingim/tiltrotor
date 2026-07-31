@@ -78,7 +78,7 @@ def _stage_params(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=4
                   n_planet=5, n_stages=2):
     """[호환 래퍼] 유도는 driveline_pla.derive() 단일진실원천(B1)이 전담.
     연속주행 안전강도로 각 단 (Zs,Zp,Zr,m,width,shift_p) + 차동 모듈."""
-    d = D.derive(motor_torque, motor_rpm, top_kmh, wheel_dia,
+    d = D.derive(motor_torque, motor_rpm, top_kmh, wheel_dia, reducer="planetary",
                  n_planet=n_planet, n_stages=n_stages, duty="continuous")
     return d["stages"], d["m_diff"]
 
@@ -86,7 +86,7 @@ def _stage_params(motor_torque=32.0, motor_rpm=3600.0, top_kmh=40.0, wheel_dia=4
 def build_powertrain(motor_torque=32.0, wheel_dia=450.0, track_mm=1250.0, n_planet=5,
                      herringbone=HERRINGBONE_3D):
     des = D.derive(motor_torque, wheel_dia=wheel_dia, n_planet=n_planet,
-                   n_stages=2, duty="continuous")
+                   n_stages=2, duty="continuous", reducer="planetary")
     stages, m_df = des["stages"], des["m_diff"]
     n_planet = des["n_planet"]                           # 유도결과가 진실원천(B1)
     parts = []
@@ -218,7 +218,8 @@ def mesh_report(motor_torque=32.0, wheel_dia=450.0, herringbone=HERRINGBONE_3D):
     build_powertrain 과 같은 인자(모듈·잇수·폭·전위·헤링본)로 유성세트를 만들어
     gears3d.mesh_check 로 링-유성 / 태양-유성 간섭부피[mm3]를 출력한다."""
     from ev.gears3d import mesh_check
-    des = D.derive(motor_torque, wheel_dia=wheel_dia, n_stages=2, duty="continuous")
+    des = D.derive(motor_torque, wheel_dia=wheel_dia, n_stages=2, duty="continuous",
+                   reducer="planetary")
     rows = []
     for si, s in enumerate(des["stages"]):
         r = mesh_check(s["m"], s["Zs"], s["Zp"], s["Zr"], des["n_planet"], s["width"],
