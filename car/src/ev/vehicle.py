@@ -23,8 +23,8 @@ class Vehicle:
     width_m: float = 1.5
     wheel_dia_mm: float = 450.0
     top_kmh: float = 40.0
-    motor_torque_Nm: float = 32.0     # 모터 피크토크(입력)
-    motor_rpm: float = 3600.0
+    motor_torque_Nm: float = 20.0     # 모터 피크토크 (R2 실물 BLDC-D130 3kW)
+    motor_rpm: float = 3000.0
     n_seat: int = 2
     range_km: float = 40.0
     grade_pct: float = 15.0           # 등판 목표
@@ -474,6 +474,14 @@ def design_report(v: Vehicle):
 
     src = mb.get("source", "geometry")
     P(f"[중량 바텀업]  공차 {mb['curb']:.0f}kg + 운전자 {v.driver_kg:.0f} = 총 {m:.0f}kg  (출처: {src})")
+    # 헌법 결정2(설계질량 150kg)와 기하실측의 격차를 조용히 넘기지 않는다(정직 게이트).
+    from ev.driveline_pla import M_TOTAL_KG as _M_CONST
+    if m > _M_CONST * 1.10:
+        _cap_meas = 0.75 * m * 9.81 * 0.55 * v.wheel_r()
+        _cap_const = 0.75 * _M_CONST * 9.81 * 0.55 * v.wheel_r()
+        P(f"   [!] 설계질량 {_M_CONST:.0f}kg(헌법·사이징 입력) < 기하실측 {m:.0f}kg (+{(m/_M_CONST-1)*100:.0f}%)")
+        P(f"       실측 트랙션캡 {_cap_meas:.0f} vs 사이징캡 {_cap_const:.0f} N·m -> 기어가 실차에서 과소사이징 위험.")
+        P(f"       경로: (a) 감량으로 150 달성(주 타깃: 시트/바디 {mb.get('seats_body_wiring',0):.0f}kg·프레임강재마운트) (b) 사이징질량 상향 재산출")
     P(f"   프레임{mb['frame']:.0f} 배터리{mb['battery']:.0f} 휠{mb['wheels']:.0f} "
       f"모터{mb['motor']:.0f} 구동{mb['driveline']:.0f} 서스/조향/제동{mb['susp_steer_brake']:.0f} "
       f"시트/바디/배선{mb['seats_body_wiring']:.0f} 체결{mb.get('fasteners', 0.0):.0f}")
@@ -494,7 +502,7 @@ def design_report(v: Vehicle):
       f". 순항력 구름분율 {pf['roll_frac_at_top']*100:.0f}%(질량민감도). 설계70은 보수마진 포함")
     P(f"[조향]  휠베이스 {st['wheelbase_m']:.2f}m 트랙 {st['track_m']:.2f}m . "
       f"애커먼 안{st['inner_deg']:.0f}/밖{st['outer_deg']:.0f}deg . 회전반경 {st['turn_radius_m']:.1f}m")
-    P(f"[배터리]  {bat['pack_kWh']:.1f}kWh 72V {bat['Ah']:.0f}Ah . "
+    P(f"[배터리]  {bat['pack_kWh']:.2f}kWh {bat['V_sys']:.0f}V {bat['Ah']:.0f}Ah x{bat['n_packs']}팩 . "
       f"LFP {bat['mass_LFP_kg']:.0f}kg / NMC {bat['mass_NMC_kg']:.0f}kg\n")
 
     P("[재료]  Al8080 프레임 제외 전부 PLA/TPU. 구동계=유성(부하분담)+헤링본.")

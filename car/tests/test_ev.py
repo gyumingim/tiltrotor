@@ -172,7 +172,7 @@ def test_roadload():
     chk(0.5 < rl["P_cruise_kW"] < 3, f"순항파워 0.5~3kW ({rl['P_cruise_kW']:.2f})")
     chk(rl["P_grade_kW"] > rl["P_cruise_kW"], "등판파워>순항")
     chk(rl["T_traction_axle"] > rl["T_demand_axle"], "트랙션한계>수요토크")
-    chk(7 < rl["i_total"] < 8.5, f"감속비 7~8.5 ({rl['i_total']:.2f})")
+    chk(5.5 < rl["i_total"] < 8.5, f"감속비 5.5~8.5 (실모터 3000rpm i6.40 포함) ({rl["i_total"]:.2f})")
 
 
 # ---------- 브레이크: 앞>뒤, 정지거리 ----------
