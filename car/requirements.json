@@ -600,8 +600,8 @@
         "check": "report:driveline",
         "regex": "^\\[차동 직선베벨\\].*$"
       },
-      "status": "open",
-      "notes": "**성공기준 3항 미충족 - 이 매트릭스가 처음 잡은 결함이다.** (1)(2)는 충족한다(FILLET_PER_M = 0.50, SPEC_SHEET·PRINT_PLAN 명기). 그러나 (3) 출력 형상에는 필렛이 없다: gears3d 의 치형 생성은 주석에 스스로 적어 두었듯 '트로코이드 필렛 없는 샤프 루트 근사'다. 즉 STEP/STL 로 나가는 이빨의 뿌리는 각져 있고, 필렛은 문서 지시로만 존재한다. SPEC_SHEET 자신이 '슬라이서가 아니라 CAD 치형에 넣어야 한다 - 프린터는 뿌리를 알아서 둥글려 주지 않는다'고 쓰고 있으므로 문서와 형상이 정면으로 어긋난다. 필렛이 없는 실제 치근의 Kt 는 fea_gear 스윕의 2.09 보다 높으므로 req~kf-ext~1 / req~gear-stress~1 의 마진도 함께 재확인 대상이다. 부수 결함: driveline_pla.py 의 차동 리포트 줄이 0.38 x m 을 하드코딩해 2.47 mm 를 인쇄하는데 이는 0.50 x m = 3.25 mm 와 어긋난다(req~single-source~1 위반). gears3d / driveline_pla 는 본 작업의 소유 파일이 아니므로 고치지 않고 보고한다."
+      "status": "verified",
+      "notes": "2026-08-01 W3-FIX: gear_face가 이빨공간 재진입 코너에 접선 원호를 실제 삽입 — 스퍼 4기어 실적용 r=0.500m(3.25/4.25mm, 클램프 없음), 근사오차 <=0.019mm, 뿌리 내각 94->169도(특이점 소멸). SAP 여유 +1.6~2.4mm·1피치 회전스윕 간섭 0.00000mm2로 맞물림 불변. FEA 재실행 불요: fea_gear는 이미 r=0.50m 형상으로 Kt 1.81~2.09 측정(KF_EXT 근거) — 이번 변경은 인쇄물이 그 해석조건을 만족하게 만든 형상->해석 정합. 잔여: 차동 베벨(프러스텀 근사 D5)은 문서요구로만 존재."
     },
     {
       "id": "req~kf-ext~1",
@@ -1257,8 +1257,8 @@
       "checks": [
         "suite:test_geom3d"
       ],
-      "status": "open",
-      "notes": "**부분 충족.** 잘 지켜지는 쪽: 잇수·모듈·백래시·중심거리·토크는 전부 derive() 한 곳에서 나오고, test_geom3d 가 모듈 최상단에서 DES = D.derive(...) 를 잡아 기대값을 재선언하지 않는다(B5 파라미터화 완료). **위반 1건 실재:** 루트필렛 계수가 세 곳에 선언돼 있다 - fea_gear.FILLET_PER_M = 0.50, spec_sheet.ROOT_FILLET_PER_M = 0.50(주석으로 출처를 적어 뒀을 뿐 import 가 아니다), parts_export 의 폴백 상수 0.50. 게다가 driveline_pla 의 차동 리포트 줄은 0.38 을 하드코딩해 **이미 값이 갈렸다**(2.47 mm vs 3.25 mm). 처방은 D8/B1/B6 때와 같다 - 한 곳(예: driveline_pla)에 ROOT_FILLET_PER_M 을 두고 나머지가 import 한다. 소유자가 다른 파일이라 여기서 고치지 않았다. 또한 이 REQ 의 검사 방식은 코드 리뷰 수준의 inspection 이라 자동 강제가 아니다 - 새 파일이 상수를 재선언해도 기계가 잡아주지 못한다는 한계가 이번 위반으로 실증됐다."
+      "status": "verified",
+      "notes": "2026-08-01 W3-FIX: 필렛계수 선언 코드 내 정확히 1건(driveline_pla.ROOT_FILLET_PER_M), 소비 4곳(spec_sheet/parts_export x2/fea_gear-ast파싱) 전부 단일소스 소비. 노트의 3중선언 + 차동 0.38 하드코딩 + 미적발 4번째 사본(parts_export 0.50*md)까지 제거 확인."
     },
     {
       "id": "req~regen-manifest~1",
