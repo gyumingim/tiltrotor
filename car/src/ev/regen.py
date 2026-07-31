@@ -329,13 +329,22 @@ class Step:
         self.fastskip = fastskip
 
 
-def _steps(strict=False):
+def _steps(strict=False, fast=False):
     S = []
     S.append(Step("spec_sheet", ["car/src/ev/spec_sheet.py"], ["car/SPEC_SHEET.md"],
                   "전 치수 덤프"))
     S.append(Step("bom", ["car/src/ev/bom.py"], ["car/BOM.md"], "부품·원가"))
-    S.append(Step("validation", ["car/src/ev/validation.py"], ["car/VALIDATION.md"],
-                  "V&V 문서"))
+    # validation.py 는 requirements.json -> VALIDATION.md 제너레이터다(경로 불변).
+    # --strict : 증거 포인터 파손·스키마 위반·검사 실패가 있으면 exit 1 -> 이 단계가
+    #            FAIL 로 뜨고 VALIDATION.md 가 매니페스트에 안 실린다(사이트가 스테일
+    #            표시). 즉 regen --strict 가 요구사항 게이트까지 함께 조인다.
+    # --reuse  : --fast 일 때만. 3D 기하 스위트(약 13분)·차량 리포트를 매번 다시 돌리면
+    #            'fast' 가 아니게 된다. 재사용분은 문서에 실행시각과 함께 '재사용'으로
+    #            표시되므로 조용히 넘어가지 않는다.
+    S.append(Step("validation",
+                  ["car/src/ev/validation.py"]
+                  + (["--strict"] if strict else []) + (["--reuse"] if fast else []),
+                  ["car/VALIDATION.md"], "요구사항 추적 매트릭스(V&V)"))
     S.append(Step("dimensions_sheet", ["car/src/ev/dimensions_sheet.py"],
                   ["car/outputs/dimensions_sheet.png"], "치수 포스터"))
     S.append(Step("renders_vehicle", ["car/src/ev/render_all.py"],
@@ -460,7 +469,7 @@ def main():
         render_component(a.render)
         return 0
 
-    steps = _steps(a.strict)
+    steps = _steps(a.strict, a.fast)
     if a.list:
         for s in steps:
             say("%-28s %-14s %s" % (s.name, s.desc, ", ".join(s.artifacts) or "-"))
