@@ -77,7 +77,11 @@ from ev.gears3d import valid_planetary
 # ---- 재료: PLA (레거시 기본 = 보수적 장기허용, 테스트 호환) ----
 PLA_SIGMA_BEND = 10.0
 PLA_TAU_SHEAR = 6.0
-KF = 1.7    # 응력집중·적용계수. X1 기어치 FEA로 검증: FEA/Lewis=1.71(vM)~2.06(주응력), 잘필렛뿌리 ~1.7 -> 1.5(낙관)→1.7(보수) 격상
+KF = 1.7    # 응력집중·적용계수(직선베벨·레거시 경로). 구 유성 sun z24 FEA: 풀필렛서 Kt 1.60~1.89.
+KF_EXT = 2.09  # 외접 스퍼/헤링본 메시 전용 (2026-07-31 fea_gear 스윕 실측):
+#   지배기어 z17 m8, 루트필렛 0.50m(채택·기하상한 0.58m)에서 Kt = 1.81(vM)~2.09(주응력).
+#   gear_face 루트가 트로코이드 아닌 반경직선 근사라 치근이 얇음 -> 실측 상한 2.09 채택.
+#   조건: 인쇄 루트필렛 >= 0.50*m (SPEC_SHEET 명기). 결과: 2단 m8.0->8.5, 1단 m6.0->6.5.
 KS = 1.5
 HERRINGBONE = 1.15
 ETA = 0.95
@@ -178,7 +182,7 @@ def traction_cap(m_total_kg=M_TOTAL_KG, mu=MU_TIRE, rear_frac=REAR_FRAC, wheel_d
 
 
 def mesh_module(T_ref_Nm, Z_ref, Z_crit, n_share, sigma=None,
-                module_policy="std", module_step=MODULE_STEP):
+                module_policy="std", module_step=MODULE_STEP, kf=None):
     """한 메시의 단일 공통 모듈. T_ref=구동기어 토크, Z_ref=그 잇수,
     Z_crit=최약(잇수최소) 기어, n_share=분담 접점 수.
     sigma=그 메시의 허용응력(헤링본이면 호출자가 x1.15 해서 넘긴다 - 여기서 곱하지 않는다).
@@ -186,17 +190,18 @@ def mesh_module(T_ref_Nm, Z_ref, Z_crit, n_share, sigma=None,
     sig = sigma or (PLA_SIGMA_BEND * HERRINGBONE)
     T = T_ref_Nm * 1000.0
     Yc = lewis_Y(Z_crit)
-    m = (2 * T * KF / (Z_ref * n_share * K_FACE * Yc * sig)) ** (1 / 3)
+    m = (2 * T * (kf or KF) / (Z_ref * n_share * K_FACE * Yc * sig)) ** (1 / 3)
     ms, over = round_module(m, module_policy, module_step)
     return m, ms, over
 
 
-def gear_stress(T_ref_Nm, Z_ref, Z_gear, m, n_share):
-    """주어진 모듈에서 특정 기어(Z_gear)의 실 이뿌리 응력 (Y 포함, S4 수정)."""
+def gear_stress(T_ref_Nm, Z_ref, Z_gear, m, n_share, kf=None):
+    """주어진 모듈에서 특정 기어(Z_gear)의 실 이뿌리 응력 (Y 포함, S4 수정).
+    kf: 치형별 응력집중(외접 스퍼/헤링본=KF_EXT 실측 2.09, 직선베벨/레거시=KF 1.7)."""
     T = T_ref_Nm * 1000.0
     Ft = 2 * T / (m * Z_ref) / n_share
     b = K_FACE * m
-    return Ft * KF / (b * m * lewis_Y(Z_gear))
+    return Ft * (kf or KF) / (b * m * lewis_Y(Z_gear))
 
 
 def shaft_dia(T_Nm, sf=1.5, tau=None):
@@ -320,11 +325,11 @@ def spur_stages(T_wheel_total, teeth=SPUR_TEETH, sigma=None,
         zp, zg = teeth[k]
         i = zg / zp
         T_pin = T_out_stage / i                              # 접선력 공통 -> eta 미적용
-        m_raw, m, over = mesh_module(T_pin, zp, min(zp, zg), 1, sigma=sig,
+        m_raw, m, over = mesh_module(T_pin, zp, min(zp, zg), 1, sigma=sig, kf=KF_EXT,
                                      module_policy=module_policy,
                                      module_step=module_step)
-        s_p = gear_stress(T_pin, zp, zp, m, 1)
-        s_g = gear_stress(T_pin, zp, zg, m, 1)
+        s_p = gear_stress(T_pin, zp, zp, m, 1, kf=KF_EXT)
+        s_g = gear_stress(T_pin, zp, zg, m, 1, kf=KF_EXT)
         out.append(dict(
             z_pinion=zp, z_gear=zg, i=i, m=m, m_raw=m_raw, over=over,
             width=K_FACE * m, a=m * (zp + zg) / 2.0,

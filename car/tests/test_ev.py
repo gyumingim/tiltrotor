@@ -112,7 +112,7 @@ def test_module_policy():
     with contextlib.redirect_stdout(io.StringIO()):
         d = dl.design()
     m1, m2 = d["stages"][0]["m"], d["stages"][1]["m"]
-    chk((m1, m2) == (6.0, 8.0), f"확정 스퍼 모듈 1단 m6.0 / 2단 m8.0 (R2 i6.398 재산출) (m{m1} / m{m2})")
+    chk((m1, m2) == (6.5, 8.5), f"스퍼 모듈 1단 m6.5 / 2단 m8.5 (KF_EXT 2.09 실측 반영) (m{m1} / m{m2})")
     chk(d["m_diff"] == 6.5, f"확정 차동 모듈 m6.5 (m{d['m_diff']})")
     chk((d["m_diff"] * d["Z_side"], d["m_diff"] * d["Z_spider"]) == (156.0, 104.0),
         f"확정 차동 피치경 side D156 / spider D104 "
