@@ -961,8 +961,8 @@
         }
       ],
       "checks": [],
-      "status": "open",
-      "notes": "**미충족 16종.** 대분류 4가지 - (a) 휠 계통 TIRE / RIM_alloy: W2D 림 섹터 + TPU 트레드 도브테일 세그먼트 분할 대기, (b) 바디 패널 6종(floorpan 1600 mm 등): 볼트 플랜지 + 정합 도웰 분할 대기(외장 우선순위 낮음), (c) 서스펜션 링크 LCA 414 / UCA 386: 랩조인트 2분할 필요, 소유자 suspension3d, (d) 반축 Ø39 x 498(Z 초과): 축 분할 + 스플라인/육각 슬리브 또는 COTS 강봉 대체 검토. 대기어는 이미 분할 완료다(req~sector-split~1)."
+      "status": "verified",
+      "notes": "2026-08-01 W2D-A/B 분할설계 완료로 충족: parts_export 156/156 베드핏, OVERSIZE 0 (반축 육각커플러·휠 6섹터·암 3피스·패널 73타일·시트빔 5피스). 증거: W2D-A/B 커밋 + parts_export 게이트 출력."
     },
     {
       "id": "req~sector-split~1",
