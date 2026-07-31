@@ -185,7 +185,10 @@ except Exception:                                  # pragma: no cover
     _HAVE_DIST = False
 
 DENS = {"STEEL": 7.85e-3, "METAL": 7.85e-3, "AL": 2.70e-3, "PLA": 1.24e-3}
-NEW_LABELS = ("STEEL_tower_", "STEEL_brace_foot", "STEEL_saddle", "STEEL_seat_",
+# 2026-07-31 결정 1(전 PLA/TPU): 서스펜션 코너의 타워/발판/브레이스 라벨이
+# STEEL_ -> PLA_ 로 바뀌었다(suspension3d 소유). 프레임측(새들/시트/랙/팩)은
+# 그 파일들 소유라 강재 라벨 그대로다.
+NEW_LABELS = ("PLA_tower_", "PLA_brace_foot", "STEEL_saddle", "STEEL_seat_",
               "STEEL_rack_mount", "STEEL_pack_strap", "PLA_pack_cradle")
 
 
@@ -241,13 +244,13 @@ def verify_mounts(comp=None):
     print("B4 하중경로 폐합 검증 — 접촉거리(mm) / 접촉부 간섭부피(mm^3)")
     print("=" * 74)
     pairs = [
-        ("1 쇼크타워: 코일오버 톱햇 -> 타워 판재",     # 톱햇 = STEEL_mount 중 상단(z>400)
-         pick("front_axle", "STEEL_mount", ymin=0, zmin=400),
-         pick("front_axle", "STEEL_tower_plate", ymin=0)),
+        ("1 쇼크타워: 스트럿 톱햇 -> 타워 판재",       # 톱햇 = PLA_strut_hat (z>400)
+         pick("front_axle", "PLA_strut_hat", ymin=0, zmin=400),
+         pick("front_axle", "PLA_tower_plate", ymin=0)),
         ("1 쇼크타워: 타워 발판 -> 전축 크로스(AL4080)",
-         pick("front_axle", "STEEL_tower_foot", ymin=0), pick("chassis", "AL4080")),
+         pick("front_axle", "PLA_tower_foot", ymin=0), pick("chassis", "AL4080")),
         ("1 쇼크타워: 브레이스 발 -> 척추 새들",
-         pick("front_axle", "STEEL_brace_foot", ymin=0), pick("chassis", "STEEL_saddle")),
+         pick("front_axle", "PLA_brace_foot", ymin=0), pick("chassis", "STEEL_saddle")),
         ("1 쇼크타워: 새들 -> 척추(AL8080)",
          pick("chassis", "STEEL_saddle"), pick("chassis", "AL8080")),
         ("2 랙마운트: 랙 이어 -> 브래킷",
@@ -298,8 +301,8 @@ def verify_mounts(comp=None):
     print("-" * 74)
     hp = steer_hardpoints(+1, x_axle=1050.0, track_mm=1250.0, axle_z=AXLE_Z)
     ends = pick("steering", "METAL_rod_end_R")
-    tie = pick("front_axle", "STEEL_tie_rod")
-    arm = pick("front_axle", "STEEL_steer_arm")
+    tie = pick("front_axle", "PLA_tie_rod")
+    arm = pick("front_axle", "PLA_steer_arm")
     if ends:
         c = ends[0][1].bounding_box().center()
         d_close = math.dist((c.X, c.Y, c.Z), tuple(float(v) for v in hp["rod_end"]))
@@ -323,12 +326,13 @@ def verify_mounts(comp=None):
     for name, ga, gb in (
             ("타이로드 vs 전축크로스(AL4080)", tie, pick("chassis", "AL4080")),
             ("타이로드 vs 척추(AL8080)", tie, pick("chassis", "AL8080")),
-            ("타이로드 vs 하암(STEEL_LCA)", tie, pick("front_axle", "STEEL_LCA")),
+            ("타이로드 vs 하암(PLA_LCA)", tie, pick("front_axle", "PLA_LCA")),
             ("타이로드 vs 랙 브래킷/하우징", tie,
              pick("steering", "STEEL_rack_mount", "rack_housing", "boot")),
-            ("조향암 vs 상암(STEEL_UCA)", arm, pick("front_axle", "STEEL_UCA")),
-            ("조향암 vs 로터/캘리퍼", arm,
-             pick("front_axle", "STEEL_rotor", "caliper"))):
+            ("조향암 vs 상암(PLA_UCA)", arm, pick("front_axle", "PLA_UCA")),
+            # 마찰 브레이크(로터/캘리퍼) 삭제 -> 주차 드럼/밴드로 대체(결정 1)
+            ("조향암 vs 주차 드럼/밴드", arm,
+             pick("front_axle", "PLA_park_drum", "PLA_park_band"))):
         if not ga or not gb:
             print(f"  [!] {name}: 부재 없음 ({len(ga)}/{len(gb)})")
             fails.append(name + " (부재 없음)")
@@ -354,7 +358,8 @@ def verify_mounts(comp=None):
               if any(k in lbl for k in ("TIRE", "RIM", "halfshaft", "rotor", "spring",
                                         "damper", "LCA", "UCA", "hub", "spindle",
                                         "tie_rod", "caliper", "upright", "PLA_hub",
-                                        "PLA_spoke"))]
+                                        "PLA_spoke", "park_drum", "park_band",
+                                        "strut_"))]
     checked = worst = 0
     tot = 0.0
     for _s1, l1, a in new:

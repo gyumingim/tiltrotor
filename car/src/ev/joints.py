@@ -31,9 +31,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ev.frame3d import (AL_YIELD, AL_E, STEEL_YIELD, SLOT_LIP_T, SADDLE_TIE,
                         SPINE_HALF_W, saddle_stop_report, seat_mount_report)
-# J1/J2 신설 U스트랩/Y타이의 '치수'는 형상을 만드는 쪽이 유일 선언이다(E 지침).
+# J1/J2 신설 U스트랩/Y타이의 '치수'와 '재료 허용치'는 형상을 만드는 쪽이 유일 선언이다.
+# (2026-07-31 결정 1: 타워 발판/Y타이/키가 전부 강재 -> PLA 로 바뀌었다. 볼트/T너트만
+#  COTS 강재로 남고, 프레임은 여전히 AL 이므로 립/벽 용량식은 그대로다.)
 from ev.suspension3d import (strap_geom, FOOT_STRAP, YTIE, CROSS_SEC, SLOT_W,
-                             FILLET_R, SPINE_SLOT_CY, STEEL_E)
+                             FILLET_R, SPINE_SLOT_CY,
+                             PLA_BEND, PLA_SHEAR, PLA_COMP, PLA_E,
+                             DESIGN_MASS_KG, DYN)
 
 # ============================ LITERATURE 상수 ================================
 # 전부 문헌/벤더 라벨값. 실측·시험 데이터가 나오면 여기만 교체한다.
@@ -71,8 +75,18 @@ def cap_slot_bearing(n, lip=SLOT_LIP_T):
 
 
 def cap_plate_bearing(n, t, yld=STEEL_YIELD):
-    """강판 볼트공 베어링 [N]."""
+    """판 볼트공 베어링 [N]. yld 로 재료를 지정한다(PLA 판이면 PLA_COMP)."""
     return n * yld * BOLT_D * t
+
+
+def cap_pla_bearing(area):
+    """PLA 부재의 정적 면압(베어링) 용량 [N]."""
+    return area * PLA_COMP
+
+
+def cap_pla_shear(area):
+    """PLA 부재의 전단 용량 [N] (키 뿌리 등)."""
+    return area * PLA_SHEAR
 
 
 def cap_friction(n, preload=TNUT_PRELOAD, mu=MU):
@@ -108,13 +122,13 @@ def cap_key_bearing(L_key, lip=SLOT_LIP_T, yld=AL_YIELD):
     return L_key * lip * yld
 
 
-def cap_plate_bend_udl(width, t, span, yld=STEEL_YIELD):
+def cap_plate_bend_udl(width, t, span, yld=PLA_BEND):
     """등분포 단순지지 판(폭 width, 두께 t, 스팬 span) 굽힘 한계 총하중 [N].
     M=wL^2/8, Z=width t^2/6 -> F = 8 Z yld / span."""
     return 8.0 * (width * t ** 2 / 6.0) * yld / span
 
 
-def cap_tab_bend(L_key, t_key, arm, yld=STEEL_YIELD):
+def cap_tab_bend(L_key, t_key, arm, yld=PLA_BEND):
     """세운 키(탭)의 뿌리 굽힘 한계 하중 [N]. Z = L t^2/6, M = F x arm."""
     return (L_key * t_key ** 2 / 6.0) * yld / arm
 
@@ -134,12 +148,14 @@ def _tower_feet():
     from ev.suspension3d import tower_report
     tr = tower_report(side=+1)
     n = tr["nodes"]
-    out = []
+    out, unit = [], []
     for i in (0, 1, 2):
         e = (n["feet"][i] - n["p0"])
         e = e / np.linalg.norm(e)
         F = -tr["legs"][i]["N"] * e          # 부재가 '발'에 가하는 힘
         out.append((float(F[0]), float(F[1]), float(F[2]), tr["legs"][i]["N"]))
+        unit.append(tuple(float(v) for v in e))
+    tr = dict(tr, unit=unit)
     return out, tr
 
 
@@ -161,7 +177,13 @@ def build_joints():
     # 좌우 타워의 Y분력은 미러 대칭이라 합이 0 -> Y타이가 발A/발B 를 묶으면
     # 척추로 넘기는 '순 Y분력'은 두 발의 대수합만 남는다(측당).
     Fy_net = abs(fyA + fyB)
-    tab_arm = (sg["z_key_top"] - sg["z_bot"]) - yt["key_d"] / 2.0   # 키 탭 굽힘 팔
+    # 키 탭 굽힘 팔: 종전엔 Y타이 상면(z_bot)에서 척추 하면까지 가느다란 탭 하나로
+    # 세워 팔이 (z_key_top - z_bot) - key_d/2 = 22.5mm 였다. PLA 로는 이 모드가
+    # SF 0.33 로 파탄난다 -> suspension3d 가 척추 하면까지 PLA 페데스탈로 받치고
+    # 물림깊이만큼의 '짧은 키'만 남겼다. 따라서 팔 = key_d/2.
+    tab_arm = yt["key_d"] / 2.0
+    A_ped = yt["w"] * sg["ped_y"] - SLOT_W * yt["w"]     # 페데스탈 순접촉(슬롯홈 제외)
+    Z_ped = yt["w"] * sg["ped_y"] ** 2 / 6.0            # 페데스탈 뿌리 굽힘 단면계수
     y_feet = [float(f[1]) for f in tr["nodes"]["feet"]]             # 발 Y (실측 절점)
     span_ab = abs(y_feet[0] - y_feet[1])                            # 발A~발B Y타이 스팬
     I_tie = yt["w"] * yt["t"] ** 3 / 12.0                           # 타이 약축 관성
@@ -172,13 +194,15 @@ def build_joints():
     nb = 4                                    # 전/후면 웹의 T슬롯 볼트 4xM8(클램프)
     J.append(dict(
         id="J1", name="쇼크타워 발B -> 전축크로스 U스트랩",
-        note=("다리B 축력 %+.0fN(인장) -> 발 반력 (%.0f, %.0f, %.0f)N. 종전 C클램프는 "
-              "수직 인상 %.0fN 을 '전/후면 T슬롯 볼트 전단 = 립 베어링'으로 받아 SF 0.69 "
-              "였다. 신설 U스트랩은 상면 발판 -> 전/후면 웹 -> 크로스 '하면' 스트랩판"
-              "(%.0ft)으로 감싸 인상을 하면 면베어링으로 받고, 하판 상면의 전단 키가 "
-              "하면 슬롯(축 Y)에 물려 X분력 %.0fN 을 형상으로 정지시킨다. 볼트는 "
-              "클램프(위치유지)로 격하 -> 1차 하중경로에서 마찰/립 전단이 사라졌다."
-              % (NB, fxB, fyB, fzB, abs(fzB), sw["bot_t"], abs(fxB))),
+        note=("다리B 축력 %+.0fN(인장) -> 발 반력 (%.0f, %.0f, %.0f)N. U스트랩이 상면 "
+              "발판 -> 전/후면 웹 -> 크로스 '하면' 스트랩판(PLA %.0ft)으로 감싸 인상 "
+              "%.0fN 을 하면 면베어링으로 받고, 하판 상면의 전단 키가 하면 슬롯(축 Y)에 "
+              "물려 X분력 %.0fN 을 형상으로 정지시킨다. 볼트(COTS M8)는 클램프로 격하. "
+              "재료가 강재 -> PLA 로 바뀌면서 하판 두께 8 -> %.0f, 발판 Y폭 70 -> %.0f 로 "
+              "재유도했다(PLA 굽힘 %.1fMPa / 전단 %.1fMPa). 프레임측(AL 립·벽) 용량은 "
+              "불변이고, 150kg 재산정으로 수요만 2.2배 내려갔다."
+              % (NB, fxB, fyB, fzB, sw["bot_t"], abs(fzB), abs(fxB),
+                 sw["bot_t"], sw["pad_w"], PLA_BEND, PLA_SHEAR)),
         demand_txt="Z 인상 %.0f / X %.0f / Y %.0f N (합력 %.0f) - 하면접촉 %.0fx%.0f=%.0fmm2"
                    % (abs(fzB), abs(fxB), abs(fyB), FB, sg["brg_w"], sg["strap_w"], A_brg),
         modes=[
@@ -190,18 +214,26 @@ def build_joints():
              "%dx%.1fx%.0fmm 웹 크리플링" % (n_wall, WALL_T, sg["strap_w"])),
             ("Z 인상 -> 측벽 국부좌굴(판)", abs(fzB),
              cap_wall_buckle(n_wall, sg["strap_w"], ch), "직교", "항복이 선행"),
-            ("Z 인상 -> 스트랩 하판 굽힘(%.0ft)" % sw["bot_t"], abs(fzB),
+            ("Z 인상 -> PLA 하판 굽힘(%.0ft)" % sw["bot_t"], abs(fzB),
              cap_plate_bend_udl(sg["strap_w"], sw["bot_t"], cw), "-",
-             "스팬 %.0f 등분포" % cw),
-            ("Z 인상 -> 스트랩 웹 2장 인장(%.0ft)" % sw["fl_t"], abs(fzB),
-             2 * sw["fl_t"] * sg["strap_w"] * STEEL_YIELD, "-", ""),
+             "스팬 %.0f 등분포, PLA %.1fMPa" % (cw, PLA_BEND)),
+            ("Z 인상 -> PLA 웹 2장 인장(%.0ft)" % sw["fl_t"], abs(fzB),
+             2 * sw["fl_t"] * sg["strap_w"] * PLA_BEND, "-", ""),
             ("X -> 하면 슬롯 전단 키 립베어링", abs(fxB),
              cap_key_bearing(sg["strap_w"]), "직교",
-             "L%.0f x 립%.1f" % (sg["strap_w"], SLOT_LIP_T)),
+             "AL 립: L%.0f x %.1f" % (sg["strap_w"], SLOT_LIP_T)),
+            ("X -> PLA 키 면압(물림 %.0fmm)" % sw["key_d"], abs(fxB),
+             cap_pla_bearing(sg["strap_w"] * sw["key_d"]), "직교",
+             "PLA 측: L%.0f x %.0f" % (sg["strap_w"], sw["key_d"])),
+            ("X -> PLA 키 뿌리 전단(%.0f폭)" % sw["key_w"], abs(fxB),
+             cap_pla_shear(sg["strap_w"] * sw["key_w"]), "직교",
+             "PLA 전단 %.1fMPa" % PLA_SHEAR),
             ("X -> 웹 면베어링 -> 상하벽 압축", abs(fxB),
              cap_wall_comp(n_wall, sg["strap_w"]), "직교",
-             "면압 %.1fMPa (%.0fx%.0f)" % (abs(fxB) / A_face, sg["face_h"],
+             "면압 %.2fMPa (%.0fx%.0f)" % (abs(fxB) / A_face, sg["face_h"],
                                           sg["strap_w"])),
+            ("X -> PLA 웹 면베어링", abs(fxB), cap_pla_bearing(A_face), "직교",
+             "병렬 - 키와 함께 X를 받는다"),
             ("Y -> Y타이 랩 볼트 %dxM8 전단" % yt["n_bolt_foot"], abs(fyB),
              cap_bolt_shear(yt["n_bolt_foot"]), "-", "강-강, 경로는 J2"),
             ("볼트 전단 %dxM8(합력)" % nb, FB, cap_bolt_shear(nb), "-", "클램프 여유"),
@@ -217,32 +249,47 @@ def build_joints():
     J.append(dict(
         id="J2", name="쇼크타워 발A -> 전축크로스 U스트랩 + Y타이",
         note=("다리A %+.0fN(압축). 수직분력은 발판이 크로스 상면을 직접 누른다(무해). "
-              "문제였던 Y분력 %+.0fN 은 크로스 T슬롯(축 Y)과 평행이라 마찰뿐이었다"
-              "(SF 0.78). 신설 Y타이가 같은 측 발A(%+.0fN)/발B(%+.0fN)를 묶어 순분력 "
-              "%.0fN 만 남기고, 그것을 '척추 하면 T슬롯(축 X = Y하중과 직교)'의 전단 "
-              "키로 넘긴다. 좌우 타워의 Y는 미러 대칭이므로 척추 안에서 자기평형"
-              "(좌우 키가 y=+-%.0f 홈의 반대쪽 벽을 민다). 새들 타이(J3)와 동일 처방."
-              % (NA, fyA, fyA, fyB, Fy_net, SPINE_SLOT_CY)),
+              "문제였던 Y분력 %+.0fN 은 크로스 T슬롯(축 Y)과 평행이라 마찰뿐이었다. "
+              "Y타이가 같은 측 발A(%+.0fN)/발B(%+.0fN)를 묶어 순분력 %.0fN 만 남기고, "
+              "그것을 '척추 하면 T슬롯(축 X = Y하중과 직교)'의 전단 키로 넘긴다. "
+              "좌우 타워의 Y는 미러 대칭이므로 척추 안에서 자기평형(좌우 키가 y=+-%.0f "
+              "홈의 반대쪽 벽을 민다). PLA 전환의 핵심 변경 2건: (a) 바 두께 8 -> %.0f "
+              "(PLA E=%.0fMPa 라 압축 좌굴이 지배 - 강재 E의 1/64), (b) 키를 척추 "
+              "하면까지 세우던 얇은 탭(팔 22.5mm, PLA SF 0.33) 폐기 -> %.0fx%.0f "
+              "PLA 페데스탈이 척추 하면을 직접 받치고 키는 물림깊이만 남긴다(팔 %.1fmm)."
+              % (NA, fyA, fyA, fyB, Fy_net, SPINE_SLOT_CY, yt["t"], PLA_E,
+                 yt["w"], sg["ped_y"], tab_arm)),
         demand_txt="Fz %+.0f / Fy %+.0f / Fx %+.0f N -> Y타이 순분력 %.0f N" % (
             fzA, fyA, fxA, Fy_net),
+        fyA=fyA, fyB=fyB, Fy_net=Fy_net,
         modes=[
             ("수직압축 -> 상면 순접촉 면베어링", abs(fzA), cap_face_bearing(A_brg),
              "직교", "%.0fx%.0f AL 상면" % (sg["brg_w"], sg["strap_w"])),
             ("수직압축 -> AL 측벽 %d장 국부압축" % n_wall, abs(fzA),
              cap_wall_comp(n_wall, sg["strap_w"]), "직교", ""),
-            ("Y -> Y타이 바 인장(%.0fx%.0f)" % (yt["w"], yt["t"]), abs(fyA),
-             yt["w"] * yt["t"] * STEEL_YIELD, "-", "강재"),
+            ("Y -> PLA Y타이 바 인장(%.0fx%.0f)" % (yt["w"], yt["t"]), abs(fyA),
+             yt["w"] * yt["t"] * PLA_BEND, "-", "PLA %.1fMPa" % PLA_BEND),
             ("Y -> 타이-발판 랩 볼트 %dxM8 전단" % yt["n_bolt_foot"], abs(fyA),
-             cap_bolt_shear(yt["n_bolt_foot"]), "-", "강-강"),
-            ("Y 역방향 압축시 타이 좌굴", abs(fyA),
-             math.pi ** 2 * STEEL_E * I_tie / span_ab ** 2, "-",
-             "오일러 양단핀, 스팬 %.0f(발A~발B)" % span_ab),
+             cap_bolt_shear(yt["n_bolt_foot"]), "-", "COTS 강 볼트"),
+            ("Y -> PLA 발판 볼트공 베어링(%.0ft)" % sw["bot_t"], abs(fyA),
+             cap_plate_bearing(yt["n_bolt_foot"], sw["bot_t"], PLA_COMP), "-",
+             "PLA 측이 지배"),
+            ("Y 역방향 압축시 타이 좌굴(PLA)", abs(fyA),
+             math.pi ** 2 * PLA_E * I_tie / span_ab ** 2, "-",
+             "오일러 양단핀, E %.0f, 스팬 %.0f(발A~발B)" % (PLA_E, span_ab)),
             ("Y순 -> 척추 하면 슬롯 전단 키 립베어링", Fy_net,
              cap_key_bearing(sg["key_len"]), "직교",
-             "L%.0f x 립%.1f (홈 축 X)" % (sg["key_len"], SLOT_LIP_T)),
-            ("Y순 -> 키 탭 뿌리 굽힘(강재)", Fy_net,
+             "AL 립: L%.0f x %.1f (홈 축 X)" % (sg["key_len"], SLOT_LIP_T)),
+            ("Y순 -> PLA 키 면압(물림 %.0f)" % yt["key_d"], Fy_net,
+             cap_pla_bearing(sg["key_len"] * yt["key_d"]), "직교", "PLA 측"),
+            ("Y순 -> 키 탭 뿌리 굽힘(PLA)", Fy_net,
              cap_tab_bend(sg["key_len"], yt["key_w"], tab_arm), "-",
-             "탭 팔 %.1fmm" % tab_arm),
+             "탭 팔 %.1fmm (페데스탈이 받쳐 팔이 짧다)" % tab_arm),
+            ("Y순 -> PLA 페데스탈 뿌리 굽힘", Fy_net,
+             PLA_BEND * Z_ped / sg["ped_h"], "-",
+             "%.0fx%.0f, 높이 %.0f" % (yt["w"], sg["ped_y"], sg["ped_h"])),
+            ("수직압축 -> 페데스탈 순접촉 면압", abs(fzA), cap_pla_bearing(A_ped),
+             "직교", "%.0f mm2 (척추 하면)" % A_ped),
             ("Y순 -> 척추 하면 벽 슬롯벽~코너 압축", Fy_net,
              cap_wall_comp(1, sg["key_len"]), "직교",
              "%.1fmm 벽, 스팬 %.0f" % (WALL_T, SPINE_HALF_W - SPINE_SLOT_CY
@@ -255,8 +302,11 @@ def build_joints():
              "설계결함 확인 -> Y타이로 대체"),
         ]))
 
-    # ---- J3: 새들 X 정지구조 (frame3d.saddle_tie - 본 세션 신설) -------------
-    st = saddle_stop_report()
+    # ---- J3: 새들 X 정지구조 (frame3d.saddle_tie) ----------------------------
+    # frame3d.saddle_stop_report 의 기본 인자(F_brace=5838, e_brace=...)는 337kg
+    # 시절 하드코딩값이다. 수요는 부재 리포트가 단일 진실원천이어야 하므로 여기서
+    # tower_report 실측(다리C 축력 + 방향 단위벡터)을 그대로 넘긴다.
+    st = saddle_stop_report(F_brace=abs(NC), e_brace=tr["unit"][2])
     t = SADDLE_TIE
     Fx = st["Fx"]
     J.append(dict(
@@ -356,23 +406,56 @@ HANDOFF = {
 }
 
 # 지배모드가 SF>=2 라도 반드시 남겨야 하는 가정/한계(정직한 천장). 통과해도 출력한다.
-CAVEATS = (
-    ("J1", "수직 인상의 '실제' 지배는 AL 측벽 국부압축(웹 크리플링)이다. 같은 하중을 "
-           "'하면 2mm 벽에 균일압력'으로 이상화하면 SF 0.72 로 떨어진다(위 참고행). "
-           "차이는 접촉압 재분배 여부다: 하판 8t 강판의 굽힘강성은 AL 2mm 벽의 "
-           "~195배(E비 3.0 x 두께비^3 64)라 압력이 코너/슬롯벽 지지선으로 몰린다 "
-           "-> 벽 압축이 1차 경로. 따라서 (a) 하판 8t 는 이 가정의 전제조건이다"
-           "(6t 로 낮추면 재검토), (b) 이 한 항목만은 FEA 또는 벤더 립/면압 시험치로 "
-           "확정할 것을 권고한다. 균일압력 이상화로도 SF2 를 만들려면 스트랩 폭이 "
-           "292mm 필요한데 하암 부싱(y 105~135)이 막는다 = 기하가 닫아준 문제 아님."),
-    ("J1", "X 지배모드(하면 슬롯 전단 키 립베어링 SF 2.86)는 립 두께 2.0mm 보수값에 "
-           "정비례한다. 벤더 단면도 실측 립이 2.5mm 면 SF 3.6 -> 상수만 교체하면 된다."),
-    ("J2", "Y 경로의 최종 반력점은 척추다. 좌우 동상 하중이면 좌우 키가 서로 상쇄해 "
-           "척추 순하중 0 이지만, 편측 범프(한쪽 타워만 가력)에서는 척추가 1088N 을 "
-           "횡으로 받는다. 가력점이 전축 크로스 접합부에서 40mm 뒤라 팔이 짧아 "
-           "국부적으로 무해(M~0.05kNm)하나, frame3d.strength_report 에 이 횡하중 "
-           "항목은 아직 없다(추가 권고)."),
-)
+# 전 PLA 전환으로 숫자가 전부 바뀌었으므로 상수 텍스트가 아니라 '그때그때 계산'한다
+# (선언-구현 간극 금지: 캐비어트에 낡은 숫자를 남기지 않는다).
+def _sf_of(j, key):
+    for name, dem, cap, axis, note in j["modes"]:
+        if key in name:
+            return cap / dem if dem > 0 else float("inf")
+    return float("nan")
+
+
+def build_caveats(J):
+    sw, yt = FOOT_STRAP, YTIE
+    sg = strap_geom()
+    j1, j2 = J[0], J[1]
+    # 하판(PLA bot_t)의 굽힘강성 / AL 외벽(2mm)의 굽힘강성 비 = (E비)x(두께비^3)
+    stiff = (PLA_E / AL_E) * (sw["bot_t"] / WALL_T) ** 3
+    sf_udl = _sf_of(j1, "균일압력")
+    sf_wall = _sf_of(j1, "AL 측벽")
+    sf_key = _sf_of(j1, "PLA 키 뿌리")
+    sf_lip = _sf_of(j1, "하면 슬롯 전단 키 립")
+    fyA, fyB, fy_net = j2["fyA"], j2["fyB"], j2["Fy_net"]
+    # 조립공차로 한쪽 발만 먼저 물면 상쇄가 없다 -> 최악 수요 = |fyA|
+    sf_key_worst = cap_pla_bearing(sg["key_len"] * yt["key_d"]) / max(abs(fyA), 1.0)
+    sf_ped_worst = (PLA_BEND * (yt["w"] * sg["ped_y"] ** 2 / 6.0) / sg["ped_h"]) \
+        / max(abs(fyA), 1.0)
+    return (
+        ("J1", "수직 인상의 '실제' 지배는 AL 측벽 국부압축(웹 크리플링, SF %.2f)이다. "
+               "같은 하중을 '하면 2mm 벽에 균일압력'으로 이상화하면 SF %.2f 로 떨어진다"
+               "(위 참고행). 차이는 접촉압 재분배 여부인데, 하판을 강재 8t -> PLA %.0ft "
+               "로 바꾼 지금 하판/AL외벽 굽힘강성비는 %.0f배다(강재 8t 때는 195배). "
+               "즉 재분배 가정은 여전히 성립하지만 여유는 4배 줄었다 - 하판 두께를 "
+               "낮추면 이 가정부터 재검토할 것. 다만 150kg 재산정으로 수요가 2.2배 "
+               "내려가 균일압력 이상화로도 SF %.2f 가 나온다(종전엔 0.72 였다). "
+               "즉 이 항목은 '가정에 기대지 않고도' 닫혔다."
+               % (sf_wall, sf_udl, sw["bot_t"], stiff, sf_udl)),
+        ("J1", "X 경로는 이제 PLA 측이 지배한다(키 뿌리 전단 SF %.2f < AL 립 베어링 "
+               "SF %.2f). PLA 전단 %.1fMPa 는 '연속하중 크리프 허용'을 2g 동하중에 "
+               "그대로 건 값이라 이중 보수적이지만, 층간 접착이 약한 방향으로 프린트되면 "
+               "실측이 이보다 낮을 수 있다 - 키는 반드시 전단면이 적층면과 직교하도록 "
+               "(즉 발판을 눕혀서) 프린트할 것. 이건 도면 주기사항이지 해석값이 아니다."
+               % (sf_key, sf_lip, PLA_SHEAR)),
+        ("J2", "Y 경로의 최종 반력점은 척추다. 발A/발B 의 Y분력이 %+.0fN / %+.0fN 로 "
+               "거의 상쇄돼 측당 순분력은 %.0fN 뿐이다(Y타이가 의도한 결과이고, 좌우 "
+               "타워끼리도 미러 대칭이라 척추 안에서 다시 자기평형이다). 다만 이 상쇄는 "
+               "'두 발이 같은 강성으로 동시에 물려 있을 때'의 값이다. 조립 공차로 한쪽만 "
+               "먼저 물면 척추 키가 최대 %.0fN 을 받는다 - 그 최악에서도 PLA 키 면압 "
+               "SF %.1f / 페데스탈 뿌리굽힘 SF %.1f 이므로 안전측이다. 이 '최악 가정'을 "
+               "표의 지배모드로 올리지 않은 이유는 수요 출처(tower_report)가 양발 동시 "
+               "물림을 전제하기 때문이며, 그 전제를 여기 명시해 둔다."
+               % (fyA, fyB, fy_net, abs(fyA), sf_key_worst, sf_ped_worst)),
+    )
 
 
 def report():
@@ -389,8 +472,12 @@ def report():
           % (MU, TNUT_PULLOUT))
     print("  AL      : 6063-T5 항복 %.0fMPa  T슬롯 립 %.1fmm  외벽 %.1fmm"
           % (AL_YIELD, SLOT_LIP_T, WALL_T))
-    print("  강재    : S275/SS400 항복 %.0fMPa      요구 SF >= %.1f"
-          % (STEEL_YIELD, SF_MIN))
+    print("  강재    : S275/SS400 항복 %.0fMPa (COTS 볼트/T너트/새들·시트 프레임 부재)"
+          % STEEL_YIELD)
+    print("  PLA     : 굽힘/인장 %.1f  전단 %.1f  면압 %.1f MPa  E %.0fMPa "
+          "(타워 발판·Y타이·키 - 결정 1)" % (PLA_BEND, PLA_SHEAR, PLA_COMP, PLA_E))
+    print("  하중기준: 설계질량 %.0fkg x %.1fg (종전 337kg) 요구 SF >= %.1f"
+          % (DESIGN_MASS_KG, DYN, SF_MIN))
     print("  전부 문헌/벤더 라벨값. 실측 시험치가 나오면 상수만 교체한다.")
 
     findings, summary = [], []
@@ -450,9 +537,10 @@ def report():
                 print("      handoff: %s" % HANDOFF[jid])
     else:
         print("전 조인트 SF >= %.1f, 마찰 지배 없음" % SF_MIN)
-    if CAVEATS:
+    cav = build_caveats(J)
+    if cav:
         print("가정·한계(통과했어도 남긴다 - 정직한 천장):")
-        for jid, txt in CAVEATS:
+        for jid, txt in cav:
             print("  [~] %s %s" % (jid, txt))
     print(line)
     j1, j2, j3 = summary[0][3], summary[1][3], summary[2][3]
