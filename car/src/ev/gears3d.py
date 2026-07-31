@@ -73,12 +73,17 @@ def _inv_ang(rb, r):
     return t - math.atan(t)
 
 
-def gear_face(m, z, samples=6, shift=0.0, root=True):
+def gear_face(m, z, samples=6, shift=0.0, root=True, backlash=0.0):
     """외부 인볼류트 스퍼기어 2D 페이스.
 
     shift : 전위계수 x (반경방향 x*m). 팁 ra=rp+m(1+x), 인볼류트 시작 rb+max(x,0)*m,
             피치원 치폭 +2*x*m*tan(PA) (반각 += x*m*tan(PA)/rp).
             잇수<17(유성 9T 등)은 언더컷 -> 양의 전위 권장(x=+0.3~0.5).
+    backlash : **이 기어 자신의** 피치원 치두께 감소량 [mm] (반각 -= (backlash/2)/rp).
+            치두께 = 2*half*rp 이므로 호 감소량 = backlash 그대로.
+            맞물리는 한 쌍의 총 원주백래시 j 를 원하면 **양쪽에 j/2 씩** 넘긴다
+            (백래시 = 두 기어 치두께 감소량의 합. FDM 공차 흡수용, 결정6).
+            0.0(기본) = 구거동 유지 -> 기존 유성 API 무영향.
     root  : True(기본) = 이빨 사이를 표준 뿌리원 rf=rp-1.25m(+x*m)까지 파낸다.
             rf<rb 구간은 인볼류트가 없으므로 기초원에서의 각을 유지한 반경방향 연장
             (= 인볼류트의 t=0 접선방향, 트로코이드 필렛 없는 샤프 루트 근사).
@@ -92,8 +97,8 @@ def gear_face(m, z, samples=6, shift=0.0, root=True):
     ra = rp + m * (1.0 + shift)
     r0 = rb + max(shift, 0.0) * m
     rf = rp - 1.25 * m + shift * m
-    half = math.pi / (2 * z) + shift * m * math.tan(PA) / rp
-    if shift != 0.0:                      # 전위 과다 시 팁 첨예화(자기교차) 방지
+    half = math.pi / (2 * z) + shift * m * math.tan(PA) / rp - (backlash / 2.0) / rp
+    if shift != 0.0 or backlash != 0.0:   # 전위/백래시 과다 시 팁 첨예화(자기교차) 방지
         eps = 0.02 * math.pi / (2 * z)
         inv_p = _inv_ang(rb, rp)
         while ra > r0 + 1e-6 and half - (_inv_ang(rb, ra) - inv_p) < eps:
@@ -126,15 +131,16 @@ def gear_face(m, z, samples=6, shift=0.0, root=True):
     return bd.make_face(bd.Polyline(*pts, close=True))
 
 
-def spur_gear(m, z, width, bore=0.0, shift=0.0):
+def spur_gear(m, z, width, bore=0.0, shift=0.0, backlash=0.0):
     # z-중심 정렬(-w/2..w/2)로 모든 부품 정렬
-    g = bd.Pos(0, 0, -width / 2) * bd.extrude(gear_face(m, z, shift=shift), width)
+    g = bd.Pos(0, 0, -width / 2) * bd.extrude(
+        gear_face(m, z, shift=shift, backlash=backlash), width)
     if bore > 0:
         g -= bd.Cylinder(bore / 2, width * 1.2)
     return g
 
 
-def herringbone_gear(m, z, width, beta_deg=20.0, bore=0.0, shift=0.0):
+def herringbone_gear(m, z, width, beta_deg=20.0, bore=0.0, shift=0.0, backlash=0.0):
     """V자 이중헬리컬(헤링본): 양끝 +phi 비틀림, 중앙 0 -> 로프트. 축추력 상쇄·자기정렬.
     beta_deg 부호 = 헬릭스 hand. **맞물림 규칙(B2, 2026-07-30 수치확인):**
       외접-외접(sun-planet)은 hand 가 반대여야 한다 -> sun 은 -beta, planet 은 +beta.
@@ -145,16 +151,72 @@ def herringbone_gear(m, z, width, beta_deg=20.0, bore=0.0, shift=0.0):
     rp = m * z / 2
     phi = math.degrees((width / 2) * math.tan(math.radians(beta_deg)) / rp)
     try:
-        f_end = bd.Rot(0, 0, phi) * gear_face(m, z, shift=shift)
+        f_end = bd.Rot(0, 0, phi) * gear_face(m, z, shift=shift, backlash=backlash)
         s_bot = bd.Pos(0, 0, -width / 2) * f_end
-        s_mid = gear_face(m, z, shift=shift)
+        s_mid = gear_face(m, z, shift=shift, backlash=backlash)
         s_top = bd.Pos(0, 0, width / 2) * f_end
         g = bd.loft([s_bot, s_mid, s_top])
         if bore > 0:
             g -= bd.Cylinder(bore / 2, width * 1.5)
         return g
     except Exception:
-        return spur_gear(m, z, width, bore, shift=shift)
+        return spur_gear(m, z, width, bore, shift=shift, backlash=backlash)
+
+
+# ===================== 스퍼(평행축) 외접쌍 — W2B 추가 (유성 API 무영향) ==============
+
+def spur_pair_phase(z_gear):
+    """피니언 tooth0 이 +X(중심선상)일 때, 중심거리 a 만큼 +X 에 놓인 기어의 위상[deg].
+
+    외접쌍은 중심선에서 한쪽 '이빨'과 다른 쪽 '이빨공간'이 만나야 한다.
+    gear_face 는 tooth k 의 중심을 k*(360/z) 에 둔다 -> 이빨공간 중심은 (k+0.5)*(360/z).
+    기어 로컬 180deg(= 피니언을 바라보는 방향)에 공간중심이 오려면 (k+0.5)=z/2,
+    즉 **z 가 홀수면 무회전으로 자동 만족**, 짝수면 반피치(180/z) 돌린다.
+    (17/43 은 둘 다 홀수 -> 위상 0. 그래도 일반해로 둔다.)
+    """
+    return 0.0 if z_gear % 2 == 1 else 180.0 / z_gear
+
+
+def spur_pair(m, zp, zg, width, backlash=0.0, herringbone=True, beta_deg=20.0,
+              bore_p=0.0, bore_g=0.0, shift=0.0):
+    """외접 스퍼/헤링본 한 쌍을 '실제 맞물림 배치'로 만든다. 피니언 원점, 기어 (a,0,0).
+
+    backlash : 이 메시의 **총** 원주백래시[mm]. 양 기어에 j/2 씩 치두께로 반영(baked-in).
+    herringbone : True 면 **외접쌍이므로 hand 를 반대로** 준다(피니언 -beta / 기어 +beta).
+        (같은 hand 로 만들면 끝면에서 서로 반대방향으로 비틀려 실제로는 물리지 않는다 —
+         유성 sun/planet 에서 이미 수치로 확인된 규칙 B2 와 같은 규칙.)
+    반환 (pinion_solid, gear_solid, a). a = m(zp+zg)/2.
+    """
+    a = m * (zp + zg) / 2.0
+    jb = backlash / 2.0
+
+    def mk(z, bore, hand):
+        if herringbone:
+            return herringbone_gear(m, z, width, beta_deg=hand * beta_deg,
+                                    bore=bore, shift=shift, backlash=jb)
+        return spur_gear(m, z, width, bore=bore, shift=shift, backlash=jb)
+
+    pin = mk(zp, bore_p, -1.0)
+    gr = bd.Pos(a, 0, 0) * (bd.Rot(0, 0, spur_pair_phase(zg)) * mk(zg, bore_g, +1.0))
+    return pin, gr, a
+
+
+def spur_mesh_check(m, zp, zg, width, backlash=0.0, herringbone=True, beta_deg=20.0):
+    """스퍼 외접쌍 맞물림을 '숫자'로 확인 (사진 금지).
+    간섭부피 ~0 = 백래시 클리어런스로 실제로 물린다. 0 이면 접촉선만 스치는 정상."""
+    import time
+    t0 = time.time()
+    pin, gr, a = spur_pair(m, zp, zg, width, backlash=backlash,
+                           herringbone=herringbone, beta_deg=beta_deg)
+    inter = (pin & gr).volume
+    ra_p = m * (zp / 2 + 1.0)
+    rf_g = m * zg / 2 - 1.25 * m
+    return dict(m=m, zp=zp, zg=zg, width=width, a=a, hb=herringbone,
+                backlash=backlash, build_s=round(time.time() - t0, 2),
+                interference_mm3=round(inter, 4),
+                pinion_vol=round(pin.volume, 1), gear_vol=round(gr.volume, 1),
+                # 팁-뿌리 여유(반경): 표준치형이면 0.25m
+                tip_root_clear_mm=round(a - ra_p - rf_g, 4))
 
 
 def ring_space_face(m, z, backlash=0.15, samples=8, relief=0.0, r_lo=None, r_hi=None,
