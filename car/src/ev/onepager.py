@@ -8,13 +8,31 @@
   - car/SPEC_SHEET.md                                    (전 치수 표)
   - car/tests/test_ev.py                                 (불변식 검증 PASS/FAIL)
 PNG는 base64로 인라인(외부 의존 0). CSS 인라인, 폰트/CDN/JS 라이브러리 0.
+
+★ 신선도 강제(스테일 이미지 원천 차단)
+--------------------------------------
+예전엔 `figure()` 가 "파일이 존재하면 싣는다"였다. 그래서 3일 전 설계로 찍힌
+렌더가 새 수치 옆에 조용히 실려 나갔다(사용자 지적: "사진 다 최신임? 심각한데").
+
+이제 모든 그림은 **car/outputs/manifest.json(regen.py 생성)** 을 통과해야 한다:
+  1) 매니페스트에 등록돼 있어야 하고,
+  2) 지금 디스크의 sha256 이 매니페스트 값과 일치해야 한다.
+둘 중 하나라도 어긋나면 그림을 **싣지 않고** 그 자리에 "재생성 필요(스테일 제외됨)"
+를 표시한다. `--strict` 를 주면 실어 나르는 대신 그 자리에서 실패한다.
+캡션에는 매니페스트의 생성 시각을 "생성 YYYY-MM-DD" 로 박는다.
+
+    python car/src/ev/regen.py          # 정상 경로(전부 재생성 -> 매니페스트 -> 이 파일)
+    python car/src/ev/onepager.py --strict
 """
 from __future__ import annotations
-import base64, io, os, re, sys, html, contextlib, subprocess
+import base64, io, os, re, sys, html, contextlib, subprocess, hashlib, json
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 OUT = os.path.join(ROOT, "car", "outputs")
+MANIFEST = os.path.join(OUT, "manifest.json")
 sys.path.insert(0, os.path.join(ROOT, "car", "src"))
+
+STRICT = False          # --strict: 스테일 발견 시 그림 제외 대신 하드 실패
 
 
 # ---------------------------------------------------------------- 데이터 수집
@@ -40,23 +58,121 @@ def pull(text, pat, default="", grp=1):
     return m.group(grp) if m else default
 
 
+# ------------------------------------------------- 신선도 게이트(매니페스트 검사)
+class Freshness:
+    """regen.py 매니페스트를 들고 그림 하나하나를 통과/차단시키는 문지기."""
+
+    def __init__(self, path=MANIFEST):
+        self.path = path
+        self.arts = {}
+        self.run = {}
+        self.loaded = False
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            self.arts = d.get("artifacts", {}) or {}
+            self.run = d.get("run", {}) or {}
+            self.loaded = True
+        except Exception as e:
+            self.error = "%s: %s" % (type(e).__name__, e)
+        self.fresh, self.stale = [], []          # (파일명) / (파일명, 사유)
+
+    def check(self, fn):
+        """car/outputs/<fn> 신선도. -> (ok, reason, date_str)."""
+        return self.check_rel("car/outputs/" + fn)
+
+    def check_rel(self, key):
+        """ROOT 상대경로의 신선도. 이미지뿐 아니라 SPEC_SHEET.md 같은 문서에도 쓴다
+        — 옛 감속기 수치가 적힌 마크다운을 싣는 것도 스테일 이미지와 같은 사고다."""
+        p = os.path.join(ROOT, key)
+        if not self.loaded:
+            return False, "매니페스트 없음 — regen.py 미실행", ""
+        e = self.arts.get(key)
+        if e is None:
+            if os.path.exists(p):
+                return False, "매니페스트 미등록 — 파이프라인 밖에서 만들어진 산출물", ""
+            return False, "파일 없음", ""
+        if not os.path.exists(p):
+            return False, "매니페스트엔 있으나 파일이 사라짐", ""
+        h = hashlib.sha256(open(p, "rb").read()).hexdigest()
+        date = (e.get("generated_at") or "")[:10]
+        if h != e.get("sha256"):
+            return False, "해시 불일치 — 매니페스트 기록 후 파일이 바뀜(스테일)", date
+        return True, ("재사용(--fast)" if e.get("reused") else ""), date
+
+
+FRESH = Freshness()
+
+
 # ---------------------------------------------------------------- 이미지 임베드
 def has_img(fn):
-    return os.path.exists(os.path.join(OUT, fn))
+    ok, _r, _d = FRESH.check(fn)
+    return ok
 
 
-def figure(fn, caption, tag=""):
-    """존재하는 PNG만 <figure>로 임베드. 없으면 빈 문자열."""
-    p = os.path.join(OUT, fn)
-    if not os.path.exists(p):
+def stale_notice(items):
+    """제외된 그림들을 섹션 안에 '보이게' 남긴다 — 조용한 누락도 금지."""
+    if not items:
         return ""
+    lis = "".join(f"<li><code>{html.escape(n)}</code> — {html.escape(r)}</li>"
+                  for n, r in items)
+    return ('<div class="stale-note"><b>재생성 필요(스테일 제외됨)</b>'
+            f'<ul>{lis}</ul>'
+            '<span>복구: <code>python car/src/ev/regen.py</code></span></div>')
+
+
+def doc_notice(*rels):
+    """문서(마크다운) 신선도 고지. 그림과 달리 본문은 싣되, 스테일이면 경고를 단다.
+
+    (마크다운은 통째로 빼면 페이지가 텅 비므로 '숨기기'가 아니라 '표시'가 맞다.
+     하지만 조용히 넘어가지는 않는다 — 그게 이번 사고의 본질이었다.)"""
+    bad = []
+    for r in rels:
+        ok, reason, date = FRESH.check_rel(r)
+        if not ok:
+            bad.append((os.path.basename(r), reason))
+        elif (FRESH.arts.get(r) or {}).get("reused"):
+            # --skip / --fast 로 '재사용' 처리된 문서 = 이번 실행에서 재생성되지 않음.
+            # 해시는 맞지만 내용이 현재 설계와 같다는 보장은 없다 -> 반드시 고지한다.
+            # (이걸 빼면 --skip 한 번으로 스테일 문서가 조용히 합법화된다.)
+            bad.append((os.path.basename(r),
+                        f"이번 재생성에서 갱신되지 않음(재사용, 생성 {date})"))
+    if not bad:
+        return ""
+    lis = "".join(f"<li><code>{html.escape(n)}</code> — {html.escape(rs)}</li>"
+                  for n, rs in bad)
+    return ('<div class="stale-note"><b>이 섹션의 원본 문서가 최신이 아니다</b>'
+            f'<ul>{lis}</ul>'
+            '<span>아래 내용은 지난 재생성 결과다. 복구: '
+            '<code>python car/src/ev/regen.py</code></span></div>')
+
+
+def figure(fn, caption, tag="", bucket=None):
+    """매니페스트 신선도를 통과한 PNG만 <figure>로 임베드.
+
+    실패하면 빈 문자열을 돌려주고 사유를 bucket(list) 에 적재한다 — 호출부가
+    그 섹션에 stale_notice() 로 붙인다. STRICT 면 여기서 바로 죽는다."""
+    ok, reason, date = FRESH.check(fn)
+    if not ok:
+        if fn not in [n for n, _ in FRESH.stale]:      # 같은 파일 중복집계 방지
+            FRESH.stale.append((fn, reason))
+        if STRICT:
+            raise SystemExit("[strict] 스테일 이미지: %s — %s" % (fn, reason))
+        if bucket is not None:
+            bucket.append((fn, reason))
+        return ""
+    if fn not in FRESH.fresh:
+        FRESH.fresh.append(fn)
+    p = os.path.join(OUT, fn)
     tag_html = f'<span class="fig-tag">{tag}</span>' if tag else ""
+    stamp = f'<span class="fig-date">생성 {html.escape(date)}</span>' if date else ""
+    note = f' <span class="fig-reuse">· {html.escape(reason)}</span>' if reason else ""
     return (
         f'<figure class="fig">'
         f'<div class="fig-media">{tag_html}'
         f'<img loading="lazy" alt="{html.escape(caption)}" '
         f'src="data:image/png;base64,{b64(p)}"></div>'
-        f'<figcaption>{html.escape(caption)}</figcaption></figure>'
+        f'<figcaption>{html.escape(caption)}{stamp}{note}</figcaption></figure>'
     )
 
 
@@ -275,6 +391,34 @@ section{padding:56px 0;border-top:1px solid var(--line)}
   border-radius:5px;backdrop-filter:blur(3px)}
 .fig figcaption{padding:12px 15px;font-size:13px;color:var(--text-2);
   border-top:1px solid var(--border)}
+.fig-date{display:inline-block;margin-left:8px;font:600 10.5px/1 var(--mono);
+  color:var(--faint);letter-spacing:.04em;vertical-align:1px}
+.fig-reuse{font:600 10.5px/1 var(--mono);color:var(--warn)}
+
+/* 스테일 제외 고지 — 사이트가 조용히 옛 그림을 싣지 않았다는 증거 */
+.stale-note{background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 34%,transparent);
+  border-left:3px solid var(--warn);border-radius:10px;padding:14px 18px;margin-top:18px;
+  font-size:13px;color:var(--text-2)}
+.stale-note b{color:var(--warn);display:block;margin-bottom:6px}
+.stale-note ul{margin:0 0 8px;padding-left:20px}
+.stale-note li{margin:3px 0}
+.stale-note code{font-size:11.5px}
+.stale-note span{font-size:12px;color:var(--faint)}
+
+/* 신선도 배지(푸터/네비) */
+.fresh-bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;
+  background:var(--surface);border:1px solid var(--border);border-radius:10px;
+  padding:12px 18px;margin-bottom:22px;font:500 12.5px/1.5 var(--mono);color:var(--text-2)}
+.fresh-bar .ok{color:var(--ok);font-weight:650}
+.fresh-bar .bad{color:var(--warn);font-weight:650}
+
+/* 3D 뷰어 */
+.viewer-shell{background:var(--surface);border:1px solid var(--border);border-radius:14px;
+  overflow:hidden;box-shadow:var(--shadow)}
+.viewer-shell iframe{width:100%;height:min(72vh,660px);border:0;display:block;
+  background:var(--media)}
+.viewer-note{padding:12px 18px;border-top:1px solid var(--border);font-size:12.5px;
+  color:var(--text-2)}
 
 /* key-value slab */
 .kv{background:var(--surface);border:1px solid var(--border);border-radius:12px;
@@ -502,31 +646,74 @@ def build():
     verify_html = "".join(vblocks)
 
     # --------------------------------------------------------- 이미지 섹션
-    hero_img = figure("vehicle_render.png", "완성 어셈블리 — 백본 섀시 + 코액셜 e-액슬", "조립도")
-    dims_img = figure("dimensions_sheet.png", "공식 산출 치수 종합 시트", "치수도")
+    # 섹션별 스테일 버킷: 제외된 그림은 그 섹션에 고지로 남는다(조용한 누락 금지).
+    ov_bad, pt_bad, ch_bad = [], [], []
+    hero_img = figure("vehicle_render.png", "완성 어셈블리 — 백본 섀시 + 코액셜 e-액슬",
+                      "조립도", ov_bad)
+    dims_img = figure("dimensions_sheet.png", "공식 산출 치수 종합 시트", "치수도", ov_bad)
 
     # 차량 다각도 뷰
     view_imgs = "".join(filter(None, [
         figure("vehicle_render.png", "앞 3/4 뷰 — 전체 어셈블리", "조립도"),
-        figure("vehicle_render_rear.png", "뒤 3/4 뷰 — 반대편", "조립도"),
-        figure("vehicle_render_top.png", "탑 뷰 — 패키징 레이아웃", "조립도"),
+        figure("vehicle_render_rear.png", "뒤 3/4 뷰 — 반대편", "조립도", ov_bad),
+        figure("vehicle_render_top.png", "탑 뷰 — 패키징 레이아웃", "조립도", ov_bad),
     ]))
 
     pt_imgs = "".join(filter(None, [
-        figure("powertrain_render.png", "코액셜 e-액슬 (모터 → 2단 유성 → 차동)", "3D"),
-        figure("planetary_render.png", "유성 감속기 — 인볼류트 sun·planet·ring", "3D"),
-        figure("herringbone_render.png", "헤링본(이중 헬리컬) 기어 — 축추력 상쇄", "3D"),
-        figure("differential_step_render.png", "개방형 차동 베벨 (Gleason 콘각)", "3D"),
-        figure("differential.png", "차동 작동 원리 다이어그램", "도해"),
+        figure("powertrain_render.png", "코액셜 e-액슬 (모터 → 2단 감속 → 차동)", "3D", pt_bad),
+        figure("planetary_render.png", "감속기 최종단 — 인볼류트 sun·planet·ring", "3D", pt_bad),
+        figure("herringbone_render.png", "헤링본(이중 헬리컬) 맞물림 — 축추력 상쇄", "3D", pt_bad),
+        figure("differential_step_render.png", "개방형 차동 — 직선베벨 side/spider", "3D", pt_bad),
     ]))
     ch_imgs = "".join(filter(None, [
-        figure("frame_render.png", "알루미늄 8080 / 4040 백본 공간 프레임", "3D"),
-        figure("suspension_render.png", "전륜 더블위시본 코너 — A암+코일오버+너클+조향", "3D"),
-        figure("wheel_render.png", "비공기압 휠 — 타이어+합금림+스포크", "3D"),
-        figure("steering_render.png", "랙 & 피니언 조향 — 타이로드+유니버설조인트+부츠", "3D"),
-        figure("battery_render.png", "24S LFP 프리즈매틱 팩 — 셀+부스바+BMS", "3D"),
-        figure("corner_render.png", "코너 모듈(레거시) — 업라이트+허브+로터+캘리퍼", "3D"),
+        figure("frame_render.png", "알루미늄 8080 / 4040 백본 공간 프레임 + 마운트 4종", "3D", ch_bad),
+        figure("suspension_render.png", "전륜 더블위시본 코너 — A암+코일오버+너클+쇼크타워", "3D", ch_bad),
+        figure("wheel_render.png", "비공기압 휠 — TPU 벌집 + 트레드 + PLA 바디", "3D", ch_bad),
+        figure("steering_render.png", "랙 & 피니언 조향 — 타이로드·로드엔드·마운트", "3D", ch_bad),
+        figure("battery_render.png", "24S LFP 프리즈매틱 팩 + 크래들", "3D", ch_bad),
+        figure("bodyshell_render.png", "바디셸 — 플로어팬·사이드실·노즈·리어", "3D", ch_bad),
     ]))
+    # corner_render.png 는 사이트에서 제거했다: corner3d 는 브레이크 로터·캘리퍼를
+    # 그리는데 그 둘은 설계에서 삭제됐다(회생제동 주제동 + PLA 주차드럼). 스테일이
+    # 아니라 '없는 부품 그림'이므로 재생성이 아니라 삭제가 맞다.
+    # differential.png(원리 다이어그램)도 생성기가 저장소에 없어 제거 — 파이프라인
+    # 밖 그림은 다시 스테일이 된다.
+
+    # --------------------------------------------------------- 3D 인터랙티브 뷰어
+    viewer_html_block = ""
+    vfile = "viewer_vehicle.html"
+    vfrag = "viewer_vehicle_fragment.html"
+    f_ok, _f_reason, f_date = FRESH.check(vfrag)
+    v_ok, _v_reason, v_date = FRESH.check(vfile)
+    if f_ok or v_ok:
+        # 1순위: regen 이 구워둔 fragment 를 '그대로' 인라인 -> 페이지 자족(iframe 0).
+        #        여기서 형상을 다시 빌드하지 않는다(원페이저 빌드가 분 단위로 늘어남).
+        # 2순위: viewer_vehicle.html 을 iframe(같은 폴더에서 열 때만 동작).
+        inline = ""
+        if f_ok:
+            try:
+                with open(os.path.join(OUT, vfrag), encoding="utf-8") as _f:
+                    inline = _f.read()
+            except Exception:
+                inline = ""
+        if inline:
+            body = f'<div class="viewer-shell">{inline}'
+            v_date = f_date or v_date
+            vfile = vfrag
+        else:
+            body = (f'<div class="viewer-shell">'
+                    f'<iframe src="{vfile}" title="3D 인터랙티브 뷰" loading="lazy"></iframe>')
+        viewer_html_block = (
+            '<section id="viewer"><div class="wrap">'
+            '<div class="sec-head"><span class="sec-idx">03B</span>'
+            '<h2>3D 인터랙티브 뷰</h2></div>'
+            '<p class="sec-lede">렌더는 사람이 보는 산출물이고, 형상 판단은 숫자로 한다 — '
+            '그래도 직접 돌려볼 수 있어야 패키징이 눈에 들어온다. 아래 뷰어는 외부 CDN '
+            '없이 자족 실행된다.</p>'
+            + body +
+            f'<div class="viewer-note">출처 <code>car/outputs/{vfile}</code> · '
+            f'생성 {html.escape(v_date)} · 원본 STEP <code>car/outputs/vehicle_assembly.step</code>'
+            '</div></div></div></section>')
 
     # --------------------------------------------------------- 원문 리포트
     raw_html = (
@@ -571,6 +758,24 @@ def build():
     badge_cls = "" if allpass else "fail"
     verify_cls = "" if allpass else "fail"
 
+    # --------------------------------------------------- 신선도 요약 바(사이트 상단)
+    nfresh, nstale = len(FRESH.fresh), len(FRESH.stale)
+    fp = (FRESH.run.get("design_fingerprint") or "?")[:12]
+    if FRESH.loaded:
+        fresh_bar = (
+            '<div class="fresh-bar">'
+            f'<span>이미지 신선도 <span class="ok">{nfresh} 최신</span>'
+            + (f' · <span class="bad">{nstale} 스테일 제외</span>' if nstale else '')
+            + '</span>'
+            f'<span>매니페스트 {html.escape((FRESH.run.get("run_started") or "")[:16])}</span>'
+            f'<span>git {html.escape((FRESH.run.get("git_head") or "?")[:10])}</span>'
+            f'<span>설계지문 {html.escape(fp)}</span>'
+            '<span>모든 그림은 sha256 대조를 통과한 것만 실린다</span>'
+            '</div>')
+    else:
+        fresh_bar = ('<div class="stale-note"><b>매니페스트 없음 — 모든 그림 제외됨</b>'
+                     '<span>복구: <code>python car/src/ev/regen.py</code></span></div>')
+
     # ------------------------------------------------------------------- HTML
     doc = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -589,6 +794,7 @@ def build():
     <a href="#overview">개요</a>
     <a href="#powertrain">파워트레인</a>
     <a href="#chassis">섀시</a>
+    {'<a href="#viewer">3D 뷰</a>' if viewer_html_block else ''}
     <a href="#spec">전체 사양</a>
     <a href="#verify">검증</a>
     <a href="#deliver">V&amp;V·제작</a>
@@ -622,6 +828,7 @@ def build():
   <p class="sec-lede">알루미늄 8080 T-슬롯 백본이 하중을 전담하고, 나머지 부품은 전부
     3D 프린트(PLA / TPU)로 제작하는 소형 2인승 전기차. 저속·경량 구간에 맞춘
     실증용 플랫폼으로, 모든 수치는 뇌피셜 없이 도구가 재산출한다.</p>
+  {fresh_bar}
   <div class="split">
     <div class="prose">
       <p>차량은 <strong>전장 {L} m × 전폭 {W} m</strong>, 운전자 포함 총중량
@@ -638,29 +845,35 @@ def build():
   </div>
   {("<div style='margin-top:26px'>" + dims_img + "</div>") if dims_img else ""}
   {("<div style='margin-top:26px'><div class='grid-3'>" + view_imgs + "</div></div>") if view_imgs else ""}
+  {stale_notice(ov_bad)}
 </div></section>
 
 <section id="powertrain"><div class="wrap">
   <div class="sec-head"><span class="sec-idx">02</span><h2>파워트레인</h2></div>
-  <p class="sec-lede">모터 → 2단 유성 감속기 → 개방형 차동을 한 축에 코액셜로 묶은
-    e-액슬. 유성은 3개 유성기어가 부하를 분담하고, 헤링본(이중 헬리컬) 치형으로
+  <p class="sec-lede">모터 → 2단 감속기 → 개방형 차동을 한 축에 코액셜로 묶은
+    e-액슬. 유성단은 유성기어가 부하를 분담하고, 헤링본(이중 헬리컬) 치형으로
     축추력을 상쇄한다. 전 기어 형상 치수는 아래 <a href="#spec">전체 사양</a>에서 확인.</p>
   <div class="grid-3">{pt_imgs}</div>
+  {stale_notice(pt_bad)}
 </div></section>
 
 <section id="chassis"><div class="wrap">
   <div class="sec-head"><span class="sec-idx">03</span><h2>섀시 · 러닝기어</h2></div>
   <p class="sec-lede">알루미늄 프로파일 백본이 굽힘·비틀림을 전담하는 스페이스 프레임.
-    네 모서리의 코너 모듈(업라이트·허브·브레이크·조향암)과 벌집 비공기압 휠이
+    네 모서리의 코너 모듈(업라이트·허브·주차드럼·조향암)과 벌집 비공기압 휠이
     독립적으로 결합된다. 휠베이스 {wbase} m, 트랙 {track} m.</p>
   <div class="grid-3">{ch_imgs}</div>
+  {stale_notice(ch_bad)}
 </div></section>
+
+{viewer_html_block}
 
 <section id="spec"><div class="wrap">
   <div class="sec-head"><span class="sec-idx">04</span><h2>전체 사양 (공식 산출)</h2></div>
   <p class="sec-lede">아래 전 치수는 <code>car/SPEC_SHEET.md</code>에서 그대로 가져온
     값으로, 모터 토크를 바꾸면 도구가 전부 재산출한다. 지름 단위 mm,
     d=피치 / d_b=기초원 / d_a=이끝 / d_f=이뿌리 / b=이폭.</p>
+  {doc_notice("car/SPEC_SHEET.md")}
   {intro_html}
   {spec_cards or "<p class='sec-lede'>SPEC_SHEET.md 미발견 — <code>python car/src/ev/spec_sheet.py</code> 실행 후 재생성.</p>"}
 </div></section>
@@ -681,6 +894,7 @@ def build():
   <div class="sec-head"><span class="sec-idx">06</span><h2>검증·확인(V&amp;V) · 제작</h2></div>
   <p class="sec-lede">해석식·기구학·기하를 FEA(FreeCAD+CalculiX)·수치로 교차검증한 결과와,
     실제 제작 물량·원가(BOM). 상세는 저장소의 <code>VALIDATION.md</code> · <code>BOM.md</code>.</p>
+  {doc_notice("car/VALIDATION.md", "car/BOM.md")}
   <div class="stats">{bom_tiles}</div>
   <div style="margin-top:26px">{vv_html}</div>
 </div></section>
@@ -728,10 +942,14 @@ def build():
     <span>KIT-μ1 파라메트릭 설계 사양</span>
     <span>전 수치 = 도구 재실행 시 재산출 (하드코딩 없음)</span>
     <span>검증 {npass}/{npass + nfail} 통과</span>
+    <span>이미지 {nfresh} 최신 / {nstale} 스테일 제외</span>
   </div>
   <div>STEP 원본: <code>car/outputs/*.step</code> (Fusion360 / FreeCAD) ·
-    치수 재생성: <code>python car/src/ev/spec_sheet.py</code> ·
+    <strong>전체 재생성(권장 경로)</strong>: <code>python car/src/ev/regen.py</code> ·
     설계 재산출: <code>python car/src/ev/driveline_pla.py</code></div>
+  <div style="margin-top:8px">이 페이지의 모든 그림은 <code>car/outputs/manifest.json</code>
+    의 sha256 과 대조해 통과한 것만 실린다. 파이프라인 밖에서 만들어졌거나 기록 이후
+    바뀐 그림은 자동으로 빠지고 그 자리에 재생성 안내가 남는다.</div>
 </div></footer>
 
 </body>
@@ -742,9 +960,25 @@ def build():
         f.write(doc)
     print("verify: %d pass / %d fail  allpass=%s" % (npass, nfail, allpass))
     print("spec sections: %d  checks: %d" % (len(spec_sections), len(checks)))
+    print("-" * 62)
+    print("[신선도] 매니페스트=%s  최신 %d / 스테일제외 %d"
+          % ("있음" if FRESH.loaded else "없음", nfresh, nstale))
+    for f in FRESH.fresh:
+        e = FRESH.arts.get("car/outputs/" + f, {})
+        print("  fresh  %-32s %s%s" % (f, (e.get("generated_at") or "")[:16],
+                                       "  [reused]" if e.get("reused") else ""))
+    for f, why in FRESH.stale:
+        print("  STALE  %-32s %s" % (f, why))
+    if viewer_html_block:
+        print("[뷰어] viewer_vehicle.html 임베드됨")
+    else:
+        print("[뷰어] 없음/미신선 — 섹션 생략")
+    print("-" * 62)
     print("wrote %s (%d bytes)" % (out, len(doc.encode("utf-8"))))
     return out
 
 
 if __name__ == "__main__":
+    if "--strict" in sys.argv:
+        STRICT = True
     build()
