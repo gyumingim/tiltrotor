@@ -67,3 +67,4 @@ HARNESS 전 규칙 적용(프리플라이트·비판자아 메타감사·메타�
 - [x] G5 regen 파이프라인: 17단계·sha256 매니페스트·문서급 신선도·격리 메커니즘. 스테일 14→0 (2슬롯 삭제: corner_render(삭제된 브레이크 그림)·differential(생성기 없음)). dimensions_sheet 생성기 신설.
 - W2 추가task: **spec_sheet.py 스퍼 재작성**(현재 HEAD에서 KeyError 'Zs' → 격리 중, 사이트가 정직하게 "재생성 필요" 표시). render_all 렌더v2 튜닝(>35분 → fast 프로파일)은 G4b에 추가 배정.
 - [x] G2 기어박스 착지. **W2 미검증 인계**: 파워트레인 3축 삼각배치로 로컬 614×568mm — 차량 레벨(프레임 척추·배터리) 간섭 미검증 → 어셈블리 재편 task에서 필수 확인.
+- [x] G3 전PLA 서스 착지(-56.7kg). **W2-INT 인계**: frame3d 337kg시절 상수(TOWER_FOOT_FX·F_brace 5838·시트 2x100kg) → tower_report 실측/150kg 정합화. J5 랙 볼트 2->4. 
