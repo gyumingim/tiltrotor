@@ -315,8 +315,7 @@ class Manifest:
 # 기록하지 않는다. 그래서 납품 사이트는 그 문서를 '스테일'로 표시한다 —
 # 파이프라인은 초록인데 사이트는 조용한, 그런 상태는 만들지 않는다.
 QUARANTINE = {
-    "spec_sheet": "derive() 가 스퍼 스키마로 바뀌어 planetary 키(Zs/Zp/Zr) 소비자가 깨짐 "
-                  "(spec_sheet.py:95 KeyError 'Zs'). 수리는 W2 스퍼 캐스케이드 담당.",
+    # (2026-07-31) spec_sheet 격리 해제: 스퍼 스키마로 전면 재작성됨.
 }
 
 

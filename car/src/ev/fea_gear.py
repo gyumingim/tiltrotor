@@ -1,14 +1,21 @@
 # -*- coding: utf-8 -*-
 """
 Headless FEA validation of the Lewis gear-tooth bending formula, run by
-FreeCAD 1.1.x + CalculiX, for the GOVERNING gear of the N=5 planetary driveline:
-the stage-2 PLANET (Zp=9, m=6, profile shift x=+0.3, face b=4m=24 mm).
+FreeCAD 1.1.x + CalculiX, for the GOVERNING gear of the SPUR driveline:
+the stage-2 PINION (z=17, m=8, no profile shift, face b=4m=32 mm).
 
-Retargeted 2026-07-30. The retired target was the N=3 stage-2 SUN (m=8, Z=24,
-sigma_lewis_ref 7.6 MPa); that gear no longer exists in the design. The current
-governing tooth is the stage-2 planet: 9 teeth is the smallest tooth count in the
-whole driveline, so Y(9)=0.201 is the smallest Lewis form factor and its root
-stress is the design constraint (17.1 MPa of 19.55 MPa allowable, KF included).
+Retargeted 2026-07-31 (spur cascade). History of this file's target:
+  N=3 stage-2 SUN (m8, Z24)      -> retired with the N=3 layout
+  N=5 stage-2 PLANET (m6, Zp9)   -> retired with the planetary reducer itself
+  spur stage-2 PINION (m8, z17)  <- CURRENT
+The constitution (AUTONOMOUS_QUEUE.md decisions 2-6 + R2) replaced the planetary
+reducer with a 2-stage parallel-shaft spur box, 17T/43T x2, m6.0 / m8.0, sized
+against the 150 kg traction cap. The stage-2 pinion carries the highest root
+stress in the whole driveline (17.40 MPa of 19.55 MPa allowable, KF included) --
+it is the smallest tooth count (Y(17)=0.303) at the highest stage torque -- so it
+is the gear whose Lewis sizing has to be cross-checked by FEA. There is no
+profile shift on the spur path (derive() emits no shift key for spur stages;
+z=17 is exactly the no-undercut limit), so shift = 0 here.
 
 Run from repo root (ONE command does everything):
     & "C:\\Users\\a3162\\AppData\\Local\\Programs\\FreeCAD 1.1\\bin\\freecadcmd.exe" car/src/ev/fea_gear.py
@@ -18,18 +25,22 @@ Single source of truth
 NOTHING about the gear is hardcoded here. FreeCAD's python has no build123d, so
 this script sub-processes .venv/Scripts/python.exe, which
   1. calls driveline_pla.derive() -- the one sizing function (B1) -- and picks the
-     stage-2 planet: m, z, shift, face width b, Y, tangential force Ft, the
-     tool-reported design stress (KF included) and KF itself,
+     stage-2 pinion: m, z, shift (0 on the spur path), face width b, backlash, Y,
+     tangential force Ft (from the stage pinion torque T_pin), the tool-reported
+     design stress (KF included) and KF itself,
   2. derives the geometry windows the FEA needs from those numbers
      (root radius rf = m(z-2.5)/2 + x*m, root-corner angle, tooth pitch),
   3. builds a 3-tooth sector STEP of that gear with a real root fillet on the
      loaded (center) tooth and a planar +Y load facet near its tip,
   4. prints them back as one JSON line.
-Change the motor torque or the planet count and this file follows automatically.
+Change the motor torque, the design mass or the teeth and this file follows.
+Ft is taken straight from the same expression driveline_pla.gear_stress uses,
+    Ft = 2*T_pin*1000 / (m*z_pinion) / n_share,  n_share = 1 (single mesh)
+so the FEA and the sizing tool cannot silently disagree about the load.
 
 Pipeline
 --------
-1. STEP export (venv subprocess, above) -> car/outputs/planet_tooth.step
+1. STEP export (venv subprocess, above) -> car/outputs/gear_tooth.step
 2. FEA (freecadcmd + CalculiX): import STEP, PLA material, clamp the two radial
    sector-cut faces, apply Ft on the center-tooth tip facet (+Y), refine the mesh
    at the loaded-tooth root, solve, extract the peak tensile (max-principal) and
@@ -44,11 +55,15 @@ Geometry notes (why the windows are what they are)
   rf = m(z-2.5)/2 + x*m, NOT to the base circle rb (pre-2026-07-30 behaviour).
   The reentrant corners to fillet are therefore at r = rf, not r = rb.
 * The root-corner ANGLE is not +-half-pitch: it is
-  +-(half - d0) with half = pi/(2z) + x*m*tan(PA)/rp  and  d0 the involute
-  polar-angle offset at the involute start radius. The venv step computes this
-  exactly from the same gear_face math, so the window follows m, z and the shift.
-* Sector half-angle = 1.5 * tooth pitch (3 teeth). With z=9 the pitch is 40 deg,
-  so the clamped sides sit ~49 deg away from the loaded root -- far enough.
+  +-(half - d0) with half = pi/(2z) + x*m*tan(PA)/rp - (j/2)/rp  and  d0 the
+  involute polar-angle offset at the involute start radius. The venv step
+  computes this exactly from the same gear_face math, so the window follows
+  m, z, the shift AND the printed backlash.
+* The tooth is built with the SAME backlash the printed gear carries
+  (gear_face(backlash=j/2), decision 6) -- a slightly thinner tooth than nominal,
+  i.e. the FEA sees the part we actually print, not an idealised one.
+* Sector half-angle = 1.5 * tooth pitch (3 teeth). With z=17 the pitch is
+  21.2 deg, so the clamped sides sit ~25 deg away from the loaded root.
 
 Notes / gotchas (mirrors car/src/ev/fea_frame.py)
 -------------------------------------------------
@@ -82,26 +97,45 @@ from femtools.ccxtools import FemToolsCcx
 # Problem definition -- ONLY the FEA knobs live here. Gear numbers come from
 # driveline_pla.derive() through the venv subprocess (see GEAR dict below).
 # ----------------------------------------------------------------------------
-TARGET = "planet2"     # governing gear: stage-2 planet (Zp=9, m=6, x=+0.3).
-                       # fallback "sun2" (Z=31, m=6) if a 9T sector won't mesh.
+TARGET = "pinion2"     # governing gear: stage-2 pinion (z=17, m=8, x=0).
+                       # fallback "gear2" (z=43, m=8) -- lower stress, sanity only.
+STAGE_INDEX = 1        # 0-based stage: 1 = stage 2 (the governing stage)
 
 # PLA (FDM) -- stiffness only; force-driven stress result is ~E-independent.
 E_MPA = 3500.0
 NU = 0.36
 
 # mesh sizes are scaled by the module m (set once GEAR is known)
-CL_GLOBAL_PER_M = 0.34     # global gmsh characteristic length / m   (m6 -> 2.0)
-CL_ROOT_PER_M = 0.085      # refined length at the loaded-tooth root / m (-> 0.5)
-FILLET_PER_M = 0.38        # root fillet radius / m (-> m6: 2.28mm). 0.25 소필렛에선
-                           # 9T planet Kt(vM)=1.92>KF1.7 로 허용 초과 -> 표준 풀필렛
-                           # 0.38m 을 '인쇄 형상 요구'로 못박고(SPEC 명기) 그 조건의
-                           # Kt 로 KF 를 검증한다. 필렛은 우리가 통제하는 설계변수다.
+CL_GLOBAL_PER_M = 0.34     # global gmsh characteristic length / m   (m8 -> 2.7)
+CL_ROOT_PER_M = 0.085      # refined length at the loaded-tooth root / m (-> 0.68)
+FILLET_PER_M = float(os.environ.get("FEA_FILLET_PER_M", "0.50"))
+# root fillet radius / m. Raised 0.38 -> 0.50 on 2026-07-31 by the measured sweep
+# below (env var FEA_FILLET_PER_M overrides it, which is how the sweep was run).
+# The constitution's "root fillet >= 0.38*m" is a LOWER bound, so tightening it to
+# 0.50*m satisfies it. SPEC_SHEET.ROOT_FILLET_PER_M quotes this value.
+#
+#   MEASURED SWEEP -- spur stage-2 pinion z=17 m=8 b=32 j=0.40, Ft=794.0 N,
+#   Lewis sigma = 10.237 MPa, PLA allowable 19.55 MPa (herringbone), KF = 1.70:
+#     fillet 0.38*m (3.04mm) : Kt = 2.10 (vM) .. 2.44 (max-prin) -> 25.01 MPa OVER
+#     fillet 0.50*m (4.00mm) : Kt = 1.81 .. 2.09                 -> 21.36 MPa OVER
+#     fillet 0.58*m (4.64mm) : Kt = 1.68 .. 1.90                 -> 19.47 MPa (0.4%)
+#   0.58*m is the GEOMETRIC ceiling, not a design point: the root land between two
+#   adjacent fillets is rf*(pitch - 2*ang_root) = 58*0.1609 = 9.33 mm, and two
+#   4.64 mm fillets consume 9.28 mm of it -- the flat root land vanishes and the
+#   0.4% margin is numerical noise. 0.50*m keeps a 1.3 mm land and is the largest
+#   fillet worth printing.
+# CONCLUSION (honest): at every printable fillet the measured Kt EXCEEDS the code
+# factor KF=1.70, so the sizing of the governing tooth is NOT covered. The fix is
+# not in this file -- see the OPTIMISTIC verdict text for the two one-line options
+# in driveline_pla (owner G1). Kt is a shape factor and is scale-invariant, so
+# raising KF to ~2.1 steps stage 2 from m8.0 to m8.5 and restores the margin
+# (sigma_lewis scales as m^-3: 10.237*(8/8.5)^3 = 8.53 -> 8.53*2.09 = 17.8 < 19.55).
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 VENV_PY = os.path.join(REPO_ROOT, ".venv", "Scripts", "python.exe")
 STEP_PATH = os.path.abspath(os.path.join(HERE, "..", "..", "outputs",
-                                         "planet_tooth.step"))
+                                         "gear_tooth.step"))
 OUT_DIR = os.path.abspath(os.path.join(HERE, "..", "..", "outputs", "fea"))
 
 GEAR = {}                  # filled by ensure_step() from the venv JSON line
@@ -121,21 +155,28 @@ import build123d as bd
 
 TARGET  = "%(target)s"
 OUT     = r"%(out)s"
+STAGE   = %(stage)d
 FIL_PER_M, W_R = %(fil_per_m)f, 20.0
 
 d = D.derive()                              # B1 single source of truth
-st = d["stages"][1]                         # stage 2
-if TARGET == "planet2":
-    z, shift, Zref = st["Zp"], +st["shift_p"], st["Zs"]
-else:                                       # sun2 fallback
-    z, shift, Zref = st["Zs"], -st["shift_p"], st["Zs"]
+assert d["reducer"] == "spur", "fea_gear targets the spur path"
+st = d["stages"][STAGE]                     # governing stage (spur_stages dict)
+Zref = st["z_pinion"]                       # driving gear of this mesh
+n_share = 1                                 # parallel-shaft mesh: one contact
+if TARGET == "pinion2":
+    z = st["z_pinion"]
+else:                                       # gear2 fallback (sanity only)
+    z = st["z_gear"]
+shift = float(st.get("shift", 0.0))         # spur path has no profile shift
 m = float(st["m"])
 b = float(st["width"])                      # = K_FACE * m
+j = float(st.get("backlash", 0.0))          # printed backlash of the mesh (dec.6)
+bl = j / 2.0                                # this gear's own tooth-thickness cut
 Y = D.lewis_Y(z)
 # tangential force at this mesh (same expression as driveline_pla.gear_stress)
-Ft = 2.0 * st["T_sun"] * 1000.0 / (m * Zref) / d["n_planet"]
+Ft = 2.0 * st["T_pin"] * 1000.0 / (m * Zref) / n_share
 sig_lewis = Ft / (b * m * Y)                # nominal, NO stress concentration
-sig_design = D.gear_stress(st["T_sun"], st["Zs"], z, m, d["n_planet"])  # KF in
+sig_design = D.gear_stress(st["T_pin"], Zref, z, m, n_share)            # KF in
 
 # ---- geometry windows, from the SAME math gear_face uses --------------------
 rp = m * z / 2.0
@@ -143,7 +184,7 @@ rb = rp * math.cos(PA)
 ra = rp + m * (1.0 + shift)
 r0 = rb + max(shift, 0.0) * m
 rf = rp - 1.25 * m + shift * m
-half = math.pi / (2 * z) + shift * m * math.tan(PA) / rp
+half = math.pi / (2 * z) + shift * m * math.tan(PA) / rp - bl / rp
 def _inv(t):                                # involute point polar angle
     x = rb * (math.cos(t) + t * math.sin(t))
     y = rb * (math.sin(t) - t * math.cos(t))
@@ -155,7 +196,7 @@ ang_root = math.degrees(half - d0)          # |angle| of the two root corners
 pitch_deg = 360.0 / z
 sec_half = 1.5 * pitch_deg                  # 3-tooth sector
 
-gear = bd.extrude(gear_face(m, z, shift=shift), b)   # z 0..b, tooth0 on +X
+gear = bd.extrude(gear_face(m, z, shift=shift, backlash=bl), b)  # z 0..b, tooth0 +X
 R = ra + W_R
 a, n = math.radians(sec_half), 24
 pts = [(0.0, 0.0)]
@@ -193,19 +234,26 @@ for rr in fil_try:
         continue
 
 # ---- +Y planar load facet near the center-tooth tip ------------------------
-# remove the +Y half of the tooth over the outer 5/24 of the tooth height
+# remove the +Y half of the tooth over the outer 0.22 of the tooth height.
+# Box extents scale with the gear (the old fixed 12x10 was tuned for m6/z9 and
+# would not follow a module or tooth-count change).
 cut_lo = ra - 0.22 * (ra - rf)
-sector = sector - bd.Pos(cut_lo + 6.0, 5.0, b / 2.0) * bd.Box(12.0, 10.0, b + 10)
+dx = 2.0 * (ra - cut_lo) + m                # x: cut_lo .. past the tip
+y_hi = 0.30 * ra                            # y: 0 .. below the neighbour tooth
+sector = sector - bd.Pos(cut_lo + dx / 2.0, y_hi, b / 2.0) * \
+    bd.Box(dx, 2.0 * y_hi, b + 10)
 
 bd.export_step(sector, OUT)
 print("JSON:" + json.dumps(dict(
-    target=TARGET, m=m, z=z, shift=shift, b=b, Y=Y, Ft=Ft,
+    target=TARGET, m=m, z=z, shift=shift, b=b, Y=Y, Ft=Ft, backlash=j,
     sigma_lewis=sig_lewis, sigma_design=sig_design, KF=D.KF,
     sigma_lim=d["sigma_lim"], rp=rp, rb=rb, ra=ra, rf=rf, r0=r0,
     ang_root=ang_root, pitch_deg=pitch_deg, sec_half=sec_half,
-    fillet=fillet_used, n_root_edge=n_edge, cut_lo=cut_lo,
-    Zs=st["Zs"], Zp=st["Zp"], Zr=st["Zr"], i_stage=st["i"],
-    T_sun=st["T_sun"], n_planet=d["n_planet"])))
+    fillet=fillet_used, n_root_edge=n_edge, cut_lo=cut_lo, y_hi=y_hi,
+    z_pinion=st["z_pinion"], z_gear=st["z_gear"], i_stage=st["i"],
+    T_pin=st["T_pin"], T_gear=st["T_gear"], a=st["a"], stage=STAGE + 1,
+    n_share=n_share, T_out=d["T_out"], governed_by=d["torque_governed_by"],
+    module_step=d["module_step"])))
 print("STEP_OK")
 '''
 
@@ -215,11 +263,11 @@ def ensure_step():
     if not os.path.isfile(VENV_PY):
         raise RuntimeError("repo venv python not found: %s" % VENV_PY)
     src = _EXPORT_SRC % dict(car_src=os.path.join(REPO_ROOT, "car", "src"),
-                             target=TARGET, out=STEP_PATH,
+                             target=TARGET, out=STEP_PATH, stage=STAGE_INDEX,
                              fil_per_m=FILLET_PER_M)
     if not os.path.isdir(os.path.dirname(STEP_PATH)):
         os.makedirs(os.path.dirname(STEP_PATH))
-    fd, tmp = tempfile.mkstemp(suffix="_gen_planet_tooth.py")
+    fd, tmp = tempfile.mkstemp(suffix="_gen_gear_tooth.py")
     with os.fdopen(fd, "w") as fh:
         fh.write(src)
     print("Generating STEP + querying driveline_pla.derive() via venv ...")
@@ -235,9 +283,9 @@ def ensure_step():
         App.Console.PrintError(res.stdout + "\n" + res.stderr + "\n")
         raise RuntimeError("venv step did not report the design JSON")
     print("STEP written: %s" % STEP_PATH)
-    print("Gear (from driveline_pla.derive, stage 2): %s  m=%.0f z=%d x=%+.1f "
-          "b=%.0f Y=%.3f" % (g["target"], g["m"], g["z"], g["shift"],
-                             g["b"], g["Y"]))
+    print("Gear (from driveline_pla.derive, spur stage %d): %s  m=%.2f z=%d x=%+.1f "
+          "b=%.0f j=%.2f Y=%.3f" % (g["stage"], g["target"], g["m"], g["z"],
+                                    g["shift"], g["b"], g["backlash"], g["Y"]))
     print("  rp=%.2f rb=%.2f ra=%.2f rf=%.2f r0=%.2f  root corner |ang|=%.2f deg "
           "(pitch %.1f)" % (g["rp"], g["rb"], g["ra"], g["rf"], g["r0"],
                             g["ang_root"], g["pitch_deg"]))
@@ -285,7 +333,7 @@ def classify_faces(shape, g):
         if abs(n.z) < 0.2 and abs(abs(ang) - sec) < 2.0 and f.Area > a_min:
             clamp.append(name)
         if n.y > 0.85 and abs(n.x) < 0.35 and c.x > g["cut_lo"] * 0.9 \
-                and abs(c.y) < 0.15 * ra and f.Area > 0.05 * ra * g["b"] \
+                and abs(c.y) < 0.15 * ra and f.Area > 0.02 * ra * g["b"] \
                 and f.Area > load_area:
             load, load_area = name, f.Area
         if rf - 0.1 <= r <= r_root_hi and abs(ang) < ang_hi and abs(n.z) < 0.6:
@@ -444,20 +492,24 @@ def main():
     print("")
     print(line)
     print("  LEWIS GEAR-TOOTH BENDING  --  FEA (FreeCAD 1.1 + CalculiX) vs Lewis")
-    print("  N=5 planetary stage-2 PLANET tooth (governing gear, 3-tooth sector, PLA)")
+    print("  SPUR stage-2 PINION tooth (governing gear, 3-tooth sector, PLA)")
     print(line)
-    print("  Design   : stage2 sun%d planet%dx%d ring%d  i=%.3f  T_sun=%.1f Nm"
-          % (g["Zs"], g["Zp"], g["n_planet"], g["Zr"], g["i_stage"], g["T_sun"]))
-    print("  Geometry : module m=%.0f  teeth Z=%d  shift x=%+.1f  face b=%.0f mm  "
-          "Y=%.3f" % (m, g["z"], g["shift"], g["b"], g["Y"]))
+    print("  Design   : spur stage%d  pinion%dT / gear%dT  i=%.4f  a=%.1f mm"
+          % (g["stage"], g["z_pinion"], g["z_gear"], g["i_stage"], g["a"]))
+    print("             T_pin=%.1f Nm  T_gear=%.1f Nm  (design wheel total %.1f Nm,"
+          " governed by %s)"
+          % (g["T_pin"], g["T_gear"], g["T_out"], g["governed_by"]))
+    print("  Geometry : module m=%.2f  teeth Z=%d  shift x=%+.1f  face b=%.0f mm  "
+          "backlash j=%.2f  Y=%.3f"
+          % (m, g["z"], g["shift"], g["b"], g["backlash"], g["Y"]))
     print("             rf=%.2f  ra=%.2f  root corner |ang|=%.2f deg  "
           "root fillet=%.2f mm (%.2f m)"
           % (g["rf"], g["ra"], g["ang_root"], g["fillet"], g["fillet"] / m))
     print("  Material : PLA  E=%.0f MPa  nu=%.2f  (stiffness only; sigma ~E-indep)"
           % (E_MPA, NU))
     print("  Load     : Ft = %.1f N tangential near the tooth tip" % ft)
-    print("             Ft = 2*T_sun/(m*Zs)/N = 2*%.1f*1000/(%.0f*%d)/%d"
-          % (g["T_sun"], m, g["Zs"], g["n_planet"]))
+    print("             Ft = 2*T_pin/(m*z_pin)/n = 2*%.1f*1000/(%.2f*%d)/%d"
+          % (g["T_pin"], m, g["z_pinion"], g["n_share"]))
     print("  Root window: r %.2f..%.2f mm, |ang| < %.1f deg  (%d nodes)"
           % (r_lo, r_hi, ang_hi, n_win))
     print(line)
@@ -474,6 +526,10 @@ def main():
     print("  Code factor to validate  KF            = %5.2f" % kf_code)
     print(line)
     lo_meas, hi_meas = min(ratio, ratio_vm), max(ratio, ratio_vm)
+    # module the governing stage would need if the MEASURED Kt replaced KF
+    # (sigma_lewis ~ m^-3 at fixed torque/teeth/face-ratio), on derive()'s grid
+    step = g.get("module_step") or 0.5
+    m_need = m * (sigma_lewis * hi_meas / g["sigma_lim"]) ** (1.0 / 3.0)
     brackets = lo_meas <= kf_code <= hi_meas
     conservative = hi_meas <= kf_code            # KF covers the worst measured
     if brackets:
@@ -485,16 +541,23 @@ def main():
     elif conservative:
         verdict = (
             "KF=%.2f is CONSERVATIVE. Measured Kt = %.2f..%.2f, i.e. below the code\n"
-            "  factor, so the sizing has extra margin (the x=%+.1f profile shift\n"
-            "  thickens the root of this 9-tooth planet)."
-            % (kf_code, lo_meas, hi_meas, g["shift"]))
+            "  factor, so the sizing carries extra margin (z=%d is at the no-undercut\n"
+            "  limit and the %.2f*m full root fillet keeps the root thick)."
+            % (kf_code, lo_meas, hi_meas, g["z"], FILLET_PER_M))
     else:
         verdict = (
             "KF=%.2f is OPTIMISTIC: measured Kt = %.2f..%.2f exceeds it. The design\n"
-            "  stress %.2f MPa should be re-checked against %.2f MPa allowable with\n"
-            "  KF >= %.2f (margin ratio %.2f)."
+            "  stress %.2f MPa must be re-checked against %.2f MPa allowable with\n"
+            "  KF >= %.2f (margin ratio %.2f).\n"
+            "  ACTION (the fillet is already at the printable ceiling %.2f*m -- see\n"
+            "  the FILLET_PER_M sweep in the header): raise driveline_pla.KF from\n"
+            "  %.2f to %.2f and re-run derive(). Kt is a shape factor and is scale\n"
+            "  invariant, so sigma_lewis falls as m^-3: the governing stage needs\n"
+            "  m >= %.2f, i.e. m%.1f -> m%.1f on the %.2f mm module grid."
             % (kf_code, lo_meas, hi_meas, g["sigma_design"], g["sigma_lim"],
-               hi_meas, g["sigma_lim"] / (sigma_lewis * hi_meas)))
+               hi_meas, g["sigma_lim"] / (sigma_lewis * hi_meas),
+               FILLET_PER_M, kf_code, hi_meas, m_need, m,
+               math.ceil(m_need / step - 1e-9) * step, step))
     print("  VERDICT: %s" % verdict)
     print(line)
     print("  Interpretation: Lewis is a nominal bending stress with NO stress")

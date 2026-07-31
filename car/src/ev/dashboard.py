@@ -1,7 +1,15 @@
 """EV 설계 대시보드 생성기 -> 자족 HTML (car/outputs/ev_dashboard.html).
 
-vehicle/driveline 공식 결과 + 다이어그램 PNG(base64 임베드)로 납품용 설계 리포트 생성.
+vehicle/driveline 공식 결과 + 다이어그램 PNG(base64 임베드)로 설계 요약 리포트 생성.
 입력(모터토크 등) 바꿔 재실행하면 대시보드가 그대로 갱신된다.
+
+★ DEPRECATED (2026-07-31) — **납품 사이트는 onepager.py 다.**
+  이 파일은 그 이전 세대의 단일 HTML 대시보드로, regen.py 파이프라인에도 등록되어
+  있지 않다(= 자동 재생성·신선도 검사 대상이 아니다). onepager 가 같은 내용을
+  스펙시트·BOM·VALIDATION·렌더 매니페스트까지 묶어 대체한다.
+  삭제하지 않는 이유는 회귀/비교용 스냅샷이기 때문이며, **신규 작업은 onepager 에
+  하라.** 여기서는 구동계 스키마 변경(유성 -> 스퍼 2단)에 맞춘 **최소 수리**만 했다:
+  design() 반환이 spur_stages() dict 라 Zs/Zp/Zr/m_planet 키가 더는 없다(KeyError).
 """
 import base64, io, contextlib, os, sys
 from pathlib import Path
@@ -19,11 +27,11 @@ def img_b64(path):
     return "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode()
 
 
-def build(motor_torque=32.0):
-    v = veh.Vehicle(motor_torque_Nm=motor_torque)
+def build(motor_torque=20.0, motor_rpm=3000.0):
+    v = veh.Vehicle(motor_torque_Nm=motor_torque, motor_rpm=motor_rpm)
     with contextlib.redirect_stdout(io.StringIO()):
         rep = veh.design_report(v)
-        dd = dl.design(motor_torque)
+        dd = dl.design(motor_torque, motor_rpm)   # 기본 경로 = 스퍼 2단(_report_spur)
     m, rl, br, st, bat, mb = (rep["mass"], rep["roadload"], rep["brakes"],
                               rep["steering"], rep["battery"], rep["mass"])
 
@@ -39,25 +47,29 @@ def build(motor_torque=32.0):
         ("트랙션 한계", f"{rl['T_traction_axle']:.0f} N·m"),
         ("총 감속비", f"{rl['i_total']:.2f} : 1"),
     ])
-    drivetrain = card("구동계 (PLA 유성)", [
-        ("유성 잇수", f"sun{dd['Zs']} / planet{dd['Zp']}×3 / ring{dd['Zr']}"),
-        ("유성 공통모듈", f"m{dd['m_planet']:.0f}"),
-        ("차동 공통모듈", f"m{dd['m_diff']:.0f}"),
-        ("실 감속비", f"{dd['i_act']:.2f} : 1"),
-        ("바퀴 토크", f"{dd['T_wheel']:.0f} N·m"),
+    stg = dd["stages"]                       # spur_stages() dict 리스트
+    teeth = " / ".join(f"{s['z_pinion']}T→{s['z_gear']}T" for s in stg)
+    mods = " / ".join(f"m{s['m']:.1f}" for s in stg)
+    drivetrain = card("구동계 (PLA 스퍼 2단 헤링본)", [
+        ("단별 잇수", teeth),
+        ("단별 모듈", mods),
+        ("차동 공통모듈", f"m{dd['m_diff']:.2f} (베벨 {dd['Z_side']}/{dd['Z_spider']}T)"),
+        ("실 감속비", f"{dd['i_act']:.3f} : 1"),
+        ("설계토크 지배", dd["torque_governed_by"]),
+        ("바퀴 총/개별 토크", f"{dd['T_out']:.0f} / {dd['T_wheel']:.0f} N·m"),
     ])
-    brakes = card("브레이크 (4륜 디스크)", [
-        ("감속", f"{br['decel_g']:.1f} g"),
+    brakes = card("제동 (회생 주제동 + 기계식 백업)", [
+        ("요구 감속(참조)", f"{br['decel_g']:.1f} g"),
         ("정지거리(40km/h)", f"{br['stop_dist_m']:.1f} m"),
-        ("앞바퀴 토크", f"{br['T_front_wheel']:.0f} N·m"),
-        ("뒤바퀴 토크", f"{br['T_rear_wheel']:.0f} N·m"),
+        ("앞바퀴 요구토크", f"{br['T_front_wheel']:.0f} N·m"),
+        ("뒤바퀴 요구토크", f"{br['T_rear_wheel']:.0f} N·m"),
     ])
     steering = card("조향 (애커먼)", [
         ("휠베이스 / 트랙", f"{st['wheelbase_m']:.2f} / {st['track_m']:.2f} m"),
         ("안쪽 / 바깥 조향각", f"{st['inner_deg']:.0f}° / {st['outer_deg']:.0f}°"),
         ("회전반경", f"{st['turn_radius_m']:.1f} m"),
     ])
-    battery = card("배터리 (72V)", [
+    battery = card(f"배터리 ({bat['V_sys']:.0f}V 산정치)", [
         ("팩 에너지", f"{bat['pack_kWh']:.1f} kWh"),
         ("용량", f"{bat['Ah']:.0f} Ah"),
         ("LFP 질량", f"{bat['mass_LFP_kg']:.0f} kg"),
@@ -71,7 +83,7 @@ def build(motor_torque=32.0):
         ("공차 / 총(운전자+)", f"{m['curb']:.0f} / {total:.0f} kg"),
     ])
 
-    planetary_img = img_b64(f"{OUT}/planetary_render.png")
+    powertrain_img = img_b64(f"{OUT}/powertrain_render.png")
     wheel_img = img_b64(f"{OUT}/wheel_render.png")
     diff_img = img_b64(f"{OUT}/differential_3d.png")
 
@@ -102,8 +114,8 @@ figure img{{width:100%;height:auto;border-radius:6px}}figcaption{{color:var(--mu
 <h1>DIY 전기 마이크로카 — 설계 대시보드</h1>
 <p class="sub">L{v.length_m}×W{v.width_m}m · {v.n_seat}인 · 목표 {v.top_kmh:.0f}km/h · 입력 모터 {motor_torque:.0f} N·m@{v.motor_rpm:.0f}rpm · <span class="mono">공식 산출</span></p>
 <div class="grid">{powertrain}{drivetrain}{brakes}{steering}{battery}{mass}</div>
-<div class="figs">{figure(planetary_img,'PLA 유성 감속기 (조립조건 만족)')}{figure(wheel_img,'벌집 비공기압 휠')}{figure(diff_img,'차동기어 원리')}</div>
-<p class="note"><b>재료</b>: Al8080 프레임 제외 전부 PLA/TPU. <b>정직</b>: 프린트 기어·차동·CV는 실측 25~35% 강도(연속주행 한계) → 저속·단발 검증용, 구동토크는 컨트롤러 전류제한 권장. 단일단 유성 고비율은 링 과대 → 2단 유성 권장(R1).</p>
+<div class="figs">{figure(powertrain_img,'스퍼 2단 e-액슬 파워트레인')}{figure(wheel_img,'벌집 비공기압 휠')}{figure(diff_img,'차동기어 원리')}</div>
+<p class="note"><b>DEPRECATED</b>: 납품 산출물은 <code>car/src/ev/onepager.py</code> 가 만든다. 이 대시보드는 구세대 스냅샷(regen 파이프라인 미등록). <b>재료</b>: Al8080 프레임 제외 전부 PLA/TPU. <b>정직</b>: 프린트 기어·차동·CV는 실측 25~35% 강도(연속주행 한계) → 저속·단발 검증용, 구동토크는 컨트롤러 전류제한 권장.</p>
 </div></body></html>"""
     os.makedirs(OUT, exist_ok=True)
     Path(f"{OUT}/ev_dashboard.html").write_text(html, encoding="utf-8")
@@ -113,6 +125,7 @@ figure img{{width:100%;height:auto;border-radius:6px}}figcaption{{color:var(--mu
 if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("--motor-torque", type=float, default=32.0)
+    ap.add_argument("--motor-torque", type=float, default=20.0)
+    ap.add_argument("--motor-rpm", type=float, default=3000.0)
     a = ap.parse_args()
-    build(a.motor_torque)
+    build(a.motor_torque, a.motor_rpm)
