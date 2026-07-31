@@ -37,7 +37,8 @@ from ev.frame3d import (AL_YIELD, AL_E, STEEL_YIELD, SLOT_LIP_T, SADDLE_TIE,
 from ev.suspension3d import (strap_geom, FOOT_STRAP, YTIE, CROSS_SEC, SLOT_W,
                              FILLET_R, SPINE_SLOT_CY,
                              PLA_BEND, PLA_SHEAR, PLA_COMP, PLA_E,
-                             DESIGN_MASS_KG, DYN)
+                             PLA_SUS_BEND, SUS_RATIO, SUS_LOAD,
+                             DESIGN_MASS_KG, DYN, DYN_SUS)
 
 # ============================ LITERATURE 상수 ================================
 # 전부 문헌/벤더 라벨값. 실측·시험 데이터가 나오면 여기만 교체한다.
@@ -57,6 +58,30 @@ WALL_T = 2.0            # 압출재 외벽 두께 [mm] (벽 국부압축/관통�
 # SLOT_LIP_T (=2.0, frame3d) : T슬롯 립 두께. 3D 단면은 솔리드 근사라 모델 실측 불가.
 
 SF_MIN = 2.0            # 이 미만은 [!] (조인트는 단일 고장점 -> 부재보다 높게 요구)
+
+# ===================== [2026-07-31] 지속하중 이원 판정 =========================
+# 종전 이 파일은 '과도 2g x PLA 17MPa' 한 케이스만 봤다. 그런데 J1/J2 가 받는 것은
+# **스프링 정적 프리로드**다 - 차가 서 있는 동안 계속 걸린다. FDM PLA 는 상온에서도
+# 크리프하므로 이 경로에는 suspension3d 와 같은 규약(지속 = 1g x PLA_SUS 5.0MPa)을
+# 걸어야 한다(R1 채택 사항). 규약은 suspension3d 가 단일 선언하고 여기서는 읽기만 한다.
+#
+# 무엇이 '지속'인가 (suspension3d.load_set 과 같은 판단):
+#   J1/J2 쇼크타워 발  : 스프링 정적 프리로드 -> 지속. 하중비 SUS_LOAD(=1g/2g).
+#   J3 새들 X 정지구조 : 같은 스트럿 경로(다리C 축력)에서 나온다 -> 지속.
+#   J4 시트 클램프     : 탑승자 착석 -> 지속(1g).
+#   J5 조향랙          : 조향 반력. 정차 중 0 -> **지속 케이스 없음**.
+#   J6 배터리          : 수직은 팩 자중이라 지속(1g). 횡 1g / 리바운드 3g 는 과도.
+# 재료별 지속허용: **PLA 만 감쇠**한다(x SUS_RATIO). AL 압출/강 볼트/T너트는 상온
+# 지속하중에서 크리프하지 않으므로 허용치가 두 케이스에서 같다.
+SUS_OF = {"J1": SUS_LOAD, "J2": SUS_LOAD, "J3": SUS_LOAD, "J4": SUS_LOAD,
+          "J5": 0.0, "J6": SUS_LOAD}
+
+
+def _mat_of(name):
+    """모드 이름 -> 지속허용 감쇠 대상인가. 프린트 PLA 부재만 크리프한다.
+    (모드 이름에 'PLA' 를 반드시 적어두는 것이 이 분류의 규약이고, report() 가
+     분류 결과를 매 실행 목록으로 출력해 감사 가능하게 한다.)"""
+    return "PLA" if "PLA" in name else "METAL"
 
 
 # ============================ 용량경로 함수 ==================================
@@ -288,7 +313,7 @@ def build_joints():
             ("Y순 -> PLA 페데스탈 뿌리 굽힘", Fy_net,
              PLA_BEND * Z_ped / sg["ped_h"], "-",
              "%.0fx%.0f, 높이 %.0f" % (yt["w"], sg["ped_y"], sg["ped_h"])),
-            ("수직압축 -> 페데스탈 순접촉 면압", abs(fzA), cap_pla_bearing(A_ped),
+            ("수직압축 -> PLA 페데스탈 순접촉 면압", abs(fzA), cap_pla_bearing(A_ped),
              "직교", "%.0f mm2 (척추 하면)" % A_ped),
             ("Y순 -> 척추 하면 벽 슬롯벽~코너 압축", Fy_net,
              cap_wall_comp(1, sg["key_len"]), "직교",
@@ -388,8 +413,8 @@ def build_joints():
         modes=[
             ("수직 AL 슬롯 립 베어링", Fv, cap_slot_bearing(n_foot), "직교", ""),
             ("횡 1g T너트 인발", Fl, cap_tnut_pullout(n_foot // 2), "축",
-             "편측 2발이 받음"),
-            ("리바운드 3g T너트 인발", Fr, cap_tnut_pullout(n_foot), "축", ""),
+             "편측 2발이 받음", 0.0),
+            ("리바운드 3g T너트 인발", Fr, cap_tnut_pullout(n_foot), "축", "", 0.0),
             ("볼트 전단(수직)", Fv, cap_bolt_shear(n_foot), "-", ""),
         ]))
     return J, tr
@@ -408,10 +433,31 @@ HANDOFF = {
 # 지배모드가 SF>=2 라도 반드시 남겨야 하는 가정/한계(정직한 천장). 통과해도 출력한다.
 # 전 PLA 전환으로 숫자가 전부 바뀌었으므로 상수 텍스트가 아니라 '그때그때 계산'한다
 # (선언-구현 간극 금지: 캐비어트에 낡은 숫자를 남기지 않는다).
+def _modes(j):
+    """모드 튜플 -> **이원(과도/지속) 판정** dict.
+    튜플 6번째 원소가 있으면 그 모드만의 지속하중비(없으면 조인트 기본 SUS_OF).
+    지속 허용은 PLA 부재만 x SUS_RATIO 로 감쇠한다(금속은 상온 크리프 없음)."""
+    s_j = SUS_OF.get(j["id"], 0.0)
+    for m in j["modes"]:
+        name, dem, cap, axis, note = m[:5]
+        s = m[5] if len(m) > 5 else s_j
+        mat = _mat_of(name)
+        cap_s = cap * SUS_RATIO if mat == "PLA" else cap
+        dem_s = dem * s
+        sf_t = cap / dem if dem > 1e-9 else float("inf")
+        sf_s = cap_s / dem_s if dem_s > 1e-9 else float("inf")
+        yield dict(name=name, dem=dem, cap=cap, axis=axis, note=note, mat=mat,
+                   sus=s, dem_sus=dem_s, cap_sus=cap_s, sf_tr=sf_t, sf_sus=sf_s,
+                   sf=min(sf_t, sf_s), gov=("과도" if sf_t <= sf_s else "지속"),
+                   ref=(name.startswith("(") or name.startswith("[종전]")
+                        or axis == "보조"))
+
+
 def _sf_of(j, key):
-    for name, dem, cap, axis, note in j["modes"]:
-        if key in name:
-            return cap / dem if dem > 0 else float("inf")
+    """모드 이름에 key 가 든 모드의 **지배 케이스 SF**."""
+    for m in _modes(j):
+        if key in m["name"]:
+            return m["sf"]
     return float("nan")
 
 
@@ -441,11 +487,12 @@ def build_caveats(J):
                "즉 이 항목은 '가정에 기대지 않고도' 닫혔다."
                % (sf_wall, sf_udl, sw["bot_t"], stiff, sf_udl)),
         ("J1", "X 경로는 이제 PLA 측이 지배한다(키 뿌리 전단 SF %.2f < AL 립 베어링 "
-               "SF %.2f). PLA 전단 %.1fMPa 는 '연속하중 크리프 허용'을 2g 동하중에 "
-               "그대로 건 값이라 이중 보수적이지만, 층간 접착이 약한 방향으로 프린트되면 "
-               "실측이 이보다 낮을 수 있다 - 키는 반드시 전단면이 적층면과 직교하도록 "
-               "(즉 발판을 눕혀서) 프린트할 것. 이건 도면 주기사항이지 해석값이 아니다."
-               % (sf_key, sf_lip, PLA_SHEAR)),
+               "SF %.2f) - 그리고 그 지배는 **지속 케이스**다(스프링 정적 프리로드가 "
+               "계속 걸린다 -> 허용 전단 %.1f -> %.2f MPa). 즉 이 조인트의 크기를 정한 "
+               "것은 범프 충격이 아니라 크리프다. 층간 접착이 약한 방향으로 프린트되면 "
+               "실측이 이보다 더 낮으므로, 키는 반드시 전단면이 적층면과 직교하도록 "
+               "(즉 발판을 눕혀서) 프린트할 것 - 도면 주기사항이지 해석값이 아니다."
+               % (sf_key, sf_lip, PLA_SHEAR, PLA_SHEAR * SUS_RATIO)),
         ("J2", "Y 경로의 최종 반력점은 척추다. 발A/발B 의 Y분력이 %+.0fN / %+.0fN 로 "
                "거의 상쇄돼 측당 순분력은 %.0fN 뿐이다(Y타이가 의도한 결과이고, 좌우 "
                "타워끼리도 미러 대칭이라 척추 안에서 다시 자기평형이다). 다만 이 상쇄는 "
@@ -476,8 +523,11 @@ def report():
           % STEEL_YIELD)
     print("  PLA     : 굽힘/인장 %.1f  전단 %.1f  면압 %.1f MPa  E %.0fMPa "
           "(타워 발판·Y타이·키 - 결정 1)" % (PLA_BEND, PLA_SHEAR, PLA_COMP, PLA_E))
-    print("  하중기준: 설계질량 %.0fkg x %.1fg (종전 337kg) 요구 SF >= %.1f"
-          % (DESIGN_MASS_KG, DYN, SF_MIN))
+    print("  하중기준: 설계질량 %.0fkg. **이원 판정** 과도 %.1fg x PLA %.1fMPa / "
+          "지속 %.1fg x PLA %.1fMPa" % (DESIGN_MASS_KG, DYN, PLA_BEND, DYN_SUS,
+                                       PLA_SUS_BEND))
+    print("            (지속 = 스프링 정적 프리로드/착석/팩 자중처럼 '수 시간 걸리는' "
+          "하중. PLA 만 감쇠) 요구 SF >= %.1f" % SF_MIN)
     print("  전부 문헌/벤더 라벨값. 실측 시험치가 나오면 상수만 교체한다.")
 
     findings, summary = [], []
@@ -487,24 +537,30 @@ def report():
         print("  %s  %s" % (j["id"], j["name"]))
         print("      %s" % j["note"])
         print("      수요: %s" % j["demand_txt"])
-        print("      %-38s%9s%9s%7s %s"
-              % ("용량경로(모드)", "수요[N]", "용량[N]", "SF", "슬롯축"))
+        s_j = SUS_OF.get(j["id"], 0.0)
+        print("      지속 케이스: %s" % (
+            "하중비 %.2f (= %.0fg/%.0fg)  PLA 허용 x%.3f -> %.2f MPa"
+            % (s_j, DYN_SUS, DYN, SUS_RATIO, PLA_SUS_BEND) if s_j > 0 else
+            "없음 (정차 중 이 하중은 0) -> 과도가 항상 지배"))
+        print("      %-36s%8s%8s%7s%8s%7s %-5s %s"
+              % ("용량경로(모드)", "과도수요", "용량", "과도SF", "지속수요", "지속SF",
+                 "슬롯축", "지배"))
         gov, par = None, []
-        for name, dem, cap, axis, note in j["modes"]:
-            sf = cap / dem if dem > 0 else float("inf")
-            # ref = 참고행(대안/종전 상정). 보조 = 병렬 여유분이라 지배모드에서 제외.
-            ref = name.startswith("(") or name.startswith("[종전]") or axis == "보조"
-            flag = "" if (sf >= SF_MIN or ref) else "  [!]"
-            print("      %-38s%9.0f%9.0f%7.2f %-5s%s%s"
-                  % (name, dem, cap, sf, axis, flag,
-                     ("  " + note) if note else ""))
-            if "병렬" in name:
-                par.append(sf)
-            elif not ref and (gov is None or sf < gov[1]):
-                gov = (name, sf, axis)
+        for m in _modes(j):
+            flag = "" if (m["sf"] >= SF_MIN or m["ref"]) else "  [!]"
+            print("      %-36s%8.0f%8.0f%7.2f%8.0f%7s %-5s %-4s%s%s"
+                  % (m["name"], m["dem"], m["cap"], m["sf_tr"], m["dem_sus"],
+                     ("  -  " if m["sf_sus"] == float("inf") else
+                      "%5.2f" % m["sf_sus"]),
+                     m["axis"], m["gov"], flag,
+                     ("  " + m["note"]) if m["note"] else ""))
+            if "병렬" in m["name"]:
+                par.append(m["sf"])
+            elif not m["ref"] and (gov is None or m["sf"] < gov[1]):
+                gov = (m["name"], m["sf"], m["axis"], m["gov"])
         # 지배모드 SF. 같은 하중에 병렬 합성 경로가 있으면 그 값을 함께 본다.
         sf_par = max(par) if par else gov[1]
-        gov_txt = "%s SF %.2f" % (gov[0], gov[1])
+        gov_txt = "%s SF %.2f (%s 케이스)" % (gov[0], gov[1], gov[3])
         if par:
             gov_txt += "  (병렬 합성 경로 SF %.2f)" % sf_par
         ok = max(gov[1], sf_par) >= SF_MIN
@@ -512,7 +568,8 @@ def report():
         print("      => 지배모드: %s   %s%s"
               % (gov_txt, "OK" if ok else "[!] SF<2",
                  "  [~] 마찰(미끄럼) 지배 - 구조적 정지구조 없음" if slip else ""))
-        summary.append((j["id"], j["name"], gov[0], gov[1], sf_par, ok, slip))
+        summary.append((j["id"], j["name"], gov[0], gov[1], sf_par, ok, slip,
+                        gov[3], s_j))
         if not ok:
             findings.append((j["id"], gov[0], gov[1], "SF<%.1f" % SF_MIN))
         elif slip:
@@ -520,13 +577,25 @@ def report():
 
     print("")
     print(line)
-    print("  요약 - 조인트별 지배모드 / 최소 SF")
+    print("  요약 - 조인트별 지배모드 / 지배 케이스 / 최소 SF (요구 >= %.1f)" % SF_MIN)
     print(line)
-    print("  %-4s%-32s%-26s%7s%7s" % ("ID", "조인트", "지배모드", "SF", "합성"))
-    for jid, name, gname, sf, sfp, ok, slip in summary:
-        print("  %-4s%-32s%-26s%7.2f%7.2f%s"
-              % (jid, name[:31], gname[:25], sf, sfp,
+    print("  %-4s%-28s%-24s%6s%7s%7s%7s"
+          % ("ID", "조인트", "지배모드", "지배", "SF", "합성", "지속비"))
+    for jid, name, gname, sf, sfp, ok, slip, case, s_j in summary:
+        print("  %-4s%-28s%-24s%6s%7.2f%7.2f%7.2f%s"
+              % (jid, name[:27], gname[:23], case, sf, sfp, s_j,
                  ("  [!]" if not ok else "") + ("  [~]마찰지배" if slip else "")))
+    n_sus = sum(1 for r in summary if r[7] == "지속")
+    print("  지배 케이스: 지속 %d / 과도 %d 조인트. 지속 판정은 '스프링 정적 프리로드가"
+          % (n_sus, len(summary) - n_sus))
+    print("  계속 걸린다'는 사실에서 나오고, PLA 허용만 x%.3f 로 감쇠한다(금속 불변)."
+          % SUS_RATIO)
+    pla_modes = sorted({m["name"] for j in J for m in _modes(j)
+                        if m["mat"] == "PLA"})
+    print("  PLA(크리프 감쇠 대상)로 분류된 모드 %d개 - 분류 감사용 전량 출력:"
+          % len(pla_modes))
+    for nm in pla_modes:
+        print("    - %s" % nm)
     print(line)
     if findings:
         print("설계 소견(정직):")

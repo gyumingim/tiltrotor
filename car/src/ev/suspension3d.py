@@ -35,6 +35,10 @@ import build123d as bd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # 프레임측 기준값은 재선언 금지 - frame3d 공개상수를 읽기전용으로 받는다(단일 진실원천).
 from ev.frame3d import PROFILES, CROSS_PROFILE, SPINE_HALF_W, Z_TOP, SADDLE
+# 프린터 공정값도 재선언 금지 - 베드는 gearbox_spur3d, 베드여유/분할 SF 는 powertrain3d
+# (반축 분할)가 이미 선언한 값을 그대로 쓴다.
+from ev.gearbox_spur3d import BED as PRINT_BED
+from ev.powertrain3d import BED_MARGIN, SPLIT_SF
 
 
 # ============================ 재료 상수 (문헌 라벨값) ==========================
@@ -129,6 +133,12 @@ COTS_METAL = (
     ("6008 深溝 볼베어링 (40x68x15)", 4, "휠 허브 베어링 (코너당 2) - PLA 스핀들 시트에 압입"),
     ("M6 볼트", 6, "스트럿 아이/타워 판재 체결"),
     ("주차 브레이크 케이블 + 조정 너트", 2, "밴드 브레이크 액추에이션"),
+    # [W2D] 베드 초과 부재 분할이 만든 체결구 - 수량은 splice_plan() 이 푼 값이
+    # 유일 진실원천이고 splice_report() 가 매 실행 출력한다(여기 숫자는 코너 1개 기준).
+    ("M8 볼트/너트 + 와셔 8.8", 10, "하암 랩 스플라이스(스팬 6 + 밑변 4) [W2D]"),
+    ("M8 볼트/너트 + 와셔 8.8", 6, "상암 랩 스플라이스(이음 2개) [W2D]"),
+    ("M8 볼트/너트 8.8", 1, "Y타이 랩 스플라이스 [W2D]"),
+    ("M6 볼트/너트 8.8", 4, "쇼크타워 다리C 플러그 이음 [W2D]"),
 )
 
 # ============================ 단면/치수 상수 ==================================
@@ -362,17 +372,510 @@ def _bar(p1, p2, h, t, label, up=(0.0, 0.0, 1.0)):
     return obj
 
 
+# ============ [W2D] 베드 초과 부재 분할 (랩 스플라이스 / 플러그 스플라이스) ========
+# 왜 필요한가: parts_export 가 베드 256^3(Z회전 탐색)에 대해 PLA_LCA 414 / PLA_UCA 386 /
+# PLA_tower_ytie 368 / PLA_tower_leg_C 260x189 을 OVERSIZE 로 잡았다. 이 절은 그 넷을
+# **수치로** 나눈다 - 조각수·절단위치·랩길이·텅 두께비를 전부 '푼다'(손으로 적지 않는다).
+#
+# 랩 스플라이스의 물리(왜 반두께 랩이 아닌가):
+#   판재를 절단면에서 t/2 씩 겹치면 각 텅의 단면계수가 Z=b(t/2)^2/6 = 원단면의 1/4 이
+#   되어 응력이 4배가 된다. 등강도 삼각판은 스팬 전체에서 sigma 가 일정하므로(=SF 2)
+#   4배는 곧 SF 0.5 다. 그래서 텅 두께비 f = t_tongue/t 를 **강도식으로 푼다**:
+#       sigma = 6 M / (b (f t)^2) <= allow  ->  f = sqrt(6 M SF /(b t^2 allow))
+#   f 가 1.0 이면 랩 대역 총두께가 2t 인 '국부 보스'가 된다(질량 증가는 리포트가 출력).
+BOLT_EDGE_K = 1.5        # 볼트 연단거리 = 이 계수 x 볼트경 (판재 관용값)
+ARM_BOLT_D = 8.0         # 상/하암 스플라이스 볼트 M8 (COTS)
+TIE_BOLT_D = 8.0         # Y타이 스플라이스 볼트 M8 (랩이 짧아 1개/열로 간다)
+LEG_BOLT_D = 6.0         # 타워 다리 스플라이스 볼트 M6
+LEG_PLUG_FIT = 0.30      # 각관 플러그 사방 간극 [mm]
+SPLICE_LAP_REQ = 80.0    # 요구 랩 길이 [mm] (베드가 허용하는 한 이 값을 쓴다)
+BED_LIM = min(PRINT_BED[0], PRINT_BED[1]) - BED_MARGIN     # 평면 조각 한계 [mm]
+
+
+def _big(axis, c, sgn, B=4000.0):
+    """반공간 박스: sgn=-1 -> axis <= c, +1 -> axis >= c."""
+    i = {"x": 0, "y": 1, "z": 2}[axis]
+    o = [0.0, 0.0, 0.0]
+    o[i] = c + sgn * B / 2
+    return bd.Pos(*o) * bd.Box(B, B, B)
+
+
+def _slab(axis, c, w, B=4000.0):
+    """축 axis 방향 폭 w 의 무한 슬래브(중심 c)."""
+    i = {"x": 0, "y": 1, "z": 2}[axis]
+    o = [0.0, 0.0, 0.0]
+    o[i] = c
+    s = [B, B, B]
+    s[i] = w
+    return bd.Pos(*o) * bd.Box(*s)
+
+
+def _plane_side(origin, n_hat, sgn, B=4000.0):
+    """판재 중립면 기준 반공간(sgn=+1 = 법선쪽)."""
+    return bd.Plane(origin=tuple(np.array(origin, float)),
+                    z_dir=tuple(sgn * np.array(n_hat, float))).location * \
+        bd.Pos(0, 0, B / 2) * bd.Box(B, B, B)
+
+
+def _split_plate(face, plate, t, specs, cut=None, n_hat=None, origin=None):
+    """평판(중립면 face, 두께 t)을 랩 스플라이스 목록 specs 로 나눈다.
+
+    spec = dict(parent, axis, c, lap, f, lo, hi, limit=None)
+      parent : 나눌 조각의 접미(최초 조각은 "")
+      axis/c : 절단면(전역 X 또는 Y = 상수)
+      lap    : 겹침 길이, f : 텅 두께비
+      lo/hi  : 새 조각 접미 (lo = axis 좌표가 작은 쪽)
+      limit  : (axis, c, sgn) - 이 반공간 **안에서만** 랩을 만들고, 밖에서는 맞대기.
+               (LCA 밑변 절단이 주 랩대역까지 침범하지 않게 하는 장치)
+    반환 [(접미, 솔리드), ...]"""
+    pts = np.array([(v.X, v.Y, v.Z) for v in face.vertices()], float)
+    if n_hat is None:
+        n_hat = np.cross(pts[1] - pts[0], pts[2] - pts[0])
+        n_hat = n_hat / np.linalg.norm(n_hat)
+    if origin is None:
+        origin = pts.mean(axis=0)
+    # [지상고 보존] 랩 대역(총두께 2ft)을 중립면에 대칭으로 두면 판재 하면보다
+    # ft - t/2 만큼 **아래로** 내려간다. 하암은 그 값이 17.5mm 라 전축 최저점이
+    # 129.5 -> 119.0 으로 떨어져 지상고 요구(frame3d.GROUND_CLEAR_MIN)를 깼다
+    # (test_geom3d 실측). 그래서 랩 보스는 **판재 하면에 맞춰 위로만** 키운다:
+    #   보스 = [하면, 하면 + 2ft]  ->  최저점이 분할 전과 정확히 같다.
+    n_up = n_hat if n_hat[2] >= 0 else -n_hat
+
+    def thick(f, sh):
+        s = bd.extrude(bd.Pos(*(n_up * sh)) * face, amount=f * t, both=True)
+        return (s - cut) if cut is not None else s
+
+    pieces = {"": plate}
+    for sp in specs:
+        src = pieces.pop(sp["parent"])
+        ax, c, L, f = sp["axis"], sp["c"], sp["lap"], sp["f"]
+        sh = f * t - t / 2.0                       # 랩 대역 중심의 상방 오프셋
+        og = origin + n_up * sh
+        side = {+1: _plane_side(og, n_hat, +1), -1: _plane_side(og, n_hat, -1)}
+        band = _slab(ax, c, L)
+        tk = thick(f, sh) & band
+        lim = sp.get("limit")
+        R = _big(lim[0], lim[1], lim[2]) if lim else None
+        made = {}
+        for sgn, key in ((-1, "lo"), (+1, "hi")):
+            body = src & _big(ax, c + sgn * L / 2, sgn)
+            tongue = tk & side[sgn]
+            if R is not None:
+                body = (body & R) + (src & _big(ax, c, sgn) & _big(lim[0], lim[1],
+                                                                   -lim[2]))
+                tongue = tongue & R
+            made[sp[key]] = body + tongue
+        for h in _splice_holes(sp, n_hat, origin):     # 랩 볼트 관통공(양쪽 동시)
+            for k in made:
+                made[k] = made[k] - h
+        pieces.update(made)
+    return list(pieces.items())
+
+
+def _splice_holes(sp, n_hat, origin, depth=600.0):
+    """스플라이스 랩 볼트 관통공(판재 법선 방향). 위치는 splice_check 가 푼
+    n_row x n_per_row 와 열간거리 d_row 를 그대로 쓴다(재유도 금지)."""
+    ck = sp["check"]
+    ax, cr = sp["axis"], sp["cross"]
+    rows = [sp["c"]] if ck["n_row"] == 1 else \
+        [sp["c"] - ck["d_row"] / 2, sp["c"] + ck["d_row"] / 2]
+    n = ck["n_per_row"]
+    qs = [sp["cross_c"] + sp["cross_w"] * 0.8 * ((i + 0.5) / n - 0.5)
+          for i in range(n)]
+    out = []
+    for r in rows:
+        for q in qs:
+            p = {ax: r, cr: q}
+            o = np.array([p.get("x", origin[0]), p.get("y", origin[1]), origin[2]],
+                         float)
+            out.append(bd.Plane(origin=tuple(o), z_dir=tuple(n_hat)).location *
+                       bd.Cylinder(ck["d_bolt"] * 0.8 / 2 + 0.4, depth))
+    return out
+
+
+def _splice_bolts(axis, c, lap, cross_axis, cross_pos, d_bolt, n_hat, origin,
+                  depth=400.0):
+    """스플라이스 볼트 관통공(판재 법선 방향). 2열 x len(cross_pos) 개.
+    열 간격 d_row = lap - 2 x 연단거리 -> 이 값이 모멘트 커플의 팔이다."""
+    edge = BOLT_EDGE_K * d_bolt
+    d_row = max(lap - 2 * edge, 4.0)
+    holes = []
+    for s in (-1, +1):
+        for q in cross_pos:
+            p = {axis: c + s * d_row / 2, cross_axis: q}
+            o = np.array([p.get("x", 0.0), p.get("y", 0.0), 0.0], float)
+            o[2] = origin[2]
+            holes.append(bd.Plane(origin=tuple(o), z_dir=tuple(n_hat)).location *
+                         bd.Cylinder(d_bolt * 0.8 / 2 + 0.4, depth))
+    return holes, d_row
+
+
+def _bolt_area(d):
+    """M5/M6/M8/M10 응력단면적 [mm2] (ISO 898-1 표값)."""
+    return {5: 14.2, 6: 20.1, 8: 36.6, 10: 58.0}[int(round(d))]
+
+
+def _bolt_tau_allow():
+    """COTS 볼트 전단허용 [MPa]. 선언은 joints.py 하나뿐이다(재선언 금지) - joints 가
+    이 파일을 import 하므로 순환을 피해 **호출시점**에 읽는다."""
+    from ev.joints import TAU_ALLOW
+    return TAU_ALLOW
+
+
+def splice_check(name, M_tr, V_tr, b, t, lap, d_bolt, n_per_row=None, n_row=2,
+                 N_tr=0.0, sus=SUS_LOAD, f_max=1.0, n_max=4):
+    """랩 스플라이스 1개의 이원(과도/지속) 판정 - **텅 두께비 f 와 볼트 수를 푼다**.
+
+    (1) 텅 두께비 f : 굽힘 sigma=6M/(b(ft)^2) 과 축응력 N/(b f t) 가 과도/지속 양쪽
+        에서 SF_MIN 을 만족하는 최소값(0.05 눈금, 상한 f_max=1 -> 랩 총두께 2t)
+    (2) 볼트군 : 모멘트 커플 F_row = M/d_row (d_row = lap - 2 x 연단거리),
+        볼트 1개 하중 F_b = hypot(F_row/n_per_row, (V+N)/n_tot).
+        n_per_row 를 주지 않으면 **SF_MIN 을 만족하는 최소 개수를 푼다**.
+    (3) 판정 모드 : 텅 굽힘+축 / 볼트공 지압 / 텅 연단 전단(인발) / 볼트 전단
+    지속 하중은 수직하중 계열이므로 X_sus = X_tr x SUS_LOAD (load_set 과 같은 규약)."""
+    tau_bolt = _bolt_tau_allow()
+    M_su, V_su, N_su = M_tr * sus, V_tr * sus, N_tr * sus
+    f = 0.0
+    for M, N, allow in ((M_tr, N_tr, PLA_BEND), (M_su, N_su, PLA_SUS_BEND)):
+        if M > 0:
+            f = max(f, math.sqrt(SF_MIN * 6.0 * M / (b * t ** 2 * allow)))
+        if N > 0:
+            f = max(f, SF_MIN * N / (b * t * allow))
+    f = min(max(_ceil_q(f, 0.05), 0.5), f_max)
+    # 연단거리는 '요구값'이 아니라 **실제로 확보 가능한 값**이다 - 랩이 짧으면
+    # lap/2 로 잘린다(이 클램프가 없으면 인발 전단 SF 를 과대평가한다).
+    edge = min(BOLT_EDGE_K * d_bolt, lap / 2.0)
+    d_row = max(lap - 2 * edge, 4.0)
+    A_s = _bolt_area(d_bolt)
+
+    def eval_n(n_pr):
+        n_tot = n_row * n_pr
+        F_t = math.hypot(M_tr / d_row / n_pr, (V_tr + N_tr) / n_tot)
+        F_s = math.hypot(M_su / d_row / n_pr, (V_su + N_su) / n_tot)
+        rows = [("텅 굽힘+축 sigma=6M/(b(ft)^2)+N/(b f t)",
+                 6.0 * M_tr / (b * (f * t) ** 2) + N_tr / (b * f * t), PLA_BEND,
+                 6.0 * M_su / (b * (f * t) ** 2) + N_su / (b * f * t), PLA_SUS_BEND),
+                ("볼트공 지압 p=F/(d f t)", F_t / (d_bolt * f * t), PLA_COMP,
+                 F_s / (d_bolt * f * t), PLA_SUS_COMP),
+                ("텅 연단 전단 tau=F/(2 e f t)", F_t / (2 * edge * f * t), PLA_SHEAR,
+                 F_s / (2 * edge * f * t), PLA_SUS_SHEAR),
+                ("볼트 전단 tau=F/As (강8.8)", F_t / A_s, tau_bolt,
+                 F_s / A_s, tau_bolt)]
+        out = []
+        for nm, dt, at, ds, asu in rows:
+            sf_t = at / dt if dt > 1e-12 else float("inf")
+            sf_s = asu / ds if ds > 1e-12 else float("inf")
+            out.append(dict(mode=nm, sig_tr=dt, allow_tr=at, sig_sus=ds,
+                            allow_sus=asu, sf_tr=sf_t, sf_sus=sf_s,
+                            sf=min(sf_t, sf_s),
+                            gov="과도" if sf_t <= sf_s else "지속"))
+        return out, F_t
+    if n_per_row is None:
+        n_per_row = 1
+        while n_per_row < n_max:
+            out, _F = eval_n(n_per_row)
+            if min(r["sf"] for r in out) >= SF_MIN:
+                break
+            n_per_row += 1
+    rows, F_b = eval_n(n_per_row)
+    return dict(name=name, f=f, lap=lap, d_row=d_row, edge=edge, n_row=n_row,
+                n_per_row=n_per_row, n_bolt=n_row * n_per_row, d_bolt=d_bolt,
+                M_tr=M_tr, V_tr=V_tr, N_tr=N_tr, b=b, t=t, F_bolt=F_b, rows=rows,
+                sf=min(r["sf"] for r in rows))
+
+
+def _fit_cuts(H, lim, lap_req, keepout=(), clear=4.0, step=2.0, n_min=1):
+    """길이 H 의 부재를 조각 <= lim 로 나누는 (절단위치[], 랩). n 최소 -> 랩 최대 ->
+    조각 균형 순으로 고른다. keepout = 절단 밴드가 걸치면 안 되는 [(a,b),...]."""
+    def ok(u, lap):
+        a, b = u - lap / 2 - clear, u + lap / 2 + clear
+        return a >= 0 and b <= H and all(b <= k0 or a >= k1 for k0, k1 in keepout)
+
+    def spans(us, lap):
+        e = [0.0] + [u - lap / 2 for u in us]
+        g = [u + lap / 2 for u in us] + [H]
+        return [g[i] - e[i] for i in range(len(us) + 1)]
+    for n in range(max(1, n_min), 4):
+        lap = float(lap_req)
+        while lap >= 12.0:
+            cand = [u for u in np.arange(lap / 2 + clear, H - lap / 2 - clear + 1e-9,
+                                         step) if ok(u, lap)]
+            best = None
+            if n == 1:
+                for u in cand:
+                    p = spans([u], lap)
+                    if max(p) <= lim and (best is None or max(p) < best[1]):
+                        best = ([u], max(p))
+            elif n == 2:
+                for i, u0 in enumerate(cand):
+                    for u1 in cand[i + 1:]:
+                        if u1 - u0 < lap:
+                            continue
+                        p = spans([u0, u1], lap)
+                        if max(p) <= lim and (best is None or max(p) < best[1]):
+                            best = ([u0, u1], max(p))
+            else:
+                q = (H + 3 * lap) / 4.0
+                us = [q - lap / 2, 2 * q - 1.5 * lap, 3 * q - 2.5 * lap]
+                if all(ok(u, lap) for u in us) and max(spans(us, lap)) <= lim:
+                    best = (us, max(spans(us, lap)))
+            if best:
+                return best[0], lap
+            lap -= 2.0
+    return None, None
+
+
+_SPLICE_CACHE = {}
+
+
+def uca_points(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
+    """상암 삼각판 3정점 (단일 진실원천 - front_corner 와 splice_plan 이 같은 값을 본다)."""
+    yi = side * LCA_HP["y_in"]
+    _lo, up = bj_points(side, x_axle, track_mm, axle_z)
+    return ((x_axle + 118.0, yi - side * 22.0, axle_z + 90.0),
+            (x_axle - 118.0, yi - side * 22.0, axle_z + 90.0),
+            tuple(float(v) for v in up))
+
+
+def uca_strut_hole(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
+    """상암 판재를 관통하는 스트럿 클리어런스 홀 (front_corner 와 같은 선언) +
+    그 홀이 판재에서 점유하는 Y구간 **실측**(스트럿이 기울어 단면이 타원이라 해석식
+    대신 솔리드로 잰다). 반환 (hole, (y_min, y_max), r_hole)."""
+    p_low, p_up = strut_axis(side, x_axle, track_mm, axle_z)
+    r_hole = STRUT["tube_id"] / 2 + STRUT["tube_t"] + 4.0
+    hole = _orient_z_to(p_low, p_up - p_low) * bd.Cylinder(r_hole, 900)
+    face = bd.Face(bd.Wire(bd.Polyline(*uca_points(side, x_axle, track_mm, axle_z),
+                                       close=True)))
+    b = (bd.extrude(face, amount=UCA_T, both=True) & hole).bounding_box()
+    return hole, (float(b.min.Y), float(b.max.Y)), r_hole
+
+
+def _piece_names(k):
+    return (["_in"] + ["_mid%d" % (i + 1) for i in range(k - 2)] + ["_out"]) \
+        if k > 1 else [""]
+
+
+def _plate_splice(kind, pts_in, p_out, base, t, F_tr, v_frac, keepout_y=(),
+                  d_bolt=ARM_BOLT_D):
+    """삼각 판재 1장의 스팬방향 랩 스플라이스를 푼다(조각수는 강도가 통과할 때까지 증가).
+
+    모멘트: 팁(볼조인트) 하중 V 가 피벗선까지 캔틸레버 -> M(u) = V x (H - u),
+    폭 b(u) = base x (H-u)/H (등강도 삼각판). 즉 절단면이 볼조인트에 가까울수록
+    M 은 작지만 폭도 같이 줄어 sigma 는 스팬 전체에서 같다 - 그래서 '어디를 자르든'
+    텅 두께비 f 는 거의 같고, 조각수를 정하는 것은 **베드**다."""
+    y0 = float(pts_in[0][1])
+    y1 = float(p_out[1])
+    H = abs(y1 - y0)
+    s = 1.0 if y1 > y0 else -1.0
+    ko = []
+    for a, b in keepout_y:
+        u0, u1 = sorted((s * (a - y0), s * (b - y0)))
+        ko.append((u0, u1))
+    V = v_frac * F_tr
+    x_c = (float(pts_in[0][0]) + float(pts_in[1][0])) / 2.0
+    us = chk = None
+    for n_min in (1, 2, 3):
+        us, lap = _fit_cuts(H, BED_LIM, SPLICE_LAP_REQ, keepout=ko, n_min=n_min)
+        if us is None:
+            continue
+        chk = [splice_check("%s 스팬 이음%d" % (kind, i + 1),
+                            M_tr=V * (H - u), V_tr=V, b=base * (H - u) / H, t=t,
+                            lap=lap, d_bolt=d_bolt) for i, u in enumerate(us)]
+        if all(c["sf"] >= SF_MIN for c in chk):
+            break
+    if us is None:
+        raise RuntimeError("%s: 베드 %.0f 에 맞는 분할을 찾지 못했다" % (kind, BED_LIM))
+    names = _piece_names(len(us) + 1)
+    specs, rest = [], ""
+    for i, u in enumerate(us):
+        c = y0 + s * u
+        inner = names[i]
+        outer = names[i + 1] if i == len(us) - 1 else "_r%d" % i
+        lo, hi = (inner, outer) if s > 0 else (outer, inner)
+        specs.append(dict(parent=rest, axis="y", c=c, lap=lap, f=chk[i]["f"],
+                          lo=lo, hi=hi, cross="x", check=chk[i],
+                          cross_c=x_c, cross_w=base * (H - u) / H))
+        rest = outer
+    return dict(kind=kind, H=H, s=s, y0=y0, y1=y1, base=base, t=t, cuts=us, lap=lap,
+                specs=specs, checks=list(chk), names=names)
+
+
+def splice_plan(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
+    """[W2D] 베드 초과 부재(하암/상암/Y타이/타워 다리C) 분할 계획을 **푼다**.
+    front_corner / shock_tower / 리포트가 전부 이 결과 하나만 본다(재유도 금지)."""
+    key = (side, x_axle, track_mm, axle_z)
+    if key in _SPLICE_CACHE:
+        return _SPLICE_CACHE[key]
+    F_tr = corner_load(dyn=DYN)
+    out = {}
+
+    # ---------------- 하암 LCA (등강도 삼각판, 팁하중 = 코너 수직하중) ------------
+    pv1, pv2 = lca_pivots(side, x_axle, axle_z)
+    lo_bj, _up = bj_points(side, x_axle, track_mm, axle_z)
+    base = abs(pv1[0] - pv2[0])
+    lca = _plate_splice("LCA", (pv1, pv2), lo_bj, base, LCA_T, F_tr, 1.0)
+    # 밑변(310)이 베드를 넘으면 인보드 조각을 X 로 한 번 더 나눈다 - 이 이음이 받는
+    # 것은 '팁 전단을 두 피벗으로 배분하는' 횡방향 굽힘이다(M = V x base/4 보수).
+    if base > BED_LIM:
+        lap2 = min(SPLICE_LAP_REQ, 2.0 * (BED_LIM - base / 2.0))
+        d_in = abs(lca["cuts"][0] - lca["lap"] / 2.0)        # 인보드 조각의 Y깊이
+        c2 = splice_check("LCA 밑변 이음", M_tr=F_tr * base / 4.0, V_tr=F_tr / 2.0,
+                          b=d_in, t=LCA_T, lap=lap2, d_bolt=ARM_BOLT_D)
+        s = lca["s"]
+        y_lim = lca["y0"] + s * (lca["cuts"][0] - lca["lap"] / 2.0)
+        lca["specs"].append(dict(parent="_in", axis="x",
+                                 c=(pv1[0] + pv2[0]) / 2.0, lap=lap2, f=c2["f"],
+                                 lo="_in_r", hi="_in_f", cross="y", check=c2,
+                                 cross_c=(lca["y0"] + y_lim) / 2.0, cross_w=d_in,
+                                 limit=("y", y_lim, -1 if s > 0 else +1)))
+        lca["checks"].append(c2)
+        lca["names"] = [n for n in lca["names"] if n != "_in"] + ["_in_r", "_in_f"]
+    out["LCA"] = lca
+
+    # ---------------- 상암 UCA (스트럿 관통구가 절단금지 구간) --------------------
+    up_pts = uca_points(side, x_axle, track_mm, axle_z)
+    _h, y_hole, r_hole = uca_strut_hole(side, x_axle, track_mm, axle_z)
+    uca = _plate_splice("UCA", up_pts, up_pts[2], abs(up_pts[0][0] - up_pts[1][0]),
+                        UCA_T, F_tr, UCA_GEOM["v_frac"], keepout_y=[y_hole])
+    uca["hole_y"] = y_hole
+    uca["r_hole"] = r_hole
+    out["UCA"] = uca
+
+    # ---------------- Y타이 바 (축부재: 굽힘 없음, 축력만) -----------------------
+    yt = YTIE
+    n = tower_nodes(side=side, x_axle=x_axle, track_mm=track_mm, axle_z=axle_z)
+    yr = ytie_report(side=side, x_axle=x_axle, track_mm=track_mm, axle_z=axle_z)
+    ya = yt["y_in"]
+    yb = abs(float(n["feet"][0][1])) + FOOT_STRAP["pad_w"] / 2.0
+    H = yb - ya
+    for n_min in (1, 2, 3):
+        us, lap = _fit_cuts(H, BED_LIM, SPLICE_LAP_REQ, n_min=n_min)
+        if us is None:
+            continue
+        chk = [splice_check("Y타이 이음%d" % (i + 1), M_tr=0.0, V_tr=0.0,
+                            N_tr=yr["F_span"], b=yt["w"], t=yt["t"], lap=lap,
+                            d_bolt=TIE_BOLT_D, n_row=1, n_per_row=1)
+               for i in range(len(us))]
+        if all(c["sf"] >= SF_MIN for c in chk):
+            break
+    out["YTIE"] = dict(kind="YTIE", y0=ya, H=H, cuts=us, lap=lap, checks=chk,
+                       names=_piece_names(len(us) + 1), N=yr["F_span"])
+
+    # ---------------- 쇼크타워 다리 (직선 각관: 길이만 보면 된다) -----------------
+    legs = {}
+    N, nd, _L = leg_forces(side=side, x_axle=x_axle, track_mm=track_mm, axle_z=axle_z)
+    for i in (1, 2):
+        f_, tp = np.array(nd["feet"][i], float), np.array(nd["tops"][i], float)
+        Ln = float(np.linalg.norm(tp - f_))
+        if Ln <= BED_LIM:
+            continue
+        legs["ABC"[i]] = leg_splice_check("ABC"[i], abs(float(N[i])), Ln, TOWER_SEC)
+    out["LEG"] = legs
+    _SPLICE_CACHE[key] = out
+    return out
+
+
+def leg_splice_check(name, N_tr, length, sec, d_bolt=LEG_BOLT_D, fit=LEG_PLUG_FIT):
+    """각관 다리의 '플러그(스피곳) 이음' - 압축은 어깨 면지압, 인장/역전은 볼트.
+
+    n = ceil(L/BED_LIM) 등분. 이음마다 내부 플러그(단면 = 관 보어 - 사방 간극)가
+    양쪽 세그먼트에 걸쳐 들어가고, 관 벽을 관통하는 볼트가 축력을 잡는다.
+      어깨 면지압 : sigma = N/A_sec           (압축 - 관 단면 그대로 전달)
+      플러그 압축 : sigma = N/A_plug
+      볼트 지압   : p = N/(n_bolt d 2 t_wall) (벽 2장이 받는다)
+      볼트 2면전단: tau = N/(n_bolt 2 As)
+      플러그 길이 : 볼트 2개/측 x 연단거리 -> L_plug = 4 x BOLT_EDGE_K x d (측당)"""
+    w, h, t = sec
+    n_seg = max(2, math.ceil(length / BED_LIM))
+    A_sec = w * h - (w - 2 * t) * (h - 2 * t)
+    a_in = w - 2 * t - 2 * fit
+    A_plug = a_in * (h - 2 * t - 2 * fit)
+    L_plug = _ceil_q(4.0 * BOLT_EDGE_K * d_bolt, 2.0)
+    A_s = _bolt_area(d_bolt)
+    tau_bolt = _bolt_tau_allow()
+    n_b = 2
+    while n_b <= 8:
+        rows = [("어깨 면지압 sigma=N/A_sec", N_tr / A_sec, PLA_COMP,
+                 N_tr * SUS_LOAD / A_sec, PLA_SUS_COMP),
+                ("플러그 압축 sigma=N/A_plug", N_tr / A_plug, PLA_COMP,
+                 N_tr * SUS_LOAD / A_plug, PLA_SUS_COMP),
+                ("볼트공 지압 p=N/(n d 2t)", N_tr / (n_b * d_bolt * 2 * t), PLA_COMP,
+                 N_tr * SUS_LOAD / (n_b * d_bolt * 2 * t), PLA_SUS_COMP),
+                ("볼트 2면전단 tau=N/(n 2As)", N_tr / (n_b * 2 * A_s), tau_bolt,
+                 N_tr * SUS_LOAD / (n_b * 2 * A_s), tau_bolt)]
+        out = []
+        for nm, dt, at, ds, asu in rows:
+            sf_t = at / dt if dt > 1e-12 else float("inf")
+            sf_s = asu / ds if ds > 1e-12 else float("inf")
+            out.append(dict(mode=nm, sig_tr=dt, allow_tr=at, sig_sus=ds,
+                            allow_sus=asu, sf_tr=sf_t, sf_sus=sf_s,
+                            sf=min(sf_t, sf_s),
+                            gov="과도" if sf_t <= sf_s else "지속"))
+        if min(r["sf"] for r in out) >= SF_MIN:
+            break
+        n_b += 2
+    return dict(name=name, n_seg=n_seg, length=length, sec=sec, L_plug=L_plug,
+                a_in=a_in, n_bolt=n_b, d_bolt=d_bolt, N_tr=N_tr, rows=out,
+                sf=min(r["sf"] for r in out), seg_len=length / n_seg)
+
+
+def _tube_frame(a, b):
+    """_tube 와 **같은** 로컬 프레임(축 d, 로컬 x)."""
+    a, b = np.array(a, float), np.array(b, float)
+    d = (b - a) / np.linalg.norm(b - a)
+    xh = np.array([1.0, 0.0, 0.0]) - d * float(np.dot(d, [1.0, 0.0, 0.0]))
+    if np.linalg.norm(xh) < 1e-6:
+        xh = np.array([0.0, 1.0, 0.0]) - d * float(np.dot(d, [0.0, 1.0, 0.0]))
+    return d, xh / np.linalg.norm(xh)
+
+
+def _tube_split(a, b, sec, label, plan):
+    """각관을 plan(leg_splice_check) 대로 n등분 + 내부 플러그 이음. [(solid), ...]"""
+    a, b = np.array(a, float), np.array(b, float)
+    d, x_dir = _tube_frame(a, b)
+    L = float(np.linalg.norm(b - a))
+    n = plan["n_seg"]
+    pts = [a + d * (L * i / n) for i in range(n + 1)]
+    segs = [_tube(pts[i], pts[i + 1], sec, label=label) for i in range(n)]
+    w, h, t = sec
+    lp, ai = plan["L_plug"], plan["a_in"]
+    n_side = max(1, plan["n_bolt"] // 2 // (n - 1))
+    for j in range(1, n):
+        plug = _orient_z_to(pts[j], d, x_dir) * bd.Box(ai, h - 2 * t - 2 * LEG_PLUG_FIT,
+                                                       2 * lp)
+        segs[j] = segs[j] + plug
+        for sgn in (-1, +1):
+            for k in range(n_side):
+                off = sgn * lp * (0.3 + 0.45 * k / max(n_side - 1, 1))
+                o = pts[j] + d * off
+                hole = bd.Plane(origin=tuple(o), z_dir=tuple(x_dir)).location * \
+                    bd.Cylinder(plan["d_bolt"] * 0.8 / 2 + 0.4, w * 3)
+                m = j - 1 if sgn < 0 else j
+                segs[m] = segs[m] - hole
+                segs[j] = segs[j] - hole
+    for sgm in segs:
+        sgm.label = label
+    return segs
+
+
 def _tri_wishbone(p_in1, p_in2, p_out, thick, bush_r, bush_len, ball_r,
-                  label="PLA_arm", cut=None, bore_r=PIVOT_BOLT_R):
+                  label="PLA_arm", cut=None, bore_r=PIVOT_BOLT_R, splices=None):
     """삼각 판재형 위시본(PLA): 두 인보드 피벗(PLA 부싱 + COTS 볼트) -> 아웃보드
-    볼조인트(PLA 볼). cut: 판재에서 빼낼 솔리드(스트럿 관통 클리어런스 등)."""
+    볼조인트(PLA 볼). cut: 판재에서 빼낼 솔리드(스트럿 관통 클리어런스 등).
+    splices: splice_plan() 이 푼 스플라이스 spec 목록 - 주어지면 판재를 랩 스플라이스로 나눈다."""
     parts = []
     face = bd.Face(bd.Wire(bd.Polyline(p_in1, p_in2, p_out, close=True)))
     plate = bd.extrude(face, amount=thick / 2, both=True)
     if cut is not None:
         plate = plate - cut
-    plate.label = label
-    parts.append(plate)
+    if splices:
+        for sfx, piece in _split_plate(face, plate, thick, splices, cut=cut):
+            piece.label = label + sfx
+            parts.append(piece)
+        plate = None
+    else:
+        plate.label = label
+        parts.append(plate)
     # 인보드 부싱 (전후 X축). 내경 = COTS 볼트 관통구.
     for p in (p_in1, p_in2):
         b = bd.Pos(*p) * (bd.Rot(0, 90, 0) *
@@ -421,7 +924,50 @@ def spring_sizing(m_total_kg=DESIGN_MASS_KG, dyn=DYN, side=1, **kw):
                 m_spr=m_spr, SF_stress=TPU_SIG / (F_s / A))
 
 
-def _strut(p_low, p_up):
+def strut_lower_root(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF,
+                     axle_z=AXLE_Z_REF, clear=3.0, z0=20.0):
+    """[W2D] 외통/포스트 하단이 시작해야 하는 스트럿 축 로컬좌표 [mm].
+
+    하암 랩 보스는 '판재 하면 기준 위로 2ft' 로 자란다(지상고 보존). 그 보스가
+    스트럿 픽업 바로 위에 서므로, 종전처럼 로컬 z=20 에서 외통을 시작하면 외통이
+    보스 안에 파묻힌다(실측 +22,667mm3). 보스 상면 평면과 스트럿 축의 교점을
+    풀어 거기서 clear 만큼 위를 뿌리로 삼는다 - 리터럴 없이 스플라이스 해에서 나온다.
+    스트럿 축은 기울어 있으므로 반경 r 인 부재의 하단 림은 축 교점보다 k*r 만큼
+    더 아래로 내려간다 - k = sqrt(1-(u.n)^2)/|u.n|. 그래서 평면 교점 s 와 k 를 함께
+    돌려주고, 부재별로 z = s + k*r + clear 로 뿌리를 잡는다.
+    (아이는 하암에 '결합'되는 부재라 그대로 둔다 - 그 겹침은 의도 접촉이다.)
+    반환 dict(s, k, clear, z0)."""
+    p_low, p_up = strut_axis(side, x_axle, track_mm, axle_z)
+    d = p_up - p_low
+    u = d / np.linalg.norm(d)
+    out = dict(s=z0, k=0.0, clear=clear, z0=z0)
+    try:
+        sp = splice_plan(side, x_axle, track_mm, axle_z)["LCA"]["specs"][0]
+    except Exception:
+        return out
+    f = sp["f"]
+    pts = np.array([np.array(p, float) for p in
+                    (lca_pivots(side, x_axle, axle_z)[0],
+                     lca_pivots(side, x_axle, axle_z)[1],
+                     bj_points(side, x_axle, track_mm, axle_z)[0])])
+    n = np.cross(pts[1] - pts[0], pts[2] - pts[0])
+    n = n / np.linalg.norm(n)
+    n_up = n if n[2] >= 0 else -n
+    p0 = pts.mean(axis=0) + n_up * ((2.0 * f - 0.5) * LCA_T)      # 보스 상면
+    den = float(u @ n)
+    if abs(den) < 1e-9:
+        return out
+    out["s"] = float((p0 - p_low) @ n) / den
+    out["k"] = math.sqrt(max(1.0 - den ** 2, 0.0)) / abs(den)
+    return out
+
+
+def strut_root_z(root, r):
+    """반경 r 부재의 스트럿 축 로컬 뿌리좌표 [mm] (strut_lower_root 결과 사용)."""
+    return max(root["z0"], root["s"] + root["k"] * r + root["clear"])
+
+
+def _strut(p_low, p_up, root=None):
     """TPU 블록 스프링 스트럿 (코일오버 대체). 축 = p_low -> p_up.
 
     하단 아이(LCA 볼트) -> PLA 외통(가이드) + 중심 PLA 포스트(좌굴 방지) ->
@@ -449,13 +995,21 @@ def _strut(p_low, p_up):
                          bd.Cylinder(s["eye_bore"], s["eye_l"] + 2)))
     eye.label = "PLA_strut_eye"; parts.append(eye)
 
-    # PLA 외통(하단 고정) - 피스톤관을 안내한다
-    tube = place((20.0 + 250.0) / 2, bd.Cylinder(s["tube_id"] / 2 + s["tube_t"], 230.0) -
-                 bd.Cylinder(s["tube_id"] / 2, 232.0))
+    # PLA 외통(하단 고정) - 피스톤관을 안내한다. 하단 뿌리는 하암 랩 보스 위
+    # (strut_lower_root 가 푼 값). 상단 250 은 고정 -> 길이만 줄어든다.
+    root = dict(s=20.0, k=0.0, clear=0.0, z0=20.0) if root is None else root
+    r_tube = s["tube_id"] / 2 + s["tube_t"]
+    z_tube = strut_root_z(root, r_tube)
+    L_tube = 250.0 - z_tube
+    tube = place(z_tube + L_tube / 2,
+                 bd.Cylinder(s["tube_id"] / 2 + s["tube_t"], L_tube) -
+                 bd.Cylinder(s["tube_id"] / 2, L_tube + 2))
     tube.label = "PLA_strut_tube"; parts.append(tube)
 
     # 중심 가이드 포스트(하단 고정, 정지) - TPU 스택의 좌굴 억제
-    post = place(20.0 + 270.0 / 2, bd.Cylinder(s["post_d"] / 2, 270.0))
+    z_post = strut_root_z(root, s["post_d"] / 2)
+    L_post = 290.0 - z_post
+    post = place(z_post + L_post / 2, bd.Cylinder(s["post_d"] / 2, L_post))
     post.label = "PLA_strut_post"; parts.append(post)
 
     # TPU 환형 디스크 4단 + 사이 PLA 심
@@ -959,7 +1513,7 @@ def shock_tower(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF
                 x_cross=X_CROSS_REF, cross_top_z=CROSS_TOP_Z_REF,
                 cross_w=CROSS_SEC[0], cross_h=CROSS_SEC[1],
                 pad_t=None, x_saddle=X_SADDLE_REF, saddle_top_z=SADDLE_TOP_Z_REF,
-                plate=None, sec=None):
+                plate=None, sec=None, split=True):
     """스트럿 상단 마운트 -> 프레임 하중경로(3다리 PLA 각관 트러스 + 상단 PLA 판재).
 
     A: 전축 크로스(x=900) 아웃보드 발, B: 같은 크로스 인보드 발,
@@ -989,13 +1543,19 @@ def shock_tower(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF
     # 레그A 도글레그: 타이로드가 발판 위를 스치므로 뿌리를 -X 로 물린 수직 스텁으로
     # 세우고 킥크에서 상판으로 간다. 스텁 축을 U스트랩 후면 웹 중심에 맞춰 발판
     # 캔틸레버 모멘트를 최소화했다(= pad_t 를 11mm 로 유지할 수 있는 이유).
+    sp = splice_plan(side, x_axle, track_mm, axle_z) if split else {}
     for i, (f, tp) in enumerate(zip(n["feet"], n["tops"])):
         if i == 0:
             kink = np.array([f[0], f[1], LEGA_KINK_Z])
             parts.append(_tube(f, kink, LEGA_SEC, label="PLA_tower_leg_A"))
             parts.append(_tube(kink, tp, LEGA_SEC, label="PLA_tower_leg_A"))
         else:
-            parts.append(_tube(f, tp, sec, label=f"PLA_tower_leg_{'ABC'[i]}"))
+            lb = f"PLA_tower_leg_{'ABC'[i]}"
+            lp = sp.get("LEG", {}).get("ABC"[i])
+            if lp:      # [W2D] 길이가 베드를 넘는 다리 -> 플러그 이음으로 n등분
+                parts += _tube_split(f, tp, sec, lb, lp)
+            else:
+                parts.append(_tube(f, tp, sec, label=lb))
 
     # --- J1: 크로스멤버 U스트랩 발판 (상면 발판 + 전/후면 웹 + 하면 스트랩 + 전단 키) ---
     for i in (0, 1):
@@ -1023,20 +1583,48 @@ def shock_tower(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF
     # --- J2: Y타이 (발A/발B 를 묶고 순 Y분력을 척추 하면 슬롯 전단 키로 넘긴다) ---
     yt = YTIE
     y0, y1 = yt["y_in"], abs(n["feet"][0][1]) + sw["pad_w"] / 2.0     # 14 ~ 499
-    tie = bd.Pos((sg["x_t0"] + sg["x_t1"]) / 2, side * (y0 + y1) / 2,
-                 sg["z_bot"] - yt["t"] / 2) * \
-        bd.Box(yt["w"], y1 - y0, yt["t"])
+    x_t = (sg["x_t0"] + sg["x_t1"]) / 2
+    z_bar = sg["z_bot"] - yt["t"] / 2                     # 바 중심 Z
+
+    def _bar(th):
+        return bd.Pos(x_t, side * (y0 + y1) / 2, z_bar) * \
+            bd.Box(yt["w"], y1 - y0, th)
+    tie = _bar(yt["t"])
     # 페데스탈: Y타이 상면(z_bot) -> 척추 하면(z_cross_bot) 을 solid 로 채운다.
     # (종전 강재판에선 가느다란 탭 하나로 20mm 를 세웠으나 PLA 로는 뿌리굽힘 파탄)
-    tie = tie + bd.Pos((sg["x_t0"] + sg["x_t1"]) / 2,
-                       side * (yt["y_in"] + yt["ped_y"] / 2),
+    tie = tie + bd.Pos(x_t, side * (yt["y_in"] + yt["ped_y"] / 2),
                        (sg["z_bot"] + sg["z_cross_bot"]) / 2) * \
         bd.Box(yt["w"], yt["ped_y"], sg["ped_h"])
-    tie = tie + bd.Pos((sg["x_t0"] + sg["x_t1"]) / 2, side * SPINE_SLOT_CY,
+    tie = tie + bd.Pos(x_t, side * SPINE_SLOT_CY,
                        (sg["z_cross_bot"] + sg["z_key_top"]) / 2) * \
         bd.Box(sg["key_len"], yt["key_w"], yt["key_d"])   # 척추 하면 슬롯 전단 키(Y 정지)
-    tie.label = "PLA_tower_ytie"
-    parts.append(tie)
+    yp = sp.get("YTIE") if sp else None
+    if yp and yp["cuts"]:
+        # [W2D] 바 길이 %.0f 가 베드를 넘는다 -> 랩 스플라이스로 n등분(축부재라 SF 여유).
+        pieces = [tie]
+        for i, u in enumerate(yp["cuts"]):
+            ck = yp["checks"][i]
+            c = side * (y0 + u)
+            th = _bar(2 * ck["f"] * yt["t"]) & _slab("y", c, yp["lap"])
+            src = pieces.pop()
+            new = []
+            for sgn in (-1, +1):
+                new.append((src & _big("y", c + sgn * yp["lap"] / 2, sgn)) +
+                           (th & _big("z", z_bar, sgn)))
+            for q in (0,) if ck["n_per_row"] == 1 else \
+                    (-yt["w"] * 0.25, yt["w"] * 0.25):
+                hole = bd.Pos(x_t + q, c, z_bar) * bd.Cylinder(
+                    ck["d_bolt"] * 0.8 / 2 + 0.4, yt["t"] * 4)
+                new = [p - hole for p in new]
+            # side<0 이면 y 감소방향이 바깥 -> 조각 순서를 뒤집어 '안쪽 우선'을 유지
+            inner, rest = (new[0], new[1]) if side > 0 else (new[1], new[0])
+            pieces += [inner, rest]
+        for p in pieces:
+            p.label = "PLA_tower_ytie"
+        parts += pieces
+    else:
+        tie.label = "PLA_tower_ytie"
+        parts.append(tie)
 
     # 새들 위 브레이스 발판(간섭 b 수정): 종전에는 여기서 Box(60,60,8)/z+4 를 하드코딩
     # 하고 tower_nodes 는 saddle_pad_t=8.0 을 따로 갖고 있었다 - 같은 치수를 두 곳에서
@@ -1215,7 +1803,7 @@ def leg_arm_clearance_report(side=1):
                                      TOWER_SEC, "L")))
     arms = {}
     for lbl, sol in _leaves(front_corner(side, tower=False)):
-        if lbl in ("PLA_LCA", "PLA_UCA"):
+        if lbl.startswith(("PLA_LCA", "PLA_UCA")):
             arms.setdefault(lbl, []).append(sol)
     print("[타워 다리 vs 암 판재] 정적 위치 솔리드 실측 (간섭 mm3 / 최소거리 mm)")
     worst, tot = 1e9, 0.0
@@ -1424,42 +2012,47 @@ def lca_pivots(side=1, x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF):
 def front_corner(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF,
                  rotor_dia=None, tower=True, x_cross=X_CROSS_REF,
                  cross_top_z=CROSS_TOP_Z_REF, x_saddle=X_SADDLE_REF,
-                 saddle_top_z=SADDLE_TOP_Z_REF):
+                 saddle_top_z=SADDLE_TOP_Z_REF, split=True):
     """전륜 코너 1개(전 PLA/TPU). rotor_dia 인자는 마찰브레이크 삭제로 무시된다
-    (구 호출부 하위호환용으로만 남긴다)."""
+    (구 호출부 하위호환용으로만 남긴다).
+    split=False 면 [W2D] 베드 분할 전 단일체(회귀·질량비교용)."""
     y = side * track_mm / 2                            # 바퀴중심 Y
     yi = side * LCA_HP["y_in"]                         # 인보드(섀시측) Y
     parts = []
     p_low, p_up = strut_axis(side, x_axle, track_mm, axle_z)       # 단일 진실원천
 
     # --- 볼조인트 위치(암<->너클) = 킹핀축 양단 (단일 진실원천) ---
-    _lo, _up = bj_points(side, x_axle, track_mm, axle_z)
-    lo_bj = tuple(_lo)                                 # 하부(바깥·아래)
-    up_bj = tuple(_up)                                 # 상부(안쪽·위)
+    # 상부 볼조인트는 uca_points() 가 상암 3정점의 하나로 이미 돌려주므로 여기서
+    # 따로 꺼내지 않는다(같은 값을 두 경로로 쓰지 않는다).
+    lo_bj = tuple(bj_points(side, x_axle, track_mm, axle_z)[0])
 
     # --- 하부 A암(PLA 판재): 전후 피벗 -> 하부 볼조인트 ---
     # 등강도 삼각판: 팁하중에서 sigma = F_w/(k t^2), k = base/(6 x height) -> 두께 지배
+    # [W2D] 베드 초과(414mm) -> splice_plan() 이 푼 랩 스플라이스로 나눈다.
+    sp = splice_plan(side, x_axle, track_mm, axle_z) if split else {}
     pv1, pv2 = lca_pivots(side, x_axle, axle_z)
     parts += _tri_wishbone(pv1, pv2,
                            lo_bj, thick=LCA_T, bush_r=LCA_BUSH_R,
                            bush_len=LCA_BUSH_L, ball_r=LCA_BALL_R,
-                           label="PLA_LCA")
+                           label="PLA_LCA",
+                           splices=sp["LCA"]["specs"] if sp else None)
     # --- 상부 A암(PLA 판재) ---
     # 스트럿이 상암 평면을 통과한다 -> 판재에 관통 클리어런스(외통 OD + 4mm/측)
-    r_hole = STRUT["tube_id"] / 2 + STRUT["tube_t"] + 4.0
-    co_hole = _orient_z_to(p_low, p_up - p_low) * bd.Pos(0, 0, 0) * \
-        bd.Cylinder(r_hole, 900)
-    parts += _tri_wishbone((x_axle + 118, yi - side * 22, axle_z + 90),
-                           (x_axle - 118, yi - side * 22, axle_z + 90),
-                           up_bj, thick=UCA_T, bush_r=UCA_BUSH_R,
+    up_pts = uca_points(side, x_axle, track_mm, axle_z)
+    co_hole, _hy, _rh = uca_strut_hole(side, x_axle, track_mm, axle_z)
+    parts += _tri_wishbone(up_pts[0], up_pts[1], up_pts[2],
+                           thick=UCA_T, bush_r=UCA_BUSH_R,
                            bush_len=UCA_BUSH_L, ball_r=UCA_BALL_R,
-                           label="PLA_UCA", cut=co_hole)
+                           label="PLA_UCA", cut=co_hole,
+                           splices=sp["UCA"]["specs"] if sp else None)
 
     # --- 너클/업라이트 (하<->상 볼조인트를 잇는 PLA 가공체) ---
     parts.append(_upright(x_axle, y - side * 92, axle_z - 92, axle_z + 100, side))
 
     # --- TPU 블록 스프링 스트럿: 하암 판재 위 지점 -> 상부 프레임 마운트 ---
-    parts += _strut(tuple(p_low), tuple(p_up))
+    parts += _strut(tuple(p_low), tuple(p_up),
+                    root=(strut_lower_root(side, x_axle, track_mm, axle_z)
+                          if split else None))
 
     # --- 스핀들(PLA, 허브축 Y) + 허브 (COTS 6008 볼베어링 2개가 이 시트에 앉는다) ---
     parts += _rod((x_axle, y - side * 45, axle_z), (x_axle, y + side * 55, axle_z),
@@ -1483,7 +2076,7 @@ def front_corner(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_RE
     if tower:
         parts.append(shock_tower(side, x_axle, track_mm, axle_z, x_cross=x_cross,
                                  cross_top_z=cross_top_z, x_saddle=x_saddle,
-                                 saddle_top_z=saddle_top_z))
+                                 saddle_top_z=saddle_top_z, split=split))
 
     g = bd.Compound(children=[p for p in parts if p is not None])
     g.label = f"front_corner_{'R' if side > 0 else 'L'}"
@@ -1649,7 +2242,7 @@ def lca_cross_clearance_report(axle_z=AXLE_Z_REF, x_axle=X_AXLE_REF,
              else "[!] 부족"))
     arms = [s for l, s in _leaves(front_corner(+1, x_axle=x_axle, track_mm=track_mm,
                                                axle_z=axle_z, tower=False))
-            if l == "PLA_LCA"]
+            if l.startswith("PLA_LCA")]
     frame = bd.Pos(0, 0, axle_z) * build_frame()
     al = [s for l, s in _leaves(frame) if "AL4080" in l]
     vol = sum(max(_ivol(a, b), 0.0) for a in arms for b in al if _bbox_hit(a, b, 0.5))
@@ -1743,6 +2336,138 @@ def brace_saddle_clearance_report(side=1, saddle_top_z=SADDLE_TOP_Z_REF, **kw):
 def _sfs(x):
     """SF 를 표에 넣을 문자열로(무한대 = 그 케이스에 하중이 없다)."""
     return "  -   " if x == float("inf") else "%6.2f" % x
+
+
+# ================= [W2D] 분할설계 게이트 (공식 -> 수치 -> SF -> 베드핏) =============
+def splice_report(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
+    """베드 초과 부재 분할의 공식/치수/SF 와 **조각별 베드핏 실측**. 반환: 실패목록."""
+    from ev.gearbox_spur3d import bed_fit
+    fails = []
+    sp = splice_plan(side, x_axle, track_mm, axle_z)
+    line = "=" * 78
+    print(line)
+    print("  [W2D] 베드 초과 부재 분할설계 - 공식 / 수치 / SF (요구 SF >= %.1f)" % SF_MIN)
+    print(line)
+    print("  베드 %.0fx%.0fx%.0f, 여유 %.0f -> 평면조각 한계 %.0f mm. 요구 랩 %.0f mm."
+          % (PRINT_BED[0], PRINT_BED[1], PRINT_BED[2], BED_MARGIN, BED_LIM,
+             SPLICE_LAP_REQ))
+    print("  랩 텅 두께비 f = t_tongue/t 는 강도식으로 푼다(반두께 랩이면 sigma 가 4배")
+    print("  -> 등강도 삼각판은 즉시 SF 0.5). f=1.00 이면 랩 대역 총두께 2t 인 보스다.")
+    for key, ttl in (("LCA", "하암 LCA 판 t%.0f" % LCA_T),
+                     ("UCA", "상암 UCA 판 t%.0f" % UCA_T),
+                     ("YTIE", "Y타이 바 %.0fx%.0f" % (YTIE["w"], YTIE["t"]))):
+        pl = sp[key]
+        print("-" * 78)
+        n_piece = len(pl["names"])
+        print("  %s -> %d 조각 (절단 %d, 랩 %.0f mm)"
+              % (ttl, n_piece, len(pl["cuts"]), pl["lap"]))
+        if key == "UCA":
+            print("    절단금지 구간(스트럿 관통구 Ø%.0f 실측): Y %.1f ~ %.1f -> 이 구간을"
+                  % (2 * pl["r_hole"], pl["hole_y"][0], pl["hole_y"][1]))
+            print("    피하려면 2조각(랩 %.0f 이하)으로는 볼트 연단거리를 못 만든다 -> 3조각."
+                  % 23)
+        if key == "YTIE":
+            print("    축부재(굽힘 0, 축력 %.0fN) - 랩 %.0f 는 베드가 정한 상한이고"
+                  % (pl["N"], pl["lap"]))
+            print("    연단거리는 lap/2 로 클램프해 인발 전단을 정직하게 평가했다.")
+        for c in pl["checks"]:
+            print("    %s: f=%.2f, 랩 %.0f, 볼트 %dx%d M%d (열간 %.0fmm), 볼트하중 %.0fN"
+                  % (c["name"], c["f"], c["lap"], c["n_row"], c["n_per_row"],
+                     c["d_bolt"], c["d_row"], c["F_bolt"]))
+            for r in c["rows"]:
+                flag = "" if r["sf"] >= SF_MIN else "  [!]"
+                print("      %-38s 과도 %7.3f/%5.2f SF%6.2f | 지속 %7.3f/%5.2f SF%6.2f"
+                      "  -> %s %s%s"
+                      % (r["mode"], r["sig_tr"], r["allow_tr"], r["sf_tr"],
+                         r["sig_sus"], r["allow_sus"], r["sf_sus"], r["gov"],
+                         _sfs(r["sf"]).strip(), flag))
+            if c["sf"] < SF_MIN:
+                fails.append("%s SF %.2f" % (c["name"], c["sf"]))
+    for nm, lp in sorted(sp["LEG"].items()):
+        print("-" * 78)
+        print("  쇼크타워 다리%s 각관 %.0fx%.0fx%.1f, 길이 %.1f > %.0f -> %d등분 "
+              "(세그먼트 %.1f)" % (nm, lp["sec"][0], lp["sec"][1], lp["sec"][2],
+                                lp["length"], BED_LIM, lp["n_seg"], lp["seg_len"]))
+        print("    플러그(스피곳) %.1f각 x %.0fmm/측 + M%.0f x%d. 축력 %.0fN(과도)."
+              % (lp["a_in"], lp["L_plug"], lp["d_bolt"], lp["n_bolt"], lp["N_tr"]))
+        print("    압축은 어깨 면지압이 직접 전달한다(볼트는 인장·역전 대비).")
+        for r in lp["rows"]:
+            flag = "" if r["sf"] >= SF_MIN else "  [!]"
+            print("      %-38s 과도 %7.3f/%5.2f SF%6.2f | 지속 %7.3f/%5.2f SF%6.2f"
+                  "  -> %s%s" % (r["mode"], r["sig_tr"], r["allow_tr"], r["sf_tr"],
+                                 r["sig_sus"], r["allow_sus"], r["sf_sus"],
+                                 r["gov"], flag))
+        if lp["sf"] < SF_MIN:
+            fails.append("타워 다리%s 플러그 이음 SF %.2f" % (nm, lp["sf"]))
+
+    # ---- 베드핏 실측: 분할 전/후 ----
+    print("-" * 78)
+    print("  베드핏 실측 (Z회전 탐색, gearbox_spur3d.bed_fit) - 분할 전 -> 분할 후")
+    print("-" * 78)
+    watch = ("PLA_LCA", "PLA_UCA", "PLA_tower_ytie", "PLA_tower_leg")
+    vol, zlo, ov_strut = {}, {}, {}
+    for tag, sw in (("분할 전", False), ("분할 후", True)):
+        agg = {}
+        for lbl, sol in _leaves(front_corner(side, x_axle, track_mm, axle_z,
+                                             split=sw)):
+            agg.setdefault(lbl, []).append(sol)
+        vol[sw] = sum(float(s.volume) for l, ss in agg.items() for s in ss
+                      if l.startswith(watch))
+        # (1) 지상고: 하암 최저점이 분할로 내려가면 안 된다(랩 보스 방향의 근거)
+        zlo[sw] = min(float(s.bounding_box().min.Z) for l, ss in agg.items()
+                      for s in ss if l.startswith("PLA_LCA"))
+        # (2) 랩 보스가 스트럿 외통/포스트를 먹지 않는가(아이는 결합 = 의도 접촉)
+        lca = [s for l, ss in agg.items() if l.startswith("PLA_LCA") for s in ss]
+        st = [s for l, ss in agg.items()
+              if l in ("PLA_strut_tube", "PLA_strut_post") for s in ss]
+        ov_strut[sw] = sum(max(_ivol(a, b), 0.0) for a in lca for b in st
+                           if _bbox_hit(a, b, 0.2))
+        for lbl in sorted(agg):
+            if not lbl.startswith(watch):
+                continue
+            for v in sorted({round(float(s.volume), 1) for s in agg[lbl]}):
+                s = next(x for x in agg[lbl] if abs(float(x.volume) - v) < 0.5)
+                if v < 3e4:                     # 부싱/볼 등 소품은 생략
+                    continue
+                bf = bed_fit(s)
+                ok = bool(bf["fits"])
+                print("   %s %s %-22s %6.0f x %6.0f x %6.0f  %.0f cm3"
+                      % (tag, "OK " if ok else "[!]", lbl, bf["dx"], bf["dy"],
+                         bf["dz"], v / 1000.0))
+                if sw and not ok:
+                    fails.append("베드 초과 %s (%.0fx%.0f)" % (lbl, bf["dx"], bf["dy"]))
+    from ev.frame3d import GROUND_CLEAR_MIN
+    r = strut_lower_root(side, x_axle, track_mm, axle_z)
+    print("-" * 78)
+    print("  랩 보스 방향의 근거 (수치 게이트)")
+    print("  (a) 하암 최저 z: 분할 전 %.1f -> 후 %.1f (요구 지상고 %.0f) %s"
+          % (zlo[False], zlo[True], GROUND_CLEAR_MIN,
+             "OK 불변" if zlo[True] >= zlo[False] - 1e-3 else "[!] 하강"))
+    print("      랩 대역을 중립면 대칭으로 두면 ft - t/2 = %.1fmm 내려가 %.1f 가 된다"
+          % (LCA_T / 2, zlo[False] - LCA_T / 2))
+    print("      -> 요구 %.0f 미달(test_geom3d 실측 119.0). 그래서 보스를 '판재 하면에"
+          % GROUND_CLEAR_MIN)
+    print("      맞춰 위로만' 키운다.")
+    print("  (b) 그 대가로 보스가 스트럿 하단을 덮는다 -> 외통/포스트 뿌리를 보스 상면")
+    print("      교점 s=%.1f + k(%.2f) x r + %.0f 로 올린다(strut_lower_root)."
+          % (r["s"], r["k"], r["clear"]))
+    print("      하암 x (외통+포스트) 겹침: 분할 전 %.0f -> 후 %.0f mm3 %s"
+          % (ov_strut[False], ov_strut[True],
+             "OK" if ov_strut[True] <= max(ov_strut[False], 1.0) else "[!] 증가"))
+    if zlo[True] < zlo[False] - 1e-3:
+        fails.append("분할로 하암 최저 z %.1f -> %.1f 하강" % (zlo[False], zlo[True]))
+    if ov_strut[True] > max(ov_strut[False], 1.0):
+        fails.append("랩 보스 x 스트럿 겹침 %.0f mm3" % ov_strut[True])
+    from ev.vehicle import DENSITY, form_factor
+    dv = vol[True] - vol[False]
+    dm = dv * DENSITY["pla"] * form_factor("front_axle", "PLA_LCA") / 1000.0
+    print("  [질량 대가] 분할 대상 부재 부피 %.0f -> %.0f cm3 (%+.1f%%), 코너당 "
+          "%+.3f kg / 전축 %+.3f kg"
+          % (vol[False] / 1000, vol[True] / 1000, 100 * dv / vol[False], dm, 2 * dm))
+    print("  대부분은 하암 랩 대역(f=1.00 -> 총두께 2t)이다. 상암은 f<1 + 볼트공으로")
+    print("  오히려 감소했다. 이 증가는 '텅이 원단면과 같은 굽힘용량을 가져야 한다'는")
+    print("  강도식의 직접 결과이고, 반두께 랩으로 줄이면 SF 가 1/4 로 떨어진다.")
+    return fails
 
 
 def sizing_report():
@@ -1947,9 +2672,10 @@ if __name__ == "__main__":
           f"{max(l['N'] for l in r['legs']):.0f}N -> U스트랩 하면 면베어링 "
           f"{sg['brg_w']:.0f}x{sg['strap_w']:.0f}mm2 + 하면슬롯 전단 키(X), "
           f"Y분력은 Y타이 -> 페데스탈 -> 척추 하면슬롯 전단 키")
-    print(f"  [주의·팔로업] joints.py 는 아직 PLA_BEND(17.0) 단일 허용치로 J1/J2 용량을"
-          f" 계산한다. 이 파일 소유가 아니라 손대지 않았다 - 지속하중 부재이므로 그쪽"
-          f" SF 가 {SF_TR_FOR_SUS:.2f} 미만이면 재사이징이 필요하다.")
+    print(f"  [해소됨 2026-07-31] joints.py 가 J1~J6 전 조인트를 **이원 판정**으로 바꿨다"
+          f" (지속 = 스프링 정적 프리로드 x{SUS_LOAD:.2f}, PLA 허용만 x{SUS_RATIO:.3f}).")
+    print(f"  종전 경고(과도 SF < {SF_TR_FOR_SUS:.2f} 면 지속이 지배)는 그대로 성립하며,"
+          f" 실제로 J1/J2 의 지배 케이스가 '지속'으로 뒤집혔다 - joints.py 요약표 참조.")
 
     # --- 조향 링크 폐합(이중모델링 제거 검증) ---
     from ev.subsystems3d import steering_rack, rack_layout
@@ -2017,6 +2743,10 @@ if __name__ == "__main__":
                      % max(cb["interf_probe"], cb["interf_saddle"]))
     if cb["SF"] < SF_MIN:
         fails.append("브레이스 발판 SF %.2f" % cb["SF"])
+
+    # --- [W2D] 베드 초과 부재 분할설계 게이트 ---
+    print("-" * 78)
+    fails += splice_report()
 
     # --- [R1] 유도 단면 요약 (구단면 -> 신단면) ---
     print("-" * 78)

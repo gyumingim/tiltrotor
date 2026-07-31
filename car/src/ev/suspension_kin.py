@@ -5,28 +5,46 @@ suspension3d.front_corner의 하드포인트를 그대로 써서 프론트뷰(Y-
   - 하부 볼조인트 = LCA피벗 원호, 상부 볼조인트 = UCA피벗 원호, 너클길이 일정(원-원 교점)
   - 캠버각(너클선의 수직 대비), 캠버게인(deg/mm), 순간중심(IC)·롤센터 높이
 정적 형상이 아니라 '움직이는 기구'로 검증. 사진 아님, 숫자.
+
+[2026-07-31 수정] 종전 hardpoints() 는 좌표를 **리터럴로 재선언**하고 있었다
+(LCA 피벗 Z = axle_z-52 등). 그런데 suspension3d.derive_sections() 가 크로스멤버
+하면 간섭(a) 때문에 그 값을 -61 로 내린 뒤였다 -> 이 파일은 존재하지 않는 차의
+기구학을 풀고 있었다(선언-구현 간극). 이제 **suspension3d 의 하드포인트 함수만
+호출한다** - 리터럴 좌표는 이 파일에 하나도 남기지 않는다.
 """
 from __future__ import annotations
 import math
+import os
+import sys
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-def hardpoints(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
-    """suspension3d.front_corner와 동일 좌표 -> Y-Z 평면 점들(부호 정규화: 바깥=+Y)."""
-    y = side * track_mm / 2
-    yi = side * 120.0
-    s = side
-    # (Y,Z) 평면. side 부호를 흡수해 바깥(휠)이 +Y가 되도록 y*side
-    def yz(Y, Z):
-        return np.array([Y * s, Z])
-    P_L = yz(yi, axle_z - 52)                     # LCA 인보드 피벗 (P7: -72->-52)
-    P_U = yz(yi - s * 22, axle_z + 90)            # UCA 인보드 피벗 (P7: +18->-22, +100->+90)
-    lo_bj = yz(y - s * 80, axle_z - 78)           # 하부 볼조인트
-    up_bj = yz(y - s * 105, axle_z + 92)          # 상부 볼조인트
-    contact = yz(y, 0.0)                          # 타이어 접지점(휠중심 아래)
-    wheel_c = yz(y, axle_z)
-    return dict(P_L=P_L, P_U=P_U, lo_bj=lo_bj, up_bj=up_bj,
-                contact=contact, wheel_c=wheel_c)
+
+def hardpoints(side=1, x_axle=None, track_mm=None, axle_z=None):
+    """suspension3d 하드포인트 **그대로** -> Y-Z 평면 점(부호 정규화: 바깥=+Y).
+
+    출처(재선언 금지):
+      P_L   = suspension3d.lca_pivots()   (Z = axle_z + LCA_PIVOT_DZ, 유도값)
+      P_U   = suspension3d.uca_points()   (상암 인보드 피벗)
+      볼조인트 = suspension3d.bj_points() (킹핀축 양단)"""
+    from ev import suspension3d as S
+    x_axle = S.X_AXLE_REF if x_axle is None else x_axle
+    track_mm = S.TRACK_REF if track_mm is None else track_mm
+    axle_z = S.AXLE_Z_REF if axle_z is None else axle_z
+    pv1, _pv2 = S.lca_pivots(side, x_axle, axle_z)      # 두 피벗은 Y,Z 가 같다(축 = X)
+    up_pv = S.uca_points(side, x_axle, track_mm, axle_z)[0]
+    lo_bj, up_bj = S.bj_points(side, x_axle, track_mm, axle_z)
+
+    def yz(p):
+        return np.array([float(p[1]) * side, float(p[2])])
+    y = track_mm / 2.0
+    return dict(P_L=yz(pv1), P_U=yz(up_pv), lo_bj=yz(lo_bj), up_bj=yz(up_bj),
+                contact=np.array([y, 0.0]), wheel_c=np.array([y, axle_z]),
+                src=dict(pivot_dz=S.LCA_PIVOT_DZ, pivot_dz0=S.LCA_PIVOT_DZ0,
+                         axle_z=axle_z, track_mm=track_mm, x_axle=x_axle,
+                         y_in=S.LCA_HP["y_in"], bj_lo_dy=S.BJ_LO_DY,
+                         bj_up_dy=S.BJ_UP_DY))
 
 
 def _circle_intersect(c0, r0, c1, r1):
@@ -102,9 +120,18 @@ def _line_y0(p, q):
 
 def report(side=1):
     hp = hardpoints(side)
+    s = hp["src"]
     print("=" * 60)
     print("전륜 더블위시본 기구학 검증 (Y-Z 프론트뷰)")
     print("=" * 60)
+    print("하드포인트 출처: suspension3d (리터럴 재선언 없음)")
+    print(f"  LCA 인보드 피벗  |Y| {abs(hp['P_L'][0]):.1f}  Z {hp['P_L'][1]:.1f}"
+          f"  (= axle_z {s['axle_z']:.0f} {s['pivot_dz']:+.0f}"
+          f" = derive_sections() 유도값. 종전 스테일 리터럴 {s['pivot_dz0']:+.0f}"
+          f" -> {s['pivot_dz'] - s['pivot_dz0']:+.0f}mm 하강)")
+    print(f"  UCA 인보드 피벗  |Y| {abs(hp['P_U'][0]):.1f}  Z {hp['P_U'][1]:.1f}")
+    print(f"  하부 볼조인트    |Y| {abs(hp['lo_bj'][0]):.1f}  Z {hp['lo_bj'][1]:.1f}"
+          f"   상부 볼조인트 |Y| {abs(hp['up_bj'][0]):.1f}  Z {hp['up_bj'][1]:.1f}")
     base = solve(hp, 0.0)
     kpi = base["camber"]                          # 볼조인트선 = 조향축 -> 킹핀경사(KPI)
     knuckle0 = kpi                                # 정적 너클각(캠버 0 기준)

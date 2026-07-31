@@ -32,6 +32,29 @@ from ev import gearbox_spur3d as GB
 
 HERRINGBONE_3D = True    # 사이징의 HERRINGBONE=1.15 보너스와 기하를 일치시킨다(B2)
 
+# ===================== [W2D] 베드 초과 부품 분할 상수 (공정값) =====================
+# 설계치수(토크/축지름/모듈)는 derive() 단일소스에서만 온다. 아래는 '프린터·체결
+# 공정값'과 요구 안전율뿐이다 - 어떤 하중도 여기서 재유도하지 않는다.
+BED_MARGIN = 6.0         # 베드 여유(브림/스커트) [mm] - 분할 개수 산출에만 쓴다
+SPLIT_SF = 2.0           # 분할 조인트 요구 안전율 (지배 케이스 기준)
+HEX_FIT = 0.40           # 육각 소켓 대변(af) 간극 [mm] - FDM 슬라이딩 끼움
+HEX_ENGAGE_FRAC = 0.80   # 물림길이 하한 = 이 값 x af (정렬·직진도 확보. 강도 하한은 별도)
+XBOLT_D = 6.0            # 커플러 리테이닝 십자볼트 M6 (반경방향 관통)
+XBOLT_CLR = 6.4          # 그 통과공 Ø
+RIM_LAP_DEG = 12.0       # 림 섹터 랩 조인트 각폭 [deg] (도웰+M5 가 이 안에 들어간다)
+RIM_BOLT_D, RIM_BOLT_CLR = 5.0, 5.4      # 림 섹터 체결 M5
+DOVETAIL_DEPTH = 22.0    # TPU 트레드 도브테일 깊이(원주방향) [mm]
+DOVETAIL_NECK = 16.0     # 도브테일 목 폭(반경방향) [mm]
+DOVETAIL_HEAD = 26.0     # 도브테일 머리 폭(반경방향) [mm] - head>neck 이 잠금 조건
+DOVETAIL_FIT = 0.35      # TPU 도브테일 사방 간극 [mm]
+WHEEL_WIDTH = 150.0      # 휠 폭 [mm] - wheel() 기본값이자 분할 리포트의 유일 선언
+RIM_W_FRAC = 0.72        # 림 폭 / 휠 폭
+
+
+def _ceil_q(x, q=1.0):
+    """제작 가능한 눈금 q 로 올림."""
+    return math.ceil(x / q - 1e-9) * q
+
 
 def motor(dia=None, length=None, bore=None):
     """[호환 래퍼] 실물 목업은 gearbox_spur3d.motor_mockup() 이 단일소스다.
@@ -39,24 +62,239 @@ def motor(dia=None, length=None, bore=None):
     return GB.motor_mockup()
 
 
-def wheel(dia=450.0, width=150.0, bore=55.0, n_spoke=6):
-    """실물형 비공기압 휠: 타이어 + 림 + 허니컴 스포크 + 허브. (변경 없음)"""
+# ===================== [W2D-1] 반축 2분할 + 육각 소켓 커플러 =====================
+def _hex_prism(af, h, z_c=0.0):
+    """대변거리(across-flats) af, 높이 h 의 정육각 기둥 (축 = Z, 중심 z_c).
+    RegularPolygon(R,6) 은 외접원(대각) 반경 R -> af = R sqrt(3)."""
+    return bd.Pos(0, 0, z_c) * bd.extrude(bd.RegularPolygon(af / math.sqrt(3.0), 6),
+                                          h / 2, both=True)
+
+
+def halfshaft_split(T_Nm, d_shaft, span, tau, comp, bed=None, sf=SPLIT_SF,
+                    d_x=XBOLT_D):
+    """반축(토크축)을 베드에 맞게 n분할하고 **육각 소켓 커플러 슬리브**를 푼다.
+
+    왜 육각인가: 반축은 순수 토크축이다. D컷/키는 국부 지압이 한 면에 몰려 PLA 에서
+    지압파손이 먼저 나고, 스플라인은 FDM 공차로 물리지 않는다. 정육각은 6면이
+    하중을 나눠 받고 프린트 공차에 둔감하다(자동 센터링).
+
+    하중: 주행 토크 = **과도(transient)** 하중이다(정지 중에는 0). 따라서 크리프
+    지배의 지속허용(x0.29)이 아니라 과도허용을 쓴다 - 여기서 쓰는 tau/comp 는
+    derive() 가 준 PLA 허용치이고 이 함수는 재선언하지 않는다.
+
+    공식 (전부 SF>=sf 를 만족하는 최소값을 '푼다', 손으로 적은 치수 없음)
+      (1) 육각 스터브 비틀림 - 내접원 기준 보수 + 십자볼트 순단면
+          Wt = pi af^3/16 x (1 - d_x/af),   tau_stub = T/Wt <= tau/sf   -> af
+          (내접원 Wt = 0.196 af^3 < 실제 정육각 0.23 af^3 이므로 보수측)
+      (2) 육각 플랭크 지압/전단 (KF 없는 순수 면압·평면전단)
+          플랭크 1면 폭 w = af/sqrt(3), 모멘트팔 af/2, 6면 분담
+          N = T/(3 af),  p = N/(w L) = T/(sqrt(3) af^2 L)
+          p <= comp/sf  및  같은 면의 평면전단 tau_f = p <= tau/sf   -> L_eng
+          실용 하한 L_eng >= HEX_ENGAGE_FRAC x af (정렬/직진도)
+      (3) 슬리브 벽 비틀림 - **대각원**(육각 모서리)을 내경으로 보는 보수 모델
+          d_i = af/cos(30deg) + HEX_FIT
+          J = pi(OD^4 - d_i^4)/32 x (1 - d_x/OD),  tau = T (OD/2)/J <= tau/sf -> OD
+      (4) 분할수 n = ceil(span / (bed_z - BED_MARGIN)), 세그먼트 등분
+
+    서클립을 쓰지 않는 이유(수치): 육각 소켓 대변 af+HEX_FIT 를 통과해야 하는데
+    DIN471 서클립 외경은 축경 + 4~6mm 로 대각원(1.155 af)보다 작다 -> 소켓을
+    통과시키면 걸릴 턱이 없다. 대신 **양단 칼라(어깨)로 슬리브를 축방향 구속**하고
+    (조립: 슬리브를 A 스터브에 끝까지 밀어넣고 B 를 꽂으면 칼라 사이에 갇힌다),
+    분리 방지는 십자볼트 MxD 로 한다. 반축에는 축력 경로가 없으므로 이 볼트의
+    설계하중은 취급 3g 자중뿐이다(리포트가 수치로 출력).
+    """
+    bed = GB.BED if bed is None else bed
+    T = T_Nm * 1000.0
+    a_tau, a_cmp = tau / sf, comp / sf
+
+    # (1) 육각 대변 af
+    af = 8.0
+    while af < 4 * d_shaft:
+        Wt = math.pi * af ** 3 / 16.0 * (1.0 - d_x / af)
+        if T / Wt <= a_tau:
+            break
+        af += 0.5
+    af = _ceil_q(af, 1.0)
+    Wt = math.pi * af ** 3 / 16.0 * (1.0 - d_x / af)
+    tau_stub = T / Wt
+
+    # (2) 물림길이
+    L_str = T / (math.sqrt(3.0) * af ** 2 * min(a_tau, a_cmp))
+    L_eng = _ceil_q(max(L_str, HEX_ENGAGE_FRAC * af), 1.0)
+    p_flank = T / (math.sqrt(3.0) * af ** 2 * L_eng)
+
+    # (3) 슬리브 외경
+    d_i = af / math.cos(math.radians(30.0)) + HEX_FIT
+    od = _ceil_q(d_i + 2.0, 1.0)
+    while od < 4 * d_shaft:
+        J = math.pi * (od ** 4 - d_i ** 4) / 32.0 * (1.0 - d_x / od)
+        if T * (od / 2.0) / J <= a_tau:
+            break
+        od += 1.0
+    J = math.pi * (od ** 4 - d_i ** 4) / 32.0 * (1.0 - d_x / od)
+    tau_sleeve = T * (od / 2.0) / J
+
+    # (4) 분할
+    n_seg = max(2, math.ceil(span / (bed[2] - BED_MARGIN)))
+    seg_len = span / n_seg
+    collar_t = 8.0
+    body_len = seg_len - collar_t - L_eng
+    sleeve_len = 2 * L_eng + 4.0             # 중앙 4mm 여유(스터브 팁 간극)
+    return dict(af=af, L_eng=L_eng, od=od, d_i=d_i, sleeve_len=sleeve_len,
+                n_seg=n_seg, seg_len=seg_len, body_len=body_len, collar_d=od,
+                collar_t=collar_t, d_shaft=d_shaft, span=span, T_Nm=T_Nm,
+                tau_allow=tau, comp_allow=comp, sf_req=sf, d_x=d_x,
+                Wt=Wt, tau_stub=tau_stub, SF_stub=tau / tau_stub,
+                p_flank=p_flank, SF_flank_bear=comp / p_flank,
+                SF_flank_shear=tau / p_flank,
+                J=J, tau_sleeve=tau_sleeve, SF_sleeve=tau / tau_sleeve,
+                L_str=L_str, across_corner=af / math.cos(math.radians(30.0)))
+
+
+def halfshaft_segment(hs, hex_lo=False, hex_hi=True, label="PLA_halfshaft_seg"):
+    """반축 세그먼트 1개(로컬 +Z = 축, 0 ~ seg_len).
+    구조: [육각 스터브 + 칼라] - Ø d_shaft 본체 - [칼라 + 육각 스터브].
+    칼라는 커플러 슬리브가 밀착하는 **어깨**다(슬리브를 축방향으로 가둔다).
+    n_seg=2 이면 두 세그먼트 모두 육각이 한쪽뿐 -> 부피가 같아 **같은 부품**이다."""
+    L_c, L_e = hs["collar_t"], hs["L_eng"]
+    L_b = hs["seg_len"] - (int(hex_lo) + int(hex_hi)) * (L_c + L_e)
+    z, g = 0.0, None
+    if hex_lo:
+        g = _hex_prism(hs["af"], L_e, L_e / 2) + \
+            bd.Pos(0, 0, L_e + L_c / 2) * bd.Cylinder(hs["collar_d"] / 2, L_c)
+        g -= bd.Pos(0, 0, L_e / 2) * \
+            (bd.Rot(90, 0, 0) * bd.Cylinder(XBOLT_CLR / 2, hs["af"] * 2))
+        z = L_e + L_c
+    body = bd.Pos(0, 0, z + L_b / 2) * bd.Cylinder(hs["d_shaft"] / 2, L_b)
+    g = body if g is None else g + body
+    z += L_b
+    if hex_hi:
+        g += bd.Pos(0, 0, z + L_c / 2) * bd.Cylinder(hs["collar_d"] / 2, L_c)
+        g += _hex_prism(hs["af"], L_e, z + L_c + L_e / 2)
+        g -= bd.Pos(0, 0, z + L_c + L_e / 2) * \
+            (bd.Rot(90, 0, 0) * bd.Cylinder(XBOLT_CLR / 2, hs["af"] * 2))
+    g.label = label
+    return g
+
+
+def halfshaft_coupler(hs, label="PLA_halfshaft_coupler"):
+    """육각 소켓 커플러 슬리브(로컬 +Z = 축, 중심 z=0)."""
+    g = bd.Cylinder(hs["od"] / 2, hs["sleeve_len"])
+    g -= _hex_prism(hs["af"] + HEX_FIT, hs["sleeve_len"] * 1.2)
+    for s in (+1, -1):
+        g -= bd.Pos(0, 0, s * (hs["sleeve_len"] / 2 - hs["L_eng"] / 2)) * \
+            (bd.Rot(90, 0, 0) * bd.Cylinder(XBOLT_CLR / 2, hs["od"] * 2))
+    g.label = label
+    return g
+
+
+# ===================== [W2D-2] 휠 분할 (림 섹터 + TPU 트레드 세그먼트) ===========
+def wheel_split_counts(dia, n_spoke, bed=None, margin=BED_MARGIN):
+    """림/타이어를 몇 조각으로 나눠야 베드에 들어가는가 - **수치로 푼다**.
+    절단면은 스포크 '사이'여야 하므로 조각수는 n_spoke 의 약수만 허용한다
+    (림 절단각 = 스포크 중간, 타이어 절단각 = 스포크 정면 -> 두 조인트가 엇갈린다).
+    판정: n 조각 원호의 현 길이 2 r sin(pi/n) <= bed - margin."""
+    R = dia / 2.0
+    r_rim = R - 42.0
+    lim = min(bed[0] if bed else GB.BED[0], bed[1] if bed else GB.BED[1]) - margin
+    divs = [n for n in range(2, n_spoke + 1) if n_spoke % n == 0]
+    out = {}
+    for key, r in (("rim", r_rim), ("tire", R)):
+        pick, rows = None, []
+        for n in divs:
+            chord = 2 * r * math.sin(math.pi / n)
+            rows.append((n, chord, chord <= lim))
+            if chord <= lim and pick is None:
+                pick = n
+        out[key] = dict(n=pick or divs[-1], r=r, rows=rows, lim=lim)
+    return out
+
+
+def _dovetail(depth=DOVETAIL_DEPTH, neck=DOVETAIL_NECK, head=DOVETAIL_HEAD,
+              height=10.0, grow=0.0):
+    """도브테일 텐온 프리즘(로컬: +X = 원주 삽입방향, Y = 반경, Z = 축).
+    목(neck)이 조인트면에, 머리(head)가 깊이 depth 에 있어 **원주방향으로 잠긴다**
+    (조립은 축방향 슬라이드). grow = 사방 확장(암쪽 클리어런스용)."""
+    n2, h2, d = neck / 2 + grow, head / 2 + grow, depth + grow
+    f = bd.make_face(bd.Polyline((-grow, -n2), (-grow, n2), (d, h2), (d, -h2),
+                                 close=True))
+    return bd.extrude(f, height / 2 + grow, both=True)
+
+
+def wheel(dia=450.0, width=WHEEL_WIDTH, bore=55.0, n_spoke=6, split=True):
+    """실물형 비공기압 휠: 타이어 + 림 + 허니컴 스포크 + 허브.
+
+    [W2D] 베드(256^3) 초과분을 분할한다 - API/질량 계약은 유지한다.
+      * RIM_alloy: n 섹터 링. 절단면은 **스포크 사이**이고, 각 이음은
+        축방향 랩(반두께 겹침) + 2xM5 + 1xØ6 도웰. 섹터는 회전대칭이라 전부 같은 부품.
+      * TIRE (TPU): n 원호 세그먼트. 절단면은 **스포크 정면**(림 이음과 엇갈림),
+        이음은 도브테일 텐온/모티스(원주방향 잠금) + 림 위 스트레치 끼움(원주 구속).
+    split=False 면 종전 단일체(회귀·비교용).
+    """
     R = dia / 2
     parts = []
+    cnt = wheel_split_counts(dia, n_spoke)
+    n_rim, n_tire = (cnt["rim"]["n"], cnt["tire"]["n"]) if split else (1, 1)
+    w_rim = width * RIM_W_FRAC
+    r_ro, r_ri = R - 42, R - 42 - 26              # 림 외/내경 반경
+
+    # ---- 타이어(TPU 트레드) ----
     tire = bd.Cylinder(R, width) - bd.Cylinder(R - 42, width + 2)
-    tire.label = "TIRE"
-    parts.append(tire)
-    rim = bd.Cylinder(R - 42, width * 0.72) - bd.Cylinder(R - 42 - 26, width)
-    rim.label = "RIM_alloy"
-    parts.append(rim)
-    hub = bd.Cylinder(46, width * 0.72) - bd.Cylinder(bore / 2, width)
+    if n_tire <= 1:
+        tire.label = "TIRE"
+        parts.append(tire)
+    else:
+        step = 360.0 / n_tire
+        r_mid = (R + (R - 42)) / 2.0
+        ten = [bd.Rot(0, 0, i * step) * bd.Pos(r_mid, 0, 0) *
+               (bd.Rot(0, 0, 90) * _dovetail(height=width)) for i in range(n_tire)]
+        mor = [bd.Rot(0, 0, i * step) * bd.Pos(r_mid, 0, 0) *
+               (bd.Rot(0, 0, 90) * _dovetail(height=width, grow=DOVETAIL_FIT))
+               for i in range(n_tire)]
+        for i in range(n_tire):
+            a0, a1 = i * step, (i + 1) * step
+            seg = (tire & GB._wedge(a0, a1, R * 1.05, width * 1.2)) + ten[(i + 1) % n_tire]
+            seg = seg - mor[i]
+            seg.label = "TIRE_seg"
+            parts.append(seg)
+
+    # ---- 림 ----
+    rim = bd.Cylinder(r_ro, w_rim) - bd.Cylinder(r_ri, width)
+    if n_rim <= 1:
+        rim.label = "RIM_alloy"
+        parts.append(rim)
+    else:
+        step = 360.0 / n_rim
+        cuts = [180.0 / n_spoke + i * step for i in range(n_rim)]   # 스포크 '사이'
+        r_f = (r_ro + r_ri) / 2.0                                   # 체결구 반경
+        for c in cuts:                       # 랩 안에 2xM5 + 1xØ6 도웰
+            for off, d in ((-RIM_LAP_DEG * 0.3, RIM_BOLT_CLR), (0.0, GB.DOWEL_D),
+                           (+RIM_LAP_DEG * 0.3, RIM_BOLT_CLR)):
+                a = math.radians(c + off)
+                rim -= bd.Pos(r_f * math.cos(a), r_f * math.sin(a), 0) * \
+                    bd.Cylinder(d / 2, width)
+        hi = bd.Pos(0, 0, w_rim / 2) * bd.Cylinder(R * 2, w_rim)     # 랩 상반
+        lo = bd.Pos(0, 0, -w_rim / 2) * bd.Cylinder(R * 2, w_rim)    # 랩 하반
+        for i in range(n_rim):
+            c0, c1 = cuts[i], cuts[i] + step
+            core = rim & GB._wedge(c0 + RIM_LAP_DEG / 2, c1 - RIM_LAP_DEG / 2,
+                                   R * 1.05, width * 1.2)
+            b0 = rim & GB._wedge(c0 - RIM_LAP_DEG / 2, c0 + RIM_LAP_DEG / 2,
+                                 R * 1.05, width * 1.2) & hi
+            b1 = rim & GB._wedge(c1 - RIM_LAP_DEG / 2, c1 + RIM_LAP_DEG / 2,
+                                 R * 1.05, width * 1.2) & lo
+            sec = core + b0 + b1
+            sec.label = "RIM_alloy_seg"
+            parts.append(sec)
+
+    hub = bd.Cylinder(46, w_rim) - bd.Cylinder(bore / 2, width)
     hub.label = "PLA_hub"
     parts.append(hub)
     for i in range(n_spoke):                            # 스포크(허니컴 느낌 격벽)
         ang = math.radians(360 * i / n_spoke)
-        r_mid = (R - 42 - 26 + 46) / 2
+        r_mid = (r_ri + 46) / 2
         sp = bd.Pos(r_mid * math.cos(ang), r_mid * math.sin(ang), 0) * \
-            (bd.Rot(0, 0, math.degrees(ang)) * bd.Box(R - 42 - 26 - 46, 16, width * 0.5))
+            (bd.Rot(0, 0, math.degrees(ang)) * bd.Box(r_ri - 46, 16, width * 0.5))
         sp.label = "PLA_spoke"
         parts.append(sp)
     g = bd.Compound(children=parts); g.label = "wheel"
@@ -119,11 +357,23 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
     parts.append(coupl)
 
     # --- 반축 + 허브 베어링. 좌측 반축은 중공 퀼 안을 관통해 좌륜으로 나간다 ---
+    # [W2D] 반축 스팬은 베드 Z(256)를 넘는다 -> halfshaft_split() 이 푼 n분할 +
+    # 육각 소켓 커플러. 세그먼트는 뒤집어 쓰는 **같은 부품**이다.
+    hs = halfshaft_split(des["T_wheel"], d_ax, half - diff_half,
+                         des["tau_shear"], des["sigma_bend"])
     for s in (+1, -1):
-        z0, z1 = s * diff_half, s * half
-        ax = bd.Pos(0, 0, (z0 + z1) / 2) * bd.Cylinder(d_ax / 2, abs(z1 - z0))
-        ax.label = f"PLA_halfshaft_{'R' if s > 0 else 'L'}"
-        parts.append(ax)
+        # 좌/우 세그먼트는 같은 부품이다(뒤집어 쓴다) -> 라벨을 나누지 않는다.
+        # parts_export 가 부피 클러스터로 묶어 STL 1개 x qty 로 낸다.
+        for k in range(hs["n_seg"]):
+            seg = halfshaft_segment(hs, hex_lo=(k > 0), hex_hi=(k < hs["n_seg"] - 1),
+                                    label="PLA_halfshaft_seg")
+            z_a = s * (diff_half + k * hs["seg_len"])
+            loc = bd.Pos(0, 0, z_a) if s > 0 else bd.Pos(0, 0, z_a) * bd.Rot(0, 180, 0)
+            parts.append(loc * seg)
+        for k in range(1, hs["n_seg"]):      # 이음마다 커플러 1개
+            cp = bd.Pos(0, 0, s * (diff_half + k * hs["seg_len"])) * halfshaft_coupler(hs)
+            cp.label = "PLA_halfshaft_coupler"
+            parts.append(cp)
         bg = GB.bearing_for(d_ax)
         bc = bd.Pos(0, 0, s * (half - 60)) * (bd.Cylinder(bg[1] / 2, bg[2]) -
                                               bd.Cylinder(bg[0] / 2, bg[2] * 1.2))
@@ -151,11 +401,22 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
         T_out=des["T_out"], T_wheel=des["T_wheel"],
         layout=gi["layout"], journals=gi["journals"], bearings=gi["bearings"],
         quill_id=gi["quill_id"],
-        gearbox_z=gi["z"], split=gi["split"], printed=gi["printed"], cots=gi["cots"],
+        gearbox_z=gi["z"], split=gi["split"], printed=gi["printed"],
+        # [W2D] 분할이 만든 체결구를 구매목록에 얹는다(수량은 halfshaft_split/
+        # wheel_split_counts 가 푼 값에서 바로 나온다 - 손으로 세지 않는다).
+        cots=gi["cots"] + [
+            ("M%.0f 볼트/너트 8.8 x%d" % (hs["d_x"], 2 * 2 * (hs["n_seg"] - 1)),
+             "반축 육각 커플러 십자 리테이닝 (좌우 %d이음) [W2D]"
+             % (2 * (hs["n_seg"] - 1))),
+            ("M%.0f 볼트/너트 x%d + Ø%.0f 도웰 x%d"
+             % (RIM_BOLT_D, 4 * 2 * wheel_split_counts(wheel_dia, 6)["rim"]["n"],
+                GB.DOWEL_D, 4 * wheel_split_counts(wheel_dia, 6)["rim"]["n"]),
+             "림 섹터 랩 조인트 (휠 4개) [W2D]")],
         gear_split_objs=gi["gear_split_objs"],
         brake_flange=dict(gi["brake"], coupling_len=round(L, 1)),
         diff_half=round(diff_half, 2), axle_dia=d_ax, track_mm=track_mm,
         n_planet=n_planet,                      # 레거시 키(스퍼에선 의미 없음)
+        halfshaft=hs, wheel_split=wheel_split_counts(wheel_dia, 6),
     )
     return comp, info
 
@@ -180,8 +441,156 @@ def mesh_report(motor_torque=20.0, wheel_dia=450.0, herringbone=HERRINGBONE_3D):
     return des, spur, drows
 
 
+# ===================== [W2D] 분할설계 강도/베드핏 게이트 (수치, 사진 금지) ========
+def _leaves(node, out=None, loc=None):
+    """(label, 전역좌표 솔리드)."""
+    out = [] if out is None else out
+    L = bd.Location() if loc is None else loc
+    if getattr(node, "children", None):
+        L2 = L * node.location
+        for ch in node.children:
+            _leaves(ch, out, L2)
+    else:
+        out.append((getattr(node, "label", "?"), L * node))
+    return out
+
+
+def split_report(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0):
+    """반축 육각 커플러 + 휠 분할의 공식 -> 수치 -> SF -> 베드핏. 반환: 실패 목록."""
+    fails = []
+    des = D.derive(motor_torque, wheel_dia=wheel_dia, n_stages=2, duty="continuous",
+                   reducer="spur")
+    d_ax = GB.journal_for(next(s["dia"] for s in des["shafts"] if "액슬" in s["name"]))
+    from ev.differential3d import build_differential
+    diff = bd.Rot(0, 90, 0) * build_differential(
+        m=des["m_diff"], z_side=des["Z_side"], z_spider=des["Z_spider"],
+        n_spider=des["n_spider"])
+    diff_half = diff.bounding_box().max.Z + 6.0
+    span = track_mm / 2 - diff_half
+    hs = halfshaft_split(des["T_wheel"], d_ax, span, des["tau_shear"], des["sigma_bend"])
+    line = "=" * 78
+    print(line)
+    print("  [W2D] 베드 초과부품 분할설계 - 공식 / 수치 / SF (요구 SF >= %.1f)" % SPLIT_SF)
+    print(line)
+    print("  베드 %.0fx%.0fx%.0f mm, 여유 %.0fmm. PLA 허용(derive 단일소스): 굽힘/면압 "
+          "%.2f, 전단 %.2f MPa" % (GB.BED[0], GB.BED[1], GB.BED[2], BED_MARGIN,
+                                  des["sigma_bend"], des["tau_shear"]))
+    print("  [하중 케이스] 주행 토크는 **과도**(정차 중 0)라 크리프 지속허용이 아니라")
+    print("  과도허용을 건다. 반축 설계토크 T_wheel = %.2f N.m (지배 %s)."
+          % (des["T_wheel"], des["torque_governed_by"]))
+    print("-" * 78)
+    print("  1) 반축 Ø%.0f x %.0f -> %d분할 + 육각 소켓 커플러"
+          % (d_ax, span, hs["n_seg"]))
+    print("     분할수 n = ceil(%.0f / (%.0f - %.0f)) = %d -> 세그먼트 %.1f mm "
+          "(본체 %.1f + 칼라 %.0f + 육각 %.0f)"
+          % (span, GB.BED[2], BED_MARGIN, hs["n_seg"], hs["seg_len"],
+             hs["seg_len"] - hs["collar_t"] - hs["L_eng"], hs["collar_t"], hs["L_eng"]))
+    print("     (a) 육각 스터브 비틀림: Wt = pi af^3/16 x (1 - %.0f/af) [내접원+볼트 "
+          "순단면, 보수]" % hs["d_x"])
+    print("         af = %.0f mm (대각 %.1f) -> Wt %.0f mm3, tau = %.2f MPa, SF %.2f%s"
+          % (hs["af"], hs["across_corner"], hs["Wt"], hs["tau_stub"], hs["SF_stub"],
+             "" if hs["SF_stub"] >= SPLIT_SF else "  [!]"))
+    print("     (b) 플랭크 지압/평면전단(KF 없음): N = T/(3 af), p = N/((af/sqrt3) L)")
+    print("         = T/(sqrt3 af^2 L). 강도 요구 L >= %.2f, 정렬 하한 %.1f x af = %.1f"
+          % (hs["L_str"], HEX_ENGAGE_FRAC, HEX_ENGAGE_FRAC * hs["af"]))
+    print("         L_eng = %.0f mm -> p = %.3f MPa, 지압 SF %.1f / 전단 SF %.1f"
+          % (hs["L_eng"], hs["p_flank"], hs["SF_flank_bear"], hs["SF_flank_shear"]))
+    print("     (c) 슬리브 비틀림(내경 = **대각원** %.2f + 간극 %.2f, 보수):"
+          % (hs["af"] / math.cos(math.radians(30.0)), HEX_FIT))
+    print("         J = pi(OD^4 - d_i^4)/32 x (1 - %.0f/OD) -> OD = %.0f mm "
+          "(벽 최소 %.2fmm), tau = %.2f MPa, SF %.2f%s"
+          % (hs["d_x"], hs["od"], (hs["od"] - hs["d_i"]) / 2.0, hs["tau_sleeve"],
+             hs["SF_sleeve"], "" if hs["SF_sleeve"] >= SPLIT_SF else "  [!]"))
+    print("     슬리브 %.0f x L%.0f, 칼라(어깨) Ø%.0f x %.0f. 서클립은 쓰지 않는다 - "
+          % (hs["od"], hs["sleeve_len"], hs["collar_d"], hs["collar_t"]))
+    print("     DIN471 외경(축경+4~6)이 육각 대각 %.1f 보다 작아 소켓을 통과하면 걸릴 "
+          "턱이 없다." % hs["across_corner"])
+    print("     -> 양단 칼라가 슬리브를 가두고(조립: A 에 끝까지 밀어넣고 B 삽입), "
+          "분리방지는 십자 M%.0f x%d." % (hs["d_x"], 2 * (hs["n_seg"] - 1)))
+    for nm, sf in (("육각 스터브 비틀림", hs["SF_stub"]),
+                   ("플랭크 지압", hs["SF_flank_bear"]),
+                   ("플랭크 전단", hs["SF_flank_shear"]),
+                   ("슬리브 비틀림", hs["SF_sleeve"])):
+        if sf < SPLIT_SF:
+            fails.append("반축 커플러 %s SF %.2f" % (nm, sf))
+    # 축 본체(참고): 커플러가 축보다 약하면 안 된다 - 실제로 어느 쪽이 지배인가
+    tau_body = 16 * des["T_wheel"] * 1000 / (math.pi * d_ax ** 3)
+    print("     [정직] 축 본체 Ø%.0f 자체는 tau = 16T/(pi d^3) = %.2f MPa -> SF %.2f "
+          "(driveline_pla.shaft_dia sf=1.5 유래, 본 파일 소유 아님)."
+          % (d_ax, tau_body, des["tau_shear"] / tau_body))
+    print("            커플러 SF 를 %.1f 이상으로 잡았으므로 **이음이 축보다 강하다**."
+          % SPLIT_SF)
+
+    # ---- 2) 휠 ----
+    cnt = wheel_split_counts(wheel_dia, 6)
+    print("-" * 78)
+    print("  2) 휠 분할 - 현 길이 2 r sin(pi/n) <= %.0f mm 가 조각수를 정한다"
+          % cnt["rim"]["lim"])
+    for key, nm in (("rim", "림 RIM_alloy"), ("tire", "타이어 TIRE(TPU)")):
+        c = cnt[key]
+        txt = " / ".join("n%d:%.0f%s" % (n, ch, "" if ok else "[X]")
+                         for n, ch, ok in c["rows"])
+        print("     %-16s r=%.0f  %s  -> 채택 n=%d" % (nm, c["r"], txt, c["n"]))
+    T_w = des["T_wheel"] * 1000.0
+    r_ro = wheel_dia / 2 - 42
+    F_t = T_w / r_ro                       # 림 원주 접선력(구동토크) [N] - 보수: 이음 1개가 전담
+    A_bolt = math.pi * (RIM_BOLT_D / 2) ** 2
+    n_b = 2                                # 이음당 M5 2개
+    w_lap = WHEEL_WIDTH * RIM_W_FRAC / 2.0  # 랩 두께 = 림 폭의 절반(축방향 랩)
+    tau_b = F_t / (n_b * A_bolt)
+    p_lap = F_t / (n_b * RIM_BOLT_D * w_lap)
+    print("     림 이음 수요(보수: 구동 접선력 전량) F = T_wheel/r = %.0f N" % F_t)
+    print("       M5 x%d 전단 tau = %.1f MPa (강 240) SF %.1f | PLA 볼트공 지압 "
+          "p = %.2f MPa (허용 %.1f) SF %.1f"
+          % (n_b, tau_b, 240.0 / tau_b, p_lap, des["sigma_bend"],
+             des["sigma_bend"] / p_lap))
+    print("       + Ø%.0f 도웰 1개(원주 정합). 절단면은 스포크 사이(중간각 %.0fdeg) - "
+          "치근 대신 **스포크 뿌리를 자르지 않는다**." % (GB.DOWEL_D, 180.0 / 6))
+    print("     타이어 도브테일: 목 %.0f -> 머리 %.0f mm (머리>목 = 원주방향 잠금), "
+          "깊이 %.0f, 간극 %.2f" % (DOVETAIL_NECK, DOVETAIL_HEAD, DOVETAIL_DEPTH,
+                                  DOVETAIL_FIT))
+    print("       조립: 축방향 슬라이드 -> 림 위 스트레치 끼움(TPU 신율)이 원주 구속을 "
+          "보조. 타이어 절단각은 림과 %.0fdeg 엇갈린다(이음 정렬 금지)." % (180.0 / 6))
+    if p_lap * SPLIT_SF > des["sigma_bend"]:
+        fails.append("림 이음 볼트공 지압 SF %.2f" % (des["sigma_bend"] / p_lap))
+
+    # ---- 3) 베드핏 실측 ----
+    print("-" * 78)
+    print("  3) 베드핏 실측 (Z회전 탐색, gearbox_spur3d.bed_fit)")
+    print("     [범위] 본 파일이 분할한 부품만 본다 - 감속기/차동은 gearbox_spur3d")
+    print("     소유이고 전수 검사는 parts_export.py 가 한다(중복 유도 금지).")
+    comp, _info = build_powertrain(motor_torque=motor_torque, wheel_dia=wheel_dia,
+                                   track_mm=track_mm)
+    leaves = _leaves(comp)
+    own = ("PLA_halfshaft", "RIM_alloy", "TIRE", "PLA_spoke", "PLA_hub")
+    seen = set()
+    for lbl, sol in leaves:
+        if not any(lbl.startswith(k) for k in own) or lbl in seen:
+            continue
+        seen.add(lbl)
+        n = sum(1 for l, _s in leaves if l == lbl)
+        bf = GB.bed_fit(sol)
+        ok = bool(bf["fits"])
+        print("     %s %-28s %6.0f x %6.0f x %6.0f  (x%d)"
+              % ("OK " if ok else "[!]", lbl, bf["dx"], bf["dy"], bf["dz"], n))
+        if not ok:
+            fails.append("베드 초과 %s (%.0fx%.0fx%.0f)"
+                         % (lbl, bf["dx"], bf["dy"], bf["dz"]))
+    return fails
+
+
 if __name__ == "__main__":
     import os
+    if "--split-check" in sys.argv:
+        f = split_report()
+        print("=" * 78)
+        if f:
+            print("[!] 분할설계 검증 실패 %d건:" % len(f))
+            for x in f:
+                print("  -", x)
+        else:
+            print("분할설계 전 항목 통과 (SF >= %.1f, 베드핏 초과 0)" % SPLIT_SF)
+        sys.exit(1 if f else 0)
     if "--mesh-check" in sys.argv:
         des, spur, drows = mesh_report()
         print(f"[맞물림 간섭검사] 스퍼 2단 헤링본={HERRINGBONE_3D}"
