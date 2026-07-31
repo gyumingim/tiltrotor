@@ -39,11 +39,11 @@ COSPA = math.cos(math.radians(PA))
 BETA_DEG = GB.BETA_DEG          # 헤링본 헬릭스각 (3D 가 쓰는 값)
 
 # ===================== 이 파일이 선언하는 유일한 상수 (전부 출처 명기) =====================
-# 프린트 필수조건: 기어 루트필렛. fea_gear.FILLET_PER_M 과 같은 값이지만 fea_gear 는
-# FreeCAD 전용 모듈(import FreeCAD)이라 여기서 import 할 수 없다 -> 값을 복기하되
-# 출처를 못박는다. 2026-07-31 FEA 스윕으로 0.38 -> 0.50 상향(헌법의 ">= 0.38*m" 은
-# 하한이므로 상향은 위반이 아니다). 스윕 실측치는 FEA_KT_SWEEP 에 그대로 싣는다.
-ROOT_FILLET_PER_M = 0.50        # 출처: fea_gear.FILLET_PER_M
+# 프린트 필수조건: 기어 루트필렛. **선언이 아니라 import 다** (req~single-source~1):
+# 단일진실원천은 driveline_pla.ROOT_FILLET_PER_M 이고 KF_EXT=2.09 가 검증된 조건이다.
+# (구버전은 여기서 0.50 을 복기했다 -> fea_gear/parts_export 와 3중선언 = 드리프트 위험.)
+# 스윕 실측치는 FEA_KT_SWEEP 에 그대로 싣는다.
+ROOT_FILLET_PER_M = D.ROOT_FILLET_PER_M
 
 # fea_gear.py 실측(FreeCAD 1.1 + CalculiX, 스퍼 2단 피니언 z17 m8 b32 j0.40,
 # Ft 794.0N, Lewis 10.237MPa). (필렛/m, Kt_vonMises, Kt_maxPrincipal)
@@ -216,14 +216,18 @@ def build(motor_torque=20.0, motor_rpm=3000.0, top_kmh=40.0, wheel_dia=450.0,
     P(f"| 차동 직선베벨 | {des['m_diff']:.2f} | **{ROOT_FILLET_PER_M*des['m_diff']:.2f} mm** | "
       f"**{des['backlash_diff']:.2f} mm** | 사이드/스파이더 각 −{des['backlash_diff']/2:.3f} mm |")
     P()
-    # --- FEA 교차검증(지배기어) : 정직하게 미결로 싣는다 ---
+    # --- FEA 교차검증(지배기어) : 스윕이 KF_EXT 채택의 근거임을 싣는다 ---
     gov = stages[-1]
-    sig_lewis_gov = gov["sigma_pinion"] / D.KF          # KF 제거 = Lewis 공칭
+    # Lewis 공칭 = 설계응력에서 '그 메시에 실제로 곱한' 응력집중을 되나눈 값.
+    # 스퍼/헤링본 외접 메시는 spur_stages 가 KF_EXT(2.09)로 사이징한다 -> KF_EXT 로
+    # 나눠야 한다. 구버전은 D.KF(1.7, 직선베벨·레거시 경로 계수)로 나눠서 공칭을
+    # 23% 부풀렸고, 그 위에 Kt 2.09 를 다시 곱해 채택행이 21.93MPa '초과'로 찍혔다
+    # (= Kt 이중적용). 수치를 만진 게 아니라 분모를 맞춘 것이다.
+    sig_lewis_gov = gov["sigma_pinion"] / D.KF_EXT
     kt_here = next((r for r in FEA_KT_SWEEP
                     if abs(r[0] - ROOT_FILLET_PER_M) < 1e-9), FEA_KT_SWEEP[-1])
     sig_fea = sig_lewis_gov * kt_here[2]
     ok_fea = sig_fea <= lim + 1e-9
-    m_need = gov["m"] * (sig_fea / lim) ** (1.0 / 3.0)
     P(f"- **루트필렛 근거(FEA 실측)**: 지배기어 = 2단 피니언 {gov['z_pinion']}T m{gov['m']:.1f}"
       f"(잇수 최소 → Lewis Y 최소, 단 토크 최대 → σ {gov['sigma_pinion']:.2f}MPa 로 전 "
       f"구동계 최대). FreeCAD+CalculiX 로 3치 섹터를 풀어 실측한 응력집중 Kt "
@@ -237,20 +241,26 @@ def build(motor_torque=20.0, motor_rpm=3000.0, top_kmh=40.0, wheel_dia=450.0,
         P(f"| {f_pm:.2f}·m ({f_pm*gov['m']:.2f} mm) | {kt_vm:.2f} | {kt_mp:.2f} | "
           f"{se:.2f} MPa | {'OK' if se <= lim else '**초과**'} ({lim:.2f}){mark} |")
     P()
-    P(f"- **정직한 미결 항목**: 인쇄 가능한 어떤 필렛에서도 실측 Kt 가 코드계수 "
-      f"KF={D.KF:.1f} 를 **초과한다**({kt_here[1]:.2f}~{kt_here[2]:.2f} @ "
-      f"{ROOT_FILLET_PER_M:.2f}·m) → 지배기어 유효응력 **{sig_fea:.2f} MPa "
-      f"{'≤' if ok_fea else '>'} 허용 {lim:.2f} MPa**"
-      f"{'' if ok_fea else ' — 즉 2단 피니언은 현 모듈에서 마진이 없다'}. "
-      f"필렛은 이미 인쇄 상한이다: 뿌리 랜드 = r_f·(피치각−2·루트각) 가 유한하므로 "
-      f"인접 필렛 2개가 이를 다 먹으면 평탄 랜드가 사라진다(0.58·m 가 그 지점). "
-      f"→ **해결은 사이징 쪽이다: driveline_pla.KF 를 {D.KF:.1f}→{kt_here[2]:.1f} 로 "
-      f"올려 derive() 를 재실행하면 2단 모듈이 m{gov['m']:.1f}→m{math.ceil(m_need/des['module_step']-1e-9)*des['module_step']:.1f} "
-      f"로 한 칸 올라가고(σ∝m⁻³) 마진이 복원된다.** "
-      f"(Kt 는 형상계수라 등비 확대에 불변 — 모듈만 올리면 그대로 성립한다)")
-    P(f"- 필렛은 우리가 통제하는 **설계변수**다: {ROOT_FILLET_PER_M:.2f}·m 를 인쇄 형상 "
-      f"요구로 못박는다(헌법 결정4 의 하한 0.38·m 을 충족·상회). 슬라이서가 아니라 "
-      f"**CAD 치형에** 넣어야 한다 — 프린터는 뿌리를 알아서 둥글려 주지 않는다.")
+    P(f"- **이 표는 '미결'이 아니라 현행 설계의 근거다(해소 완료).** 스윕 자체는 "
+      f"m8.0·KF{D.KF:.1f} 시절에 잰 것이고, 결론이 바로 **KF_EXT={D.KF_EXT:.2f} 채택 + "
+      f"2단 모듈 m8.0→m{gov['m']:.1f} 한 칸 상향**이었다. 그 채택이 반영된 현행 설계에서 "
+      f"지배기어(2단 피니언 {gov['z_pinion']}T)는 Lewis 공칭 {sig_lewis_gov:.2f} × "
+      f"Kt {kt_here[2]:.2f} = **{sig_fea:.2f} MPa {'≤' if ok_fea else '>'} 허용 "
+      f"{lim:.2f} MPa** (마진 {100*(lim-sig_fea)/lim:.1f}%) 로 **통과**한다. "
+      f"표의 0.38·m 행이 초과로 찍히는 것이 바로 필렛을 0.38→{ROOT_FILLET_PER_M:.2f}·m 로 "
+      f"올린 이유이고, 0.58·m 는 설계점이 아니라 기하 상한이다 — 뿌리 랜드 = "
+      f"r_f·(피치각−2·루트각) 가 유한하므로 인접 필렛 2개가 이를 다 먹으면 평탄 랜드가 "
+      f"사라지는 지점이다. (Kt 는 형상계수라 등비 확대에 불변 — m8 에서 잰 값을 "
+      f"m{gov['m']:.1f} 에 그대로 쓴다.)")
+    P(f"- 필렛은 우리가 통제하는 **설계변수**이고, 이제 **문서 지시가 아니라 형상**이다: "
+      f"`gears3d.gear_face(root_fillet_per_m=)` 가 이빨공간 바닥의 재진입 코너 2개에 "
+      f"랜드선·플랭크 양쪽에 접하는 원호를 직접 넣는다(2026-08-01, req~root-fillet~2). "
+      f"스퍼 4기어 전부 실적용 r = {ROOT_FILLET_PER_M:.2f}·m 그대로이고"
+      f"(1단 {ROOT_FILLET_PER_M*stages[0]['m']:.2f} / 2단 {ROOT_FILLET_PER_M*gov['m']:.2f} mm, "
+      f"랜드 잔량 0.27~1.86mm 로 클램프 없음), 접점이 유효플랭크(SAP)보다 1.6~2.4mm "
+      f"아래라 맞물림 간섭은 변하지 않는다(회전 스윕 0.00000mm²). "
+      f"슬라이서가 아니라 CAD 치형에 넣어야 한다 — 프린터는 뿌리를 알아서 둥글려 주지 "
+      f"않는다 — 는 요구를 이것으로 충족한다(헌법 결정4 의 하한 0.38·m 도 상회).")
     P(f"- 모듈 그리드: 원시 모듈을 {des['module_step']}mm 단위로 **올림**"
       f"(1단 {stages[0]['m_raw']:.3f}→{stages[0]['m']:.2f}, 2단 {stages[-1]['m_raw']:.3f}→"
       f"{stages[-1]['m']:.2f}, 차동 {des['m_diff_raw']:.3f}→{des['m_diff']:.2f}).")

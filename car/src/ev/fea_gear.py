@@ -74,9 +74,13 @@ Notes / gotchas (mirrors car/src/ev/fea_frame.py)
 * ConstraintDisplacement uses xFree/yFree/zFree + xDisplacement Quantities.
 * ConstraintForce.Force MUST be assigned as a Quantity with the unit, else the
   raw float is read in FreeCAD internal units and comes out 1000x too small.
-* The build123d gear has SHARP (unfilleted) tooth roots; a real root fillet is
-  added on the loaded tooth so the root stress is convergent (a sharp reentrant
-  corner is a singularity). Unit system mm-N-tonne => stress in MPa.
+* gear_face is called WITHOUT root_fillet_per_m on purpose, so the sector comes
+  out with sharp root corners and root_edges() can find them; the fillet is then
+  applied as a true 3D fillet feature (an exact circular surface, whereas the
+  printed tooth carries the same radius as a 9-point polygon chain). Both are the
+  same r = FILLET_PER_M * m; the FEA just wants the smooth version so the root
+  stress is convergent (a sharp reentrant corner is a singularity).
+  Unit system mm-N-tonne => stress in MPa.
 """
 
 import os
@@ -108,11 +112,40 @@ NU = 0.36
 # mesh sizes are scaled by the module m (set once GEAR is known)
 CL_GLOBAL_PER_M = 0.34     # global gmsh characteristic length / m   (m8 -> 2.7)
 CL_ROOT_PER_M = 0.085      # refined length at the loaded-tooth root / m (-> 0.68)
-FILLET_PER_M = float(os.environ.get("FEA_FILLET_PER_M", "0.50"))
-# root fillet radius / m. Raised 0.38 -> 0.50 on 2026-07-31 by the measured sweep
-# below (env var FEA_FILLET_PER_M overrides it, which is how the sweep was run).
-# The constitution's "root fillet >= 0.38*m" is a LOWER bound, so tightening it to
-# 0.50*m satisfies it. SPEC_SHEET.ROOT_FILLET_PER_M quotes this value.
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+VENV_PY = os.path.join(REPO_ROOT, ".venv", "Scripts", "python.exe")
+
+
+def _driveline_const(name):
+    """Read a module-level constant out of driveline_pla WITHOUT importing it.
+
+    driveline_pla imports gears3d, which imports build123d -- FreeCAD's python has
+    neither, so a plain import is impossible here. Restating the number instead is
+    what req~single-source~1 flagged (3 copies of the fillet coefficient), so parse
+    the real definition with ast: one source, no drift, no dependency.
+    """
+    import ast
+    src = os.path.join(REPO_ROOT, "car", "src", "ev", "driveline_pla.py")
+    with open(src) as fh:
+        tree = ast.parse(fh.read())
+    for node in tree.body:
+        for tgt in getattr(node, "targets", []):
+            if isinstance(tgt, ast.Name) and tgt.id == name:
+                return ast.literal_eval(node.value)
+    raise RuntimeError("driveline_pla.%s not found (single-source broken)" % name)
+
+
+FILLET_PER_M = float(os.environ.get("FEA_FILLET_PER_M", "")
+                     or _driveline_const("ROOT_FILLET_PER_M"))
+# root fillet radius / m -- SINGLE SOURCE driveline_pla.ROOT_FILLET_PER_M (the
+# condition KF_EXT=2.09 was validated under). Raised 0.38 -> 0.50 on 2026-07-31 by
+# the measured sweep below (env var FEA_FILLET_PER_M overrides it, which is how the
+# sweep was run). The constitution's "root fillet >= 0.38*m" is a LOWER bound, so
+# tightening it to 0.50*m satisfies it.
+# 2026-08-01: gears3d.gear_face now cuts this SAME fillet into the exported tooth
+# (req~root-fillet~2) -- the printed part finally matches what was analysed here.
 #
 #   MEASURED SWEEP -- spur stage-2 pinion z=17 m=8 b=32 j=0.40, Ft=794.0 N,
 #   Lewis sigma = 10.237 MPa, PLA allowable 19.55 MPa (herringbone), KF = 1.70:
@@ -131,9 +164,6 @@ FILLET_PER_M = float(os.environ.get("FEA_FILLET_PER_M", "0.50"))
 # raising KF to ~2.1 steps stage 2 from m8.0 to m8.5 and restores the margin
 # (sigma_lewis scales as m^-3: 10.237*(8/8.5)^3 = 8.53 -> 8.53*2.09 = 17.8 < 19.55).
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-VENV_PY = os.path.join(REPO_ROOT, ".venv", "Scripts", "python.exe")
 STEP_PATH = os.path.abspath(os.path.join(HERE, "..", "..", "outputs",
                                          "gear_tooth.step"))
 OUT_DIR = os.path.abspath(os.path.join(HERE, "..", "..", "outputs", "fea"))
@@ -196,6 +226,8 @@ ang_root = math.degrees(half - d0)          # |angle| of the two root corners
 pitch_deg = 360.0 / z
 sec_half = 1.5 * pitch_deg                  # 3-tooth sector
 
+# root_fillet_per_m omitted deliberately: sharp roots so root_edges() can find the
+# corners and .fillet() can lay an exact arc on them (same r as the printed tooth).
 gear = bd.extrude(gear_face(m, z, shift=shift, backlash=bl), b)  # z 0..b, tooth0 +X
 R = ra + W_R
 a, n = math.radians(sec_half), 24

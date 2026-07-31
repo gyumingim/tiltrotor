@@ -343,10 +343,9 @@ def support_of(label, tier):
 
 def build_notes(des, ginfo):
     """라벨 -> 특기사항. 수치는 전부 derive()/build_gearbox() 에서 읽는다."""
-    try:
-        from ev.spec_sheet import ROOT_FILLET_PER_M
-    except Exception:
-        ROOT_FILLET_PER_M = 0.50          # 출처: fea_gear.FILLET_PER_M
+    # 루트필렛 계수는 driveline_pla 단일진실원천에서만 읽는다 (req~single-source~1).
+    # 구버전의 try/except 폴백(0.50 복기)은 드리프트 경로였다 -> 제거.
+    ROOT_FILLET_PER_M = D.ROOT_FILLET_PER_M
     n = {}
     st = des["stages"]
     for si, s in enumerate(st, start=1):
@@ -389,7 +388,7 @@ def build_notes(des, ginfo):
     jd = des["backlash_diff"]
     md = des["m_diff"]
     dn = (f"직선베벨 m{md:.2f} · 백래시 j={jd:.2f}mm · "
-          f"루트필렛 >= {0.50*md:.2f}mm · 시밍으로 백래시 실측조정")
+          f"루트필렛 >= {ROOT_FILLET_PER_M*md:.2f}mm · 시밍으로 백래시 실측조정")
     for k in ("PLA_side_R", "PLA_side_L"):
         n[k] = dn + f" · {des['Z_side']}T"
     for k in range(1, 7):

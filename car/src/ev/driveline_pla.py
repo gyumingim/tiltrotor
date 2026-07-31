@@ -81,7 +81,21 @@ KF = 1.7    # 응력집중·적용계수(직선베벨·레거시 경로). 구 �
 KF_EXT = 2.09  # 외접 스퍼/헤링본 메시 전용 (2026-07-31 fea_gear 스윕 실측):
 #   지배기어 z17 m8, 루트필렛 0.50m(채택·기하상한 0.58m)에서 Kt = 1.81(vM)~2.09(주응력).
 #   gear_face 루트가 트로코이드 아닌 반경직선 근사라 치근이 얇음 -> 실측 상한 2.09 채택.
-#   조건: 인쇄 루트필렛 >= 0.50*m (SPEC_SHEET 명기). 결과: 2단 m8.0->8.5, 1단 m6.0->6.5.
+#   조건: 인쇄 루트필렛 >= 0.50*m (아래 ROOT_FILLET_PER_M). 결과: 2단 m8.0->8.5, 1단 m6.0->6.5.
+
+# ---- 이뿌리 필렛 계수: **전 프로그램 단일진실원천** (req~single-source~1) ----
+# KF_EXT=2.09 가 검증된 조건 그 자체다. 이 값을 바꾸면 KF_EXT 도 무효가 된다.
+# 근거(fea_gear.py 헤더의 실측 스윕, 스퍼 2단 피니언 z17 m8 b32 j0.40, Ft 794.0N,
+# Lewis 10.237MPa, PLA 허용 19.55MPa):
+#     0.38*m (3.04mm) : Kt = 2.10(vM) ~ 2.44(주응력)   [헌법 결정4 의 하한]
+#     0.50*m (4.00mm) : Kt = 1.81      ~ 2.09          [채택 = KF_EXT 의 출처]
+#     0.58*m (4.64mm) : Kt = 1.68      ~ 1.90          [기하 상한: 뿌리 랜드 소멸]
+# 0.58*m 은 설계점이 아니라 기하천장이다(랜드 9.33mm 를 필렛 2개가 9.28mm 먹는다).
+# 0.50*m 은 1.3mm 랜드를 남기는 '인쇄할 가치가 있는 최대 필렛'.
+# 소비처(전부 import, 복기 금지): gears3d.gear_face(치형에 실제 삽입) /
+#   fea_gear.FILLET_PER_M / spec_sheet.ROOT_FILLET_PER_M / parts_export.build_notes /
+#   아래 차동 리포트.
+ROOT_FILLET_PER_M = 0.50
 KS = 1.5
 HERRINGBONE = 1.15
 ETA = 0.95
@@ -638,7 +652,8 @@ def _report_spur(d):
     sig_spdr = gear_stress(T_wheel, Zside, Zspider, m_df, n_spider // 2)
     print(f"\n[차동 직선베벨] side{Zside} spider{Zspider}x{n_spider} | 공통모듈 m{m_df:.2f}"
           f"(원시 {d['m_diff_raw']:.3f}) | 백래시 {d['backlash_diff']:.2f}mm"
-          f" | 루트필렛 >= {0.38*m_df:.2f}mm")
+          f" | 루트필렛 >= {ROOT_FILLET_PER_M*m_df:.2f}mm"
+          f" ({ROOT_FILLET_PER_M:.2f}*m)")
     for tag, Z, sg in [("side", Zside, sig_side), ("spider", Zspider, sig_spdr)]:
         fl = "" if sg <= d["sigma_diff"] + 1e-9 else " [!]초과"
         print(f"    {tag:<8}{Z:>4}T  D{m_df*Z:>6.1f}mm  {sg:>5.2f}/{d['sigma_diff']:.2f}MPa{fl}")
