@@ -214,6 +214,11 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - **반복 실패 패턴(경계):** 규칙만 써놓고 구현 안 함 / 아는 성능문제를 순진하게 재현 / 국소 버그만 고치고 시스템 문제 방치 / 자신있게 배포로 한계 은폐. 이 패턴이 보이면 즉시 멈추고 근본을 고친다.
 - 개선은 말로 끝내지 말고 **실행하고 돌려서 확인**한다(예: inspect3d 규칙 → 파일 만들고 실행). 선언과 구현의 간극을 남기지 않는다.
 
+**5. 한계를 스스로 정하지 마라 (2026-07-31 사용자 지시):**
+- **"바꾸기 오래 걸린다", "기존에 만든 게 있어서", "이건 큰 작업이라"는 이유로 더 나은 방안을 배제하는 것 금지.** 매몰비용·노력추정은 시도 안 할 이유가 못 된다.
+- 더 나은 기술·아키텍처가 보이면 **먼저 시도하고**, 실패하면 그 실측 결과를 근거로 물러선다 — 추정으로 물러서지 않는다.
+- 판단 기준은 오직 "결과물이 실제로 더 좋아지는가"다. 기존 코드 보존은 가치가 아니다.
+
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
