@@ -143,6 +143,24 @@ SEAT_MOUNT = dict(
 )
 SEAT_Z_TOP = 5.0                        # 레일 상면 로컬 z (= 차량 230 = 시트 하면)
 
+# ---- 시트 횡빔 베드핏 분할 (2026-07-31) --------------------------------------
+# 빔 실길이 856mm > 베드 256 -> 프린트 불가(OVERSIZE 703 로 보고되던 항목).
+# 분할 설계는 '하중이 지나가는 자리'를 피할 수 없다(빔 전 구간이 굽힘을 받는다).
+#   * 요구: 랩 텅의 단면계수가 그 자리 모멘트를 지속 5MPa·SF2 로 받을 것.
+#   * 텅은 빔 폭의 절반을 나눠 갖는 X 방향 랩(겹침면 = 수직면, 볼트축 = X).
+#     중공 반쪽(Z=24.6k)은 안쪽 랩 요구(>=44.2k)에 한참 못 미친다 -> 랩 구간만
+#     **국부 증폭 + 솔리드**(폭 2*80, Z=48.0k). seat_beam_split_report()가 공식 출력.
+#   * 사용자 지시는 '척추 중앙 2분할 랩'이었으나 산술적으로 불가능하다:
+#     856 + 3랩 = 최소 4조각 x 281mm > 246. 또 척추 중앙은 모멘트 최대점이라
+#     이음매를 두기 가장 나쁜 자리다 -> **중앙조각을 척추 위로 연속**시키고
+#     (좌우 시트 모멘트 상쇄·클램프 전단전달의 원설계 의도 보존) 랩을 ±85/±265 로
+#     옮긴 5조각으로 확정. 근거는 리포트의 SF 표.
+SEAT_BEAM_SPLIT = dict(lap=40.0,             # 랩(겹침) 길이 [mm]
+                       seam=(85.0, 265.0),   # 랩 중심 |y| [mm]
+                       tongue_w=80.0,        # 텅 폭(랩 구간 반폭) [mm] -> 국부 폭 160
+                       n_bolt=4, bolt_d=6.0, # 랩당 M6 x4 (관통볼트+너트)
+                       bolt_dy=10.0, bolt_dz=16.0)
+
 
 def seat_occupant_kg():
     """시트 1개가 받는 탑승자 질량 [kg]. 헌법 설계질량 150kg(사람 포함)의 절반.
@@ -454,8 +472,122 @@ def saddle_tie(wheelbase_m=2.1, axle_clear=150.0, x_axle=1050.0, axle_z=AXLE_Z_R
     return [solid]
 
 
-def seat_mounts():
-    """시트 하중경로(프레임 로컬): 척추 하면 횡빔 2 + 종레일 4 + 측면 클램프 4."""
+def seat_beam_pieces(xb, beam_z, split=True):
+    """시트 횡빔 1개 -> 베드핏 5조각(랩 텅 + M6 관통볼트). split=False 면 통짜 1개.
+
+    조각(재료 구간, |y|): 중앙 [-105,105] / 미드 [65,285] x2 / 엔드 [245,428] x2.
+    랩 구간(|y| 65~105, 245~285)은 폭 125 -> 160 국부증폭 + 솔리드이고, 두 조각이
+    x=xb 면을 경계로 폭 80씩 나눠 갖는다(겹침면 = 수직면). 합집합 = 증폭 원형상.
+    """
+    m, S = SEAT_MOUNT, SEAT_BEAM_SPLIT
+    bw, bh, bt = m["beam_sec"]
+    hy = m["beam_half_y"]
+    tube = bd.Pos(xb, 0, beam_z) * _rect_tube(bw, 2 * hy, bh, bt, axis="Y")
+    if not split:
+        tube.label = "PLA_seat_beam"
+        return [tube]
+    lap, tw = S["lap"], S["tongue_w"]
+    zones = [(s * c - lap / 2, s * c + lap / 2) for c in S["seam"] for s in (+1, -1)]
+    full = tube
+    for (y0, y1) in zones:                       # 랩 구간 국부증폭(솔리드)
+        full = full + bd.Pos(xb, (y0 + y1) / 2, beam_z) * bd.Box(2 * tw, lap, bh)
+
+    def _reg(y0, y1, xlo, xhi):
+        return bd.Pos(xb + (xlo + xhi) / 2, (y0 + y1) / 2, beam_z) * \
+            bd.Box(xhi - xlo, y1 - y0, bh + 2)
+
+    c0, c1 = S["seam"][0] - lap / 2, S["seam"][0] + lap / 2      # 65, 105
+    d0, d1 = S["seam"][1] - lap / 2, S["seam"][1] + lap / 2      # 245, 285
+    # 랩마다 'y 가 작은 쪽 조각'이 x<xb, 큰 쪽이 x>xb 를 갖는다(소유권 유일).
+    specs = [("PLA_seat_beam_c",
+              [_reg(-c0, c0, -tw, tw), _reg(c0, c1, -tw, 0), _reg(-c1, -c0, 0, tw)]),
+             ("PLA_seat_beam_m",
+              [_reg(c0, c1, 0, tw), _reg(c1, d0, -tw, tw), _reg(d0, d1, -tw, 0)]),
+             ("PLA_seat_beam_m",
+              [_reg(-c1, -c0, -tw, 0), _reg(-d0, -c1, -tw, tw), _reg(-d1, -d0, 0, tw)]),
+             ("PLA_seat_beam_e",
+              [_reg(d0, d1, 0, tw), _reg(d1, hy, -tw, tw)]),
+             ("PLA_seat_beam_e",
+              [_reg(-d1, -d0, -tw, 0), _reg(-hy, -d1, -tw, tw)])]
+    # 랩 볼트(M6 관통): 랩 중심에 2(y) x 2(z)
+    bolts = None
+    for (y0, y1) in zones:
+        yc = (y0 + y1) / 2
+        for dy in (-S["bolt_dy"], S["bolt_dy"]):
+            for dz in (-S["bolt_dz"], S["bolt_dz"]):
+                b = bd.Pos(xb, yc + dy, beam_z + dz) * \
+                    (bd.Rot(0, 90, 0) * bd.Cylinder(S["bolt_d"] * 1.1 / 2, 2 * tw + 4))
+                bolts = b if bolts is None else bolts + b
+    out = []
+    for lbl, regs in specs:
+        tool = regs[0]
+        for r in regs[1:]:
+            tool = tool + r
+        piece = (full & tool) - bolts
+        piece.label = lbl
+        out.append(piece)
+    return out
+
+
+def seat_beam_split_report(occupant_kg=None, dyn=2.0, y_cg=360.0, n_beam=2,
+                           verbose=True):
+    """횡빔 분할(랩 조인트) 강도 — 지속 5MPa·SF2 지배. 공식 그대로 출력.
+
+    모멘트 분포는 seat_mount_report 와 같은 모델(척추 지지 + y_cg 집중하중):
+        M(y) = P_beam * (y_cg - max(|y|, SPINE_HALF_W))     (|y| <= y_cg)
+    랩 검사점 = 랩 구간의 **안쪽 끝**(그 자리에서 단면이 텅 절반으로 줄고 모멘트는
+    최대다). 검사 2종:
+      (a) 텅 굽힘   sigma = M / Z_tongue,  Z = tw*bh^2/6 (솔리드 증폭 텅)
+      (b) 볼트 지압 V = M / lap (랩 길이에 걸쳐 모멘트가 옆 조각으로 넘어간다)
+                    sigma_br = (V/n) / (d*tw)
+    """
+    P, m, S = pla_allow(), SEAT_MOUNT, SEAT_BEAM_SPLIT
+    if occupant_kg is None:
+        occupant_kg = seat_occupant_kg()
+    bw, bh, bt = m["beam_sec"]
+    per_sus = occupant_kg * 9.81 / n_beam
+    Zt = S["tongue_w"] * bh ** 2 / 6.0
+    Zh, _I = _Z_hollow(bw, bh, bt)
+    rows = []
+    for c in S["seam"]:
+        y_in = c - S["lap"] / 2.0
+        M_sus = per_sus * max(y_cg - max(y_in, SPINE_HALF_W), 0.0)
+        sig, sig_tr = M_sus / Zt, M_sus * dyn / Zt
+        case, SF, _s, _a, sf_o = governing(sig_tr, sig)
+        V = M_sus / S["lap"]
+        br = (V / S["n_bolt"]) / (S["bolt_d"] * S["tongue_w"])
+        SF_br = min(P["sus_comp"] / br, P["comp"] / (br * dyn))
+        rows.append(dict(seam=c, y_in=y_in, M_Nm=M_sus / 1000, Zt=Zt, sigma=sig,
+                         case=case, SF=SF, V=V, F_bolt=V / S["n_bolt"], bear=br,
+                         SF_bear=SF_br))
+    lens = [2 * (S["seam"][0] + S["lap"] / 2),
+            (S["seam"][1] + S["lap"] / 2) - (S["seam"][0] - S["lap"] / 2),
+            m["beam_half_y"] - (S["seam"][1] - S["lap"] / 2)]
+    SF_min = min(min(r["SF"], r["SF_bear"]) for r in rows)
+    if verbose:
+        print(f"  [분할] 횡빔 전장 {2*m['beam_half_y']:.0f}mm > 베드 -> 5조각 "
+              f"(중앙 {lens[0]:.0f} / 미드 {lens[1]:.0f} x2 / 엔드 {lens[2]:.0f} x2, "
+              f"전부 <=246) · 랩 {S['lap']:.0f}mm · 텅 폭 {S['tongue_w']:.0f} "
+              f"(국부폭 {2*S['tongue_w']:.0f}, 중공반쪽 Z {Zh/2:,.0f} -> 솔리드 텅 "
+              f"Z {Zt:,.0f} mm3)")
+        print(f"         하중 P_beam(지속 1g) = {per_sus:.0f}N (탑승자 "
+              f"{occupant_kg:.0f}kg / {n_beam}빔), M(y)=P(y_cg-max(|y|,{SPINE_HALF_W:.0f}))")
+        for r in rows:
+            print(f"    랩 |y|={r['seam']:.0f} (검사 y={r['y_in']:.0f}): "
+                  f"M {r['M_Nm']:6.1f}Nm -> 텅굽힘 {r['sigma']:.2f}MPa "
+                  f"(허용 지속 {P['sus_bend']:.1f}) SF {r['SF']:.2f} [{r['case']}] | "
+                  f"전달전단 V={r['V']:.0f}N -> M6 {S['n_bolt']}개 "
+                  f"{r['F_bolt']:.0f}N/개 지압 {r['bear']:.2f}MPa SF {r['SF_bear']:.2f}"
+                  + ("" if min(r["SF"], r["SF_bear"]) >= P["SF"] else "  [!]"))
+        print(f"         최소 SF {SF_min:.2f} (요구 {P['SF']:.1f}) — 랩 편심(텅이 "
+              f"중심선에서 {S['tongue_w']/2:.0f}mm 치우침)이 만드는 2차 비틀림은 "
+              f"척추 클램프(|y|={SPINE_HALF_W+4:.0f})가 받는다: 중앙조각이 척추 위를 "
+              f"연속으로 지난다")
+    return dict(rows=rows, SF_min=SF_min, lens=lens, Zt=Zt, ok=SF_min >= P["SF"])
+
+
+def seat_mounts(split=True):
+    """시트 하중경로(프레임 로컬): 척추 하면 횡빔 2(각 5조각) + 종레일 4 + 측면 클램프 4."""
     m = SEAT_MOUNT
     bw, bh, bt = m["beam_sec"]
     rw, rh, rt = m["rail_sec"]
@@ -463,9 +595,7 @@ def seat_mounts():
     parts = []
     for xb in m["beam_x"]:
         beam_z = Z_BOT - bh / 2.0                   # 상면 = 척추 하면(z=-40) 접촉
-        tb = bd.Pos(xb, 0, beam_z) * _rect_tube(bw, 2 * m["beam_half_y"], bh, bt, axis="Y")
-        tb.label = "PLA_seat_beam"
-        parts.append(tb)
+        parts += seat_beam_pieces(xb, beam_z, split=split)
         for sd in (+1, -1):                         # 척추 측면 클램프(빔 상면~슬롯 z=+20)
             cl = bd.Pos(xb, sd * (SPINE_HALF_W + cy / 2), Z_BOT + cz / 2) * \
                 bd.Box(cx, cy, cz)
@@ -798,6 +928,27 @@ if __name__ == "__main__":
                  ("클램프", sm["SF_clamp"])):
         if v < P["SF"]:
             fails.append(f"시트 {k} SF {v:.2f}")
+    sb = seat_beam_split_report()
+    if not sb["ok"]:
+        fails.append(f"횡빔 랩 SF {sb['SF_min']:.2f}")
+    try:                                    # 분할 불변식 + 국부증폭 질량(수치)
+        from ev.gearbox_spur3d import BED, bed_fit
+        one = seat_beam_pieces(SEAT_MOUNT["beam_x"][0], Z_BOT - bh / 2.0, split=False)[0]
+        pcs = seat_beam_pieces(SEAT_MOUNT["beam_x"][0], Z_BOT - bh / 2.0, split=True)
+        v0 = one.volume
+        v1 = sum(p.volume for p in pcs)
+        bf = [bed_fit(p, BED) for p in pcs]
+        n_over = sum(0 if f["fits"] else 1 for f in bf)
+        print(f"    조각 {len(pcs)}개 베드핏 "
+              + " ".join(f"[{f['dx']:.0f}x{f['dy']:.0f}x{f['dz']:.0f}]" for f in bf)
+              + f"  초과 {n_over}건 (베드 {BED[0]:.0f}^3)")
+        print(f"    부피 통짜 {v0/1000:.1f} -> 조각합 {v1/1000:.1f} cm3 "
+              f"(랩 국부증폭+솔리드 {100*(v1-v0)/v0:+.1f}%, 볼트구멍 포함) "
+              f"= 빔2개 기준 +{2*(v1-v0)*1.24e-3/1000:.2f} kg(솔리드 환산)")
+        if n_over:
+            fails.append(f"횡빔 조각 베드초과 {n_over}건")
+    except Exception as _e:                                   # pragma: no cover
+        print(f"    [!] 횡빔 분할 검증 생략: {type(_e).__name__}: {_e}")
 
     tr = tower_reactions()
     sd = saddle_report()

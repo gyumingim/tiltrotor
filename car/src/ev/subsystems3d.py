@@ -14,6 +14,7 @@ import build123d as bd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ev.suspension3d import STEER_GEOM, steer_hardpoints   # 조향 하드포인트 단일 진실원천
+from ev.bodyshell3d import segment_panel                   # 베드핏 분할 헬퍼(단일 소스)
 
 
 # --- 축 정렬 헬퍼: 기본 실린더는 Z축 ---
@@ -202,8 +203,12 @@ def steering_rack(mounts=True):
     return bd.Compound(children=parts)
 
 
-def battery_pack(kWh=3.5, v_sys=72, cell_ah=50):
-    """24S LFP 각형 모듈. 외형 ~444x110x120mm(스파인 정합)."""
+def battery_pack(kWh=3.5, v_sys=72, cell_ah=50, segment=True):
+    """24S LFP 각형 모듈. 외형 ~444x110x120mm(스파인 정합).
+
+    [2026-07-31] 케이스 트레이(444)와 리드 림(444)이 베드(256)를 초과했다 ->
+    segment_panel() 로 X 2분할 + 스텝 랩 15mm + 히트인서트. 분할 조각의 합집합은
+    원 형상과 같으므로(부피 검증) 팩 외형·셀 배치·스트랩 접촉은 그대로다."""
     parts = []
     BX, BY, BZ = 444.0, 110.0, 120.0
     wall, floor_t = 6.0, 8.0
@@ -214,7 +219,14 @@ def battery_pack(kWh=3.5, v_sys=72, cell_ah=50):
     tray = bd.Box(BX, BY, tray_h) - (bd.Pos(0, 0, floor_t) * bd.Box(BX - 2 * wall, BY - 2 * wall, tray_h))
     tray = bd.Pos(0, 0, z_bot + tray_h / 2.0) * tray
     tray.label = "PLA_pack_tray"
-    parts.append(tray)
+    seg_info = []
+    if segment:
+        # 트레이 이음매 살 = 측벽 6mm 뿐이라 M4(Ø4.4)는 살 0.8mm -> M3 명시.
+        t, i = segment_panel(tray, "PLA_pack_tray", bolt="M3")
+        parts += t
+        seg_info.append(i)
+    else:
+        parts.append(tray)
 
     # 각형 셀 그리드(CELL) — 24셀 = 12열 x 2행
     cols, rows = 12, 2
@@ -254,14 +266,51 @@ def battery_pack(kWh=3.5, v_sys=72, cell_ah=50):
     lid_z = cell_top + 4.0
     lid = bd.Pos(0, 0, lid_z) * (bd.Box(BX, BY, 10) - bd.Box(BX - 2 * wall - 20, BY - 2 * wall - 18, 12))
     lid.label = "PLA_lid_rim"
-    parts.append(lid)
+    if segment:
+        t, i = segment_panel(lid, "PLA_lid_rim")
+        parts += t
+        seg_info.append(i)
+    else:
+        parts.append(lid)
 
     # BMS 박스(PLA) — 리드 위 상단 중앙
     bms = bd.Pos(0, 0, BZ / 2.0 - 13.0) * bd.Box(130, 62, 26)
     bms.label = "PLA_bms_box"
     parts.append(bms)
 
-    return bd.Compound(children=parts)
+    comp = bd.Compound(children=parts)
+    comp.seg_info = seg_info
+    return comp
+
+
+def pack_split_report(verbose=True):
+    """팩 케이스 분할 검증: 분할 전후 부피 보존 + 베드핏 + 랩 볼트 수(수치)."""
+    from ev.gearbox_spur3d import BED, bed_fit
+    raw = {c.label: c for c in battery_pack(segment=False).children}
+    seg = battery_pack(segment=True)
+    info = {i["label"]: i for i in getattr(seg, "seg_info", [])}
+    rows, ok = [], True
+    for lbl in ("PLA_pack_tray", "PLA_lid_rim"):
+        v0 = raw[lbl].volume
+        tiles = [c for c in seg.children if (c.label or "").startswith(lbl)]
+        v1 = sum(t.volume for t in tiles)
+        fits = [bed_fit(t, BED) for t in tiles]
+        good = all(f["fits"] for f in fits) and 0 <= v0 - v1 <= 0.02 * v0
+        ok &= good
+        rows.append((lbl, v0, v1, tiles, fits, info.get(lbl, {})))
+        if verbose:
+            i = info.get(lbl, {})
+            b = i.get("bolt", (0, 0, 0))
+            print(f"  {'OK ' if good else 'NG '}{lbl:14s} {v0/1000:8.1f} -> "
+                  f"{v1/1000:8.1f} cm3 / {len(tiles)}조각 "
+                  f"(스텝축 {i.get('step','-')} @{i.get('mid',0):.1f}, 랩 15mm, "
+                  f"볼트 {i.get('n_bolt',0)}x 관통Ø{b[0]:.1f}/인서트Ø{b[1]:.1f}x{b[2]:.1f}) "
+                  + " ".join(f"[{f['dx']:.0f}x{f['dy']:.0f}x{f['dz']:.0f}"
+                             f"{'' if f['fits'] else ' 초과!'}]" for f in fits))
+    if verbose:
+        print(f"  베드 {BED[0]:.0f}^3 기준 팩 케이스 OVERSIZE "
+              f"{sum(1 for _l,_a,_b,_t,fs,_i in rows for f in fs if not f['fits'])}건")
+    return ok, rows
 
 
 if __name__ == "__main__":
@@ -304,4 +353,9 @@ if __name__ == "__main__":
           f"단면 30x3=90mm2 -> {W/4/90:.2f}MPa SF {STEEL_YIELD/(W/4/90):.0f}")
     print(f"  PLA 트레이 압축: {W:.0f}N / (460x72 접촉) = {W/(460*72):.3f}MPa "
           f"(PLA 항복 50MPa 대비 SF>1000, 기하가 지배)")
+    print("-" * 74)
+    print("[베드핏] 팩 케이스 2분할 + 스텝 랩(합집합=원형상, 부피로 검증)")
+    print("-" * 74)
+    ok_pack, _rows = pack_split_report()
     print("-> car/outputs/steering_rack.step, battery_pack.step")
+    sys.exit(0 if ok_pack else 1)
