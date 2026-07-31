@@ -10,6 +10,12 @@
 종전 337kg(1653N) 기준으로 잡혀 있던 강재 단면을 이 하중 + PLA 허용응력으로 전부
 재유도했다. 사이징 공식은 sizing_report() 가 전부 출력한다(뇌피셜 금지).
 
+[R1 채택 2026-07-31] PLA 허용치 이원화. 종전에는 2g 과도하중에 17MPa 한 값만 걸었다.
+FDM PLA 는 상온에서도 크리프하므로 '수 시간 지속되는 하중'에는 5MPa 를 걸어야 한다
+(문헌: 항복의 ~1/4). 이제 모든 부재를 과도(2g x 17MPa) / 지속(1g x 5MPa) 두 케이스로
+평가하고 SF 가 낮은 쪽을 지배로 본다. 단면은 손으로 적지 않고 derive_sections() 가
+두 케이스를 동시에 만족하는 최소값으로 '푼다'.
+
 브레이크: 전륜 마찰 브레이크(로터/캘리퍼/브래킷) 삭제 - 상용제동은 회생(결정 1).
         대신 정차 유지용 기계식 주차 브레이크(PLA 드럼 + PLA 밴드)를 둔다. 주차
         브레이크는 '정지 유지'만 하므로 에너지 소산 = 0 -> PLA Tg 57C 문제 없음.
@@ -28,33 +34,91 @@ import build123d as bd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # 프레임측 기준값은 재선언 금지 - frame3d 공개상수를 읽기전용으로 받는다(단일 진실원천).
-from ev.frame3d import PROFILES, CROSS_PROFILE, SPINE_HALF_W
+from ev.frame3d import PROFILES, CROSS_PROFILE, SPINE_HALF_W, Z_TOP, SADDLE
 
 
 # ============================ 재료 상수 (문헌 라벨값) ==========================
 # 전부 문헌/벤더 라벨. 실측 시험치가 나오면 여기만 교체한다.
-PLA_BEND = 17.0      # MPa 연속하중 허용 굽힘/인장 (100% 인필, 평적층). FDM PLA 파단
-#                      50~60MPa 이지만 크리프가 지배 -> 연속하중 허용치는 이 값.
-PLA_SHEAR = 9.4      # MPa 허용 전단 (층간 전단이 지배)
-PLA_COMP = 17.0      # MPa 정적 면압/베어링 허용 (연속 허용과 동일하게 보수 적용)
+#
+# [R1 채택 2026-07-31] PLA 허용치 이원화 - 이 파일에서 가장 중요한 안전 결정.
+#   FDM PLA 는 상온에서도 크리프한다. 문헌(프린트 PLA 장기하중/크리프)은 '수 시간~수 일
+#   지속되는 하중'의 실용 허용치를 항복(50~60MPa)의 약 1/4 = 5MPa 로 잡는다. 반면
+#   범프/충격처럼 수십~수백 ms 만 걸리는 과도하중은 크리프가 개입하지 않으므로 종전
+#   17MPa(항복의 ~1/3)를 유지한다. 따라서 모든 부재를 두 케이스로 본다:
+#       과도 : 하중 x DYN(2.0)      허용 = PLA_BEND / PLA_SHEAR / PLA_BEAR_SLIDE
+#       지속 : 하중 x DYN_SUS(1.0)  허용 = PLA_SUS_*  (= 위 값 x SUS_RATIO)
+#   지배 = 둘 중 SF 가 낮은 쪽. 요구 SF_MIN 은 '지배 케이스'에 건다.
+#   따름정리: 하중이 정확히 절반으로 주는 부재는 SF_지속 = SF_과도 x SUS_RATIO/SUS_LOAD
+#   = SF_과도 x 0.588. 즉 과도 SF 가 3.40 미만이면 지속이 지배한다(리포트가 출력).
+PLA_BEND = 17.0      # MPa 과도(충격/범프) 허용 굽힘/인장 (100% 인필, 평적층)
+PLA_SHEAR = 9.4      # MPa 과도 허용 전단 (층간 전단이 지배)
+PLA_COMP = 17.0      # MPa 과도 면압/베어링 허용
 PLA_BEAR_SLIDE = 10.0  # MPa 미끄럼/회전 접촉 허용 면압 (볼조인트 컵·부싱) - 크리프+마모
 PLA_E = 3300.0       # MPa 인장탄성계수 (FDM PLA 3.0~3.6GPa 중앙)
+
+PLA_SUS_BEND = 5.0   # MPa 지속하중 허용 굽힘/인장 (문헌 라벨: 항복의 ~1/4, 크리프 지배)
+SUS_RATIO = PLA_SUS_BEND / PLA_BEND        # <- 5/17 정책이 사는 유일한 지점 (0.294)
+PLA_SUS_SHEAR = PLA_SHEAR * SUS_RATIO            # 2.76 MPa
+PLA_SUS_COMP = PLA_COMP * SUS_RATIO              # 5.00 MPa
+PLA_SUS_BEAR_SLIDE = PLA_BEAR_SLIDE * SUS_RATIO  # 2.94 MPa
+# 허용치 쌍 (과도, 지속). 사이징 행은 '종류'만 지정하고 케이스별 허용치는 여기서 온다.
+ALLOW = dict(bend=(PLA_BEND, PLA_SUS_BEND),
+             shear=(PLA_SHEAR, PLA_SUS_SHEAR),
+             comp=(PLA_COMP, PLA_SUS_COMP),
+             bear=(PLA_BEAR_SLIDE, PLA_SUS_BEAR_SLIDE))
+
 TPU_SIG = 2.0        # MPa TPU 95A 압축 사용응력 (문헌 1.5~2.5 중앙)
 TPU_EPS = 0.25       # 위 응력에서의 압축변형률
 TPU_ESEC = TPU_SIG / TPU_EPS       # = 8.0 MPa 할선탄성계수
+# TPU 지속허용은 PLA 의 5MPa 을 그대로 쓰면 안 된다. TPU 95A 는 열가소성 엘라스토머라
+# 지속압축의 파괴 모드가 '크리프 파단'이 아니라 '압축 세트(영구변형)'이고, 문헌 관리
+# 기준도 응력이 아니라 지속 압축변형률 10~15% 이하다. 같은 할선계수로 응력 환산한다.
+TPU_SUS_EPS = 0.15
+TPU_SUS_SIG = TPU_ESEC * TPU_SUS_EPS             # = 1.20 MPa
 TPU_MU_BAND = 0.35   # 밴드 브레이크 마찰계수 (PLA 드럼 x TPU/PLA 밴드, 건조 문헌 하한)
-SF_MIN = 2.0         # 요구 안전율 (연속하중 기준)
+SF_MIN = 2.0         # 요구 안전율 (지배 케이스 기준)
 
 # ---- 하중 기준 (결정 2: 설계질량 150kg, 사람 포함) ----
 DESIGN_MASS_KG = 150.0
-DYN = 2.0            # 동하중 계수 (범프 2g)
+DYN = 2.0            # 과도 동하중 계수 (범프 2g)
+DYN_SUS = 1.0        # 지속 하중 계수 (주차/착석 = 정적 1g)
+SUS_LOAD = DYN_SUS / DYN   # 지속/과도 하중비 (수직하중 계열 부재에만 성립) = 0.5
 MU_TIRE = 0.75       # 트랙션 캡 마찰계수 (결정 2와 동일 값)
 LONG_G = 0.30        # 전륜 전후하중 케이스 (전륜은 비구동·비제동 -> 범프/구름 저항 대역)
+SF_TR_FOR_SUS = SF_MIN * SUS_LOAD / SUS_RATIO    # 지속이 지배하지 않는 과도 SF 문턱(3.40)
 
 
 def corner_load(m_total_kg=DESIGN_MASS_KG, dyn=DYN):
-    """코너 동하중 [N] = m g dyn / 4. 이 모듈의 모든 사이징이 이 한 값에서 나온다."""
+    """코너 하중 [N] = m g dyn / 4. 이 모듈의 모든 사이징이 이 한 값에서 나온다."""
     return m_total_kg * 9.81 * dyn / 4.0
+
+
+def tie_force():
+    """타이로드 축력 [N] - subsystems3d.rack_mount_report 단일 진실원천(재계산 금지).
+    순환 import 회피를 위해 호출시점 import."""
+    from ev.subsystems3d import rack_mount_report
+    return rack_mount_report()["F_tie"]
+
+
+def load_set(sustained=False, m_total_kg=DESIGN_MASS_KG):
+    """케이스별 하중 집합 - '무엇이 실제로 지속되는가'의 유일한 선언.
+
+    지속 케이스(주차/착석/직진 순항, 수 시간 단위)에 남는 하중:
+      * 수직 F_w   : 남는다(1g). 정지 스프링 프리로드도 이 하중의 결과이므로
+                     스트럿-타워-프레임 경로 전체가 지속하중 부재다.
+      * 횡 F_y     : 코너링 관성력. 주차/직진 중 0 -> **과도 전용**.
+      * 전후 F_x   : 제동/구름저항. 정차 중 0 -> **과도 전용**.
+      * 조향 F_tie : 조향 토크 반력. 정차 중 0 -> **과도 전용**
+                     (=> 타이로드/조향암/조향 볼조인트는 지속 케이스가 없다).
+    예외: 주차 브레이크는 '경사면에서 수 시간 유지'라 그 자체가 지속하중이다 ->
+          park_sizing() 이 같은 하중에 지속 허용치를 건다(이 함수 밖에서 처리)."""
+    dyn = DYN_SUS if sustained else DYN
+    F_w = corner_load(m_total_kg, dyn)
+    F_y = 0.0 if sustained else MU_TIRE * F_w
+    F_x = 0.0 if sustained else LONG_G * F_w
+    return dict(sustained=sustained, dyn=dyn, F_w=F_w, F_y=F_y, F_x=F_x,
+                F_res=math.hypot(F_w, F_y),
+                F_tie=0.0 if sustained else tie_force())
 
 
 # ---- COTS(구매) 금속 예외 목록: 프린트 구조부품이 아니어서 결정 1의 대상이 아니다 ----
@@ -69,16 +133,50 @@ COTS_METAL = (
 
 # ============================ 단면/치수 상수 ==================================
 # 값의 근거는 전부 sizing_report() 가 공식과 함께 출력한다.
-LCA_T = 28.0                    # 하암 판 두께 [mm]  (등강도 삼각판: sigma = F/(k t^2))
-UCA_T = 26.0                    # 상암 판 두께 [mm]  (스트럿 관통구 순단면이 지배)
+# [R1] '하중이 정하는 치수'는 여기서 선언하지 않는다 - derive_sections() 가 과도/지속
+# 두 케이스를 풀어 정하고 모듈 전역에 채운다(선언-구현 간극 금지). 아래에 남은 것은
+# 유도의 입력이거나, 하중과 무관한 패키징/COTS 치수뿐이다.
+#   유도 대상: LCA_T, LCA_PIVOT_DZ, UCA_T, SPINDLE_R, LEGA_SEC, TOWER_SEC,
+#              TOWER_PLATE[2], FOOT_STRAP["pad_t"], BRACE_PAD["t"], PARK band_t/band_w
 LCA_BUSH_R, LCA_BUSH_L = 18.0, 36.0
 UCA_BUSH_R, UCA_BUSH_L = 16.0, 30.0
 PIVOT_BOLT_R = 6.5              # COTS M12 볼트 반경(부싱 내경)
 LCA_BALL_R, UCA_BALL_R = 16.0, 13.0
-SPINDLE_R = 21.0                # PLA 스핀들 반경 (Ø42) - 베어링 시트 Ø40
 HUB_R, HUB_W = 40.0, 42.0
+BEARING = (40.0, 15.0)          # COTS 6008 내경 Ø x 폭 [mm] (스핀들 베어링 시트)
+UPRIGHT_SEC = (64.0, 58.0)      # 업라이트 박스 단면 (w, h) - 3D 와 사이징의 단일 선언
+SPINDLE_ARM = 55.0              # 휠 하중작용선 -> 스핀들 뿌리 거리 [mm]
+UPRIGHT_ARM = 50.0              # 합력 -> 업라이트 뿌리 모멘트 팔 [mm]
+UCA_GEOM = dict(b_u=236.0, h_u=342.0,   # 상암 삼각판 밑변 / 높이
+                s_hole=156.0,           # 볼조인트 -> 스트럿 관통구 중심 거리
+                d_bj=170.0, h_lo=147.0,  # 상/하 볼조인트 Z간격 / 접지면->하부 볼조인트
+                v_frac=0.25)            # 상암에 유입되는 수직분 가정(킹핀오프셋/범프 비대칭)
 
-TOWER_SEC = (28.0, 28.0, 7.0)   # 쇼크타워 다리 B/C: PLA 각관 28x28x7 (w, h, t)
+# ---- 코너 하드포인트 기준값 (사이징이 쓰는 '기본 어셈블리' 치수, 단일 선언) ------
+X_AXLE_REF, TRACK_REF, AXLE_Z_REF = 1050.0, 1250.0, 225.0
+CROSS_TOP_DZ = Z_TOP            # 전축 크로스/척추 상면 Z - 휠축 Z (frame3d 단일 선언)
+CROSS_TOP_Z_REF = AXLE_Z_REF + CROSS_TOP_DZ      # 265
+X_CROSS_REF, X_SADDLE_REF = 900.0, SADDLE["x"]
+SADDLE_FOOT_Y = SADDLE["foot_y"]
+# 새들 상면 Z 는 '호출부(assembly)가 주는 값'이고 frame3d 가 유일 선언이다 - SADDLE["t"]
+# 가 두꺼워지면(강재 t8 -> PLA t16) 같이 올라간다. 여기 기준값은 그 식을 그대로 재사용
+# 하고(리터럴 273 금지), 브레이스 발판 두께는 이 값에 **상대적으로만** 유도된다.
+SADDLE_TOP_Z_REF = AXLE_Z_REF + Z_TOP + SADDLE["t"]
+LCA_HP = dict(dx=155.0, y_in=120.0)   # 하암 인보드 피벗: X스팬 반값 / 피벗 |Y|
+LCA_PIVOT_DZ0 = -52.0           # 하암 피벗 Z 오프셋의 '기하 상한'(종전 설계값)
+BJ_LO_DY, BJ_UP_DY = 80.0, 105.0      # 하/상 볼조인트: 트랙 반값에서 인보드 |Y|
+STRUT_PICKUP_DY = 265.0         # 스트럿 하단 픽업: 트랙 반값에서 인보드 |Y|
+# ---- 간섭 수정 (2026-07-31, 차량 조립 실측에서 나온 두 건) --------------------
+# (a) 하암 인보드 부싱이 전축 크로스멤버(AL4080, 하면 z=185)를 6,419mm3 관통했다.
+#     부싱 상단 = axle_z + dz + LCA_BUSH_R = 225-52+18 = 191 > 185. LCA_T 를 키우면
+#     판재 상단(= axle_z+dz+LCA_T/2)도 같이 올라가 더 나빠진다. -> 피벗 Z 를 내린다.
+# (b) 쇼크타워 다리C 의 미터컷(축직교) 끝단 최저 코너가 척추 새들 상판을 987mm3
+#     파고들었다. -> 브레이스 발판 두께를 '실제 딥 + 여유'로 유도한다(BRACE_PAD).
+LCA_CROSS_CLEAR = 3.0           # 하암 상단 -> 크로스 하면 요구 여유 [mm]
+BRACE_CLEAR = 3.0               # 다리C 미터컷 최저코너 -> 새들 상면 요구 여유 [mm]
+PAD_T_MAX = 11.0                # 발판 두께 상한(타이로드가 발A 발판 위를 스침)
+
+TOWER_SEC_W = 28.0              # 쇼크타워 다리 B/C 각관 폭 [mm] (타이로드 스윕이 정한 상한)
 # ---- 타이로드 스윕이 지배하는 다리 배치 (본 세션에서 수치로 다시 푼 항목) ----
 # 타이로드는 랙(x=855, z=287)에서 너클(x~930, z=285)까지 '전축 크로스 상면(z=265)
 # 바로 위 20mm'를 지나며, 조향 스윕(랙 ±65) 동안 y 155~579 를 부채꼴로 쓸고 간다.
@@ -94,12 +192,31 @@ TOWER_SEC = (28.0, 28.0, 7.0)   # 쇼크타워 다리 B/C: PLA 각관 28x28x7 (w
 #             에서 로드 최대 x = 895.3 이므로 전면 웹 쪽은 통째로 비어 있다.
 #             (발을 인보드 y<216 으로 빼는 안은 폐기 - 하암 판재 뒷날이 y=216 에서
 #              x=930 까지 밀려와 U스트랩 전면 웹을 때린다. 실측 간섭 14,569mm3.)
-#   * 단면 : 위 여유가 다리 반폭을 14mm 로 묶는다 -> 28x28.
-#   * 레그A 는 스텁 편심(e~16mm)이 있어 중실, 다만 축력이 작아(-181N) 26x26 로 충분.
+#   * 단면 : 위 여유가 다리 반폭을 14mm 로 묶는다 -> 폭 28 고정(TOWER_SEC_W),
+#            벽두께만 유도한다. 레그A 는 스텁 편심(e~16mm)이 있어 중실이고, 폭 자체를
+#            결합응력(축력+편심굽힘)으로 유도한다 - 다만 폭이 커지면 타이로드 여유가
+#            줄어드므로 lega_dogleg_report() 가 매 실행 수치로 감시한다.
 LEGA_KINK_Z = 296.0             # 킥크 높이(타이로드 상단 295 바로 위). e = 15.9mm
-LEGA_SEC = (26.0, 26.0, 13.0)   # 레그A 전용 PLA 중실 26x26 (t>=w/2 -> 중실)
 CROSS_SEC = (PROFILES[CROSS_PROFILE]["w"], PROFILES[CROSS_PROFILE]["h"])   # 40 x 80
-TOWER_PLATE = (140.0, 140.0, 24.0)   # 상단 마운트 판재 (w, d, t) PLA
+TOWER_PLATE_W = 140.0           # 상단 마운트 판재 평면치수 (w = d) [mm]
+PLATE_HOLE_D = 32.0             # 판재 스트럿 관통구 Ø (순폭 = TOWER_PLATE_W - 이 값)
+BRACE_PAD_LX = 60.0             # 새들 위 브레이스 발판 X 길이 [mm]
+BRACE_PAD_LY_MAX = 60.0         # 발판 Y 폭 상한 - 실제 폭은 좌우 발판이 중심선에서
+BRACE_PAD_CTR_GAP = 4.0         #   서로 닿지 않도록 foot_y 에서 유도한다(아래).
+BRACE_PAD_COVER = 6.0           # 발판이 다리 발자국보다 최소 이만큼은 넓어야 한다
+
+# 유도 단면의 '자리'만 미리 만든다(0.0 = 아직 안 풀렸다는 뜻). derive_sections() 가
+# 채우고, 채워졌는지는 같은 함수가 assert 로 확인한다 - 손으로 적은 시드값은 없다.
+TOWER_SEC = [TOWER_SEC_W, TOWER_SEC_W, 0.0]        # 다리 B/C 각관 (w, h, t)
+LEGA_SEC = [0.0, 0.0, 0.0]                         # 다리 A 중실 각봉 (w, h, t=w/2)
+TOWER_PLATE = [TOWER_PLATE_W, TOWER_PLATE_W, 0.0]  # 상단 마운트 판재 (w, d, t)
+# 새들 브레이스 발판: X 길이는 고정, Y 폭은 발 Y(=frame3d.SADDLE["foot_y"])에서
+# 유도한다 - 발이 중심선으로 오면 좌우 발판이 서로 겹치기 때문이다. t 는 미터컷 딥.
+BRACE_PAD = dict(lx=BRACE_PAD_LX,
+                 ly=max(min(BRACE_PAD_LY_MAX,
+                            2.0 * (SADDLE_FOOT_Y - BRACE_PAD_CTR_GAP / 2.0)),
+                        TOWER_SEC_W + BRACE_PAD_COVER))
+LCA_T = UCA_T = SPINDLE_R = LCA_PIVOT_DZ = 0.0     # derive_sections() 가 채운다
 
 # ---- TPU 엘라스토머 스프링 스트럿 (코일오버 폐기) ----
 # 환형 TPU 디스크 스택을 PLA 포스트(내측 좌굴 가이드) 둘레에 끼우고 PLA 외통이 감싼다.
@@ -114,9 +231,13 @@ STRUT = dict(post_d=32.0,       # PLA 가이드 포스트 Ø (하단 아이에 �
              hat_r=30.0, hat_t=12.0)
 
 # ---- 주차 브레이크 (기계식, 정차 유지 전용) ----
+# [R1] 주차 브레이크는 '경사면에서 수 시간 유지'한다 -> 하중 자체가 지속하중이다.
+# 2g 를 곱하지 않는 대신 허용치를 지속(5.0MPa)으로 낮춘다 -> 밴드 단면을 재유도.
+# band_w/band_t 는 derive_sections() 가 정한다(밴드는 드럼 폭 안에 들어와야 한다).
 PARK = dict(grade=0.20,         # 유지 등판 구배 20%
             drum_od=180.0, drum_t=6.0, drum_w=40.0, web_t=6.0,
-            band_t=4.0, band_w=20.0, wrap_deg=270.0)
+            band_side_gap=4.0,  # 밴드 양측 여유(드럼 폭 - 2 x 이 값 = 밴드 폭)
+            wrap_deg=270.0)
 
 # ---- T슬롯 홈 치수 (frame3d.profile_face 의 Rectangle(8,12) 슬롯홈) -----------
 # frame3d 는 이 값을 상수로 노출하지 않고 함수 안 리터럴로 갖고 있다(그 파일은 본
@@ -144,8 +265,12 @@ SPINE_SLOT_CY = SPINE_HALF_W - 20.0
 #     (그래서 fl_t 는 6.0 을 유지한다 - 키우면 하암을 때린다. 강도는 SF 4 로 충분).
 #   * 타이로드가 발A 발판 위를 스친다 -> pad_t 는 11mm 가 상한(그 이상이면 간섭).
 #     lega_dogleg_report()/strap_closure_report() 가 매번 수치로 감시한다.
+# [R1] pad_t 는 여기서 선언하지 않는다 - 발판 캔틸레버를 지속/과도 두 케이스로 풀어
+#      derive_sections() 가 채운다(상한 PAD_T_MAX 로 클램프하고 SF 를 수치로 감시).
+#      bot_t/fl_t/키 치수의 용량 공식은 joints.py 가 갖고 있으므로 여기서 재유도하지
+#      않는다. 지속 케이스는 '과도 요구치 x sqrt(SUS_LOAD/SUS_RATIO) = x1.304' 로
+#      환산되며(하중 절반, 허용 0.294배, 용량 t^2) sizing_report 가 수치로 출력한다.
 FOOT_STRAP = dict(fl_t=6.0,      # 전/후면 웹(플랜지) 두께 [mm]
-                  pad_t=10.0,    # 상면 발판 두께 [mm] (타이로드가 위를 스침 -> 상한 존재)
                   bot_t=20.0,    # 하면 스트랩 판 두께 (강성 = 압력 재분배 전제)
                   pad_w=78.0,    # 발판/스트랩 Y폭
                   aft=30.0,      # 하판이 크로스 후면 밖으로 뻗는 길이(Y타이 랩면)
@@ -163,8 +288,8 @@ YTIE = dict(t=16.0,              # Y타이 바 두께 [mm] (PLA 좌굴 지배, �
 FILLET_R = 3.0                   # 프로파일 외곽 라운드 (frame3d.profile_face: fillet r=3)
 
 
-def strap_geom(x_cross=900.0, cross_top_z=265.0, cross_w=CROSS_SEC[0],
-               cross_h=CROSS_SEC[1]):
+def strap_geom(x_cross=X_CROSS_REF, cross_top_z=CROSS_TOP_Z_REF,
+               cross_w=CROSS_SEC[0], cross_h=CROSS_SEC[1]):
     """U스트랩/Y타이 파생좌표 + 유효 베어링 치수 단일 진실원천.
 
     소비자: shock_tower(형상), strap_closure_report(실측검증), joints.py(J1/J2 용량).
@@ -384,15 +509,16 @@ STEER_GEOM = dict(
 )
 
 
-def bj_points(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
+def bj_points(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
     """너클 볼조인트(=킹핀축 양단) 단일 진실원천: (하부, 상부)."""
     y = side * track_mm / 2.0
-    lo = np.array([x_axle, y - side * 80.0, axle_z - 78.0])
-    up = np.array([x_axle, y - side * 105.0, axle_z + 92.0])
+    lo = np.array([x_axle, y - side * BJ_LO_DY, axle_z - 78.0])
+    up = np.array([x_axle, y - side * BJ_UP_DY, axle_z + 92.0])
     return lo, up
 
 
-def steer_hardpoints(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
+def steer_hardpoints(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF,
+                     axle_z=AXLE_Z_REF):
     """조향 링크 하드포인트(차량좌표 3D). 소비자: front_corner(조향암·타이로드),
     subsystems3d.steering_rack(로드엔드/랙 길이), steering_kin(애커만 솔버)."""
     g = STEER_GEOM
@@ -414,12 +540,12 @@ def steer_hardpoints(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
                 ack_deg=ack_deg, arm_deg=arm_deg, z_arm=z_arm, side=side)
 
 
-def strut_axis(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
+def strut_axis(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
     """스트럿 하드포인트 단일 진실원천: (하단 아이 p_low, 상단 아이 p_up).
     front_corner(스트럿 생성)와 shock_tower(상단 마운트 구조)가 이것만 쓴다."""
     y = side * track_mm / 2.0
-    yi = side * 120.0
-    p_low = np.array([x_axle - 10.0, y - side * 265.0, axle_z - 60.0])
+    yi = side * LCA_HP["y_in"]
+    p_low = np.array([x_axle - 10.0, y - side * STRUT_PICKUP_DY, axle_z - 60.0])
     p_up = np.array([x_axle - 25.0, yi + side * 85.0, axle_z + 250.0])
     return p_low, p_up
 
@@ -427,13 +553,25 @@ def strut_axis(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
 coilover_axis = strut_axis          # 하위호환 별칭(구 이름으로 부르는 소비자 대비)
 
 
-def motion_ratio(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
-    """스트럿 모션비(휠 변위 -> 스프링 축 변위). 하암 평면투영 레버비 x cos(경사)."""
+def lca_geom(track_mm=TRACK_REF):
+    """하암 사이징 기하 단일 진실원천 - base/height 를 두 곳에서 선언하지 않는다.
+    front_corner 의 실제 하드포인트(LCA_HP / bj_points / strut_axis)에서만 나온다."""
+    y_piv = LCA_HP["y_in"]
+    y_bj = track_mm / 2.0 - BJ_LO_DY          # 하부 볼조인트 |Y| (하중점)
+    y_sh = track_mm / 2.0 - STRUT_PICKUP_DY   # 스프링 픽업 |Y|
+    base = 2.0 * LCA_HP["dx"]                 # 인보드 피벗 X스팬
+    height = y_bj - y_piv                     # 피벗선 -> 볼조인트 Y거리
+    return dict(base=base, height=height, a_sh=y_sh - y_piv,
+                k=base / (6.0 * height))      # 등강도 삼각판 Z(s) = k s t^2
+
+
+def motion_ratio(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
+    """스트럿 모션비(휠 변위 -> 스프링 축 변위). 하암 평면투영 레버비 x cos(경사).
+    Y 좌표만 쓰므로 하암 피벗 Z(LCA_PIVOT_DZ)를 내려도 값이 바뀌지 않는다 -
+    __main__ 의 lca_cross_clearance_report() 가 이 불변성을 수치로 출력한다."""
     p_low, p_up = strut_axis(side, x_axle, track_mm, axle_z)
-    y_piv = 120.0
-    y_bj = track_mm / 2.0 - 80.0
-    y_sh = track_mm / 2.0 - 265.0
-    lever = (y_sh - y_piv) / (y_bj - y_piv)          # 평면 레버비
+    g = lca_geom(track_mm)
+    lever = g["a_sh"] / g["height"]                   # 평면 레버비
     u = (p_up - p_low) / np.linalg.norm(p_up - p_low)
     return lever * abs(u[2]), lever, float(u[2])     # MR, 레버비, cos(경사)
 
@@ -452,7 +590,7 @@ def _sec_props(sec):
     return A, min(Ih, Iw), min(Ih / (h / 2.0), Iw / (w / 2.0))
 
 
-def _tube(p1, p2, sec=TOWER_SEC, label="PLA_tube", x_dir=None):
+def _tube(p1, p2, sec=None, label="PLA_tube", x_dir=None):
     """p1->p2 각관(양단 개방). sec=(w,h,t). t*2>=w 이면 중실봉.
     x_dir 미지정이면 '차량 X를 관축에 직교투영한 방향'을 로컬 x로 쓴다 - 비정사각
     단면을 쓸 때 폭 w 가 반드시 차량 X를 향하게(=간섭이 생기는 축) 고정하기 위함.
@@ -460,7 +598,7 @@ def _tube(p1, p2, sec=TOWER_SEC, label="PLA_tube", x_dir=None):
     않게 못박아 둔다."""
     a, b = np.array(p1, float), np.array(p2, float)
     L = float(np.linalg.norm(b - a))
-    w, h, t = sec
+    w, h, t = TOWER_SEC if sec is None else sec      # 유도 단면은 늦게 묶는다
     if x_dir is None:
         d = (b - a) / L
         xh = np.array([1.0, 0.0, 0.0]) - d * float(np.dot(d, [1.0, 0.0, 0.0]))
@@ -485,17 +623,27 @@ def _plate_frame(origin, u):
     return e1, e2
 
 
-def tower_nodes(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0,
-                x_cross=900.0, cross_top_z=265.0, pad_t=FOOT_STRAP["pad_t"],
-                x_saddle=790.0, saddle_top_z=273.0, saddle_pad_t=8.0,
-                saddle_foot_y=55.0, foot_y=(460.0, 250.0), node_off=50.0,
-                plate_t=TOWER_PLATE[2], plate_w=TOWER_PLATE[0],
+def tower_nodes(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF,
+                x_cross=X_CROSS_REF, cross_top_z=CROSS_TOP_Z_REF, pad_t=None,
+                x_saddle=X_SADDLE_REF, saddle_top_z=SADDLE_TOP_Z_REF,
+                saddle_pad_t=None,
+                saddle_foot_y=SADDLE_FOOT_Y, foot_y=(460.0, 250.0), node_off=50.0,
+                plate_t=None, plate_w=TOWER_PLATE_W,
                 hat_half=STRUT["hat_t"] / 2):
     """쇼크타워 절점 기하(단일 진실원천). 반환 dict:
       p0   : 상단 판재 하면 중심(= 스트럿 톱햇 상면 접촉점)
       feet : 3다리 발 좌표 [A(크로스 아웃보드), B(크로스 인보드), C(척추 새들)]
       tops : 각 다리의 판재측 절점(판재 하면에서 node_off 만큼 벌린 위치)
-      u    : 스트럿 축 단위벡터"""
+      u    : 스트럿 축 단위벡터
+
+    pad_t / saddle_pad_t / plate_t 는 None 이면 derive_sections() 가 푼 값을 늦게
+    묶는다(모듈 로드 중 유도가 끝나기 전에는 0 - 그 때는 유도 루프가 명시로 넘긴다)."""
+    if pad_t is None:
+        pad_t = FOOT_STRAP.get("pad_t", 0.0)
+    if saddle_pad_t is None:
+        saddle_pad_t = BRACE_PAD.get("t", 0.0)
+    if plate_t is None:
+        plate_t = TOWER_PLATE[2]
     p_low, p_up = strut_axis(side, x_axle, track_mm, axle_z)
     d = p_up - p_low
     L = float(np.linalg.norm(d))
@@ -522,23 +670,35 @@ def tower_nodes(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0,
                 e1=e1, e2=e2, plate_t=plate_t, plate_w=plate_w, node_off=node_off)
 
 
-def tower_report(side=1, m_total_kg=DESIGN_MASS_KG, dyn=DYN, sec=TOWER_SEC, **kw):
+def leg_forces(side=1, m_total_kg=DESIGN_MASS_KG, dyn=DYN, **kw):
+    """쇼크타워 3다리 축력 [N] (+인장 / -압축). **단면과 무관**하다 - 그래서
+    derive_sections() 가 단면을 풀기 전에도 부를 수 있다(순환 회피의 핵심)."""
+    n = tower_nodes(side=side, **kw)
+    MR, lever, cosang = motion_ratio(side=side,
+                                     x_axle=kw.get("x_axle", X_AXLE_REF),
+                                     track_mm=kw.get("track_mm", TRACK_REF),
+                                     axle_z=kw.get("axle_z", AXLE_Z_REF))
+    F_w = corner_load(m_total_kg, dyn)
+    F_s = F_w / MR                                   # 스프링 축력 [N] (가상일)
+    E = np.stack([(f - n["p0"]) / np.linalg.norm(f - n["p0"]) for f in n["feet"]], axis=1)
+    N = np.linalg.solve(E, -F_s * n["u"])            # 절점 평형
+    return N, n, dict(F_w=F_w, F_s=F_s, MR=MR, lever=lever, cos=cosang)
+
+
+def tower_report(side=1, m_total_kg=DESIGN_MASS_KG, dyn=DYN, sec=None, **kw):
     """쇼크타워 3다리 트러스 강도(공식): 절점 평형 -> 다리 축력 -> 항복/좌굴 SF.
 
     하중: 코너 동하중 F_w = m g dyn/4 (150kg -> 736N) 를 모션비로 스프링축 하중으로
     환산(가상일: F_s = F_w / MR). 3다리를 p0 에 동심 집중으로 이상화(다리 절점
     오프셋 node_off 는 판재가 국부모멘트로 받음 -> 판재 굽힘으로 별도 확인).
-    다리A 는 도글레그 전용 단면(LEGA_SEC), B/C 는 sec."""
-    n = tower_nodes(side=side, **kw)
-    MR, lever, cosang = motion_ratio(side=side,
-                                     x_axle=kw.get("x_axle", 1050.0),
-                                     track_mm=kw.get("track_mm", 1250.0),
-                                     axle_z=kw.get("axle_z", 225.0))
-    F_w = corner_load(m_total_kg, dyn)
-    F_s = F_w / MR                                   # 스프링 축력 [N]
-    F = F_s * n["u"]                                 # 상단 마운트에 가해지는 힘
-    E = np.stack([(f - n["p0"]) / np.linalg.norm(f - n["p0"]) for f in n["feet"]], axis=1)
-    N = np.linalg.solve(E, -F)                       # 다리 축력(+인장 / -압축)
+    다리A 는 도글레그 전용 단면(LEGA_SEC), B/C 는 sec.
+
+    [R1] 스트럿은 정지 상태에서도 차량 중량을 계속 떠받친다 -> 타워 전 부재가
+    지속하중 부재다. 축력은 하중에 선형이므로 지속 축력 = 과도 축력 x SUS_LOAD.
+    SF_yield(과도) 와 SF_sus(지속), 그리고 지배 케이스를 함께 돌려준다."""
+    sec = TOWER_SEC if sec is None else sec
+    N, n, L = leg_forces(side=side, m_total_kg=m_total_kg, dyn=dyn, **kw)
+    F_s = L["F_s"]
     legs = []
     for i, (f, tp) in enumerate(zip(n["feet"], n["tops"])):
         s_i = LEGA_SEC if i == 0 else sec
@@ -546,30 +706,268 @@ def tower_report(side=1, m_total_kg=DESIGN_MASS_KG, dyn=DYN, sec=TOWER_SEC, **kw
         Ln = float(np.linalg.norm(f - tp))
         sig = abs(N[i]) / A
         Pcr = math.pi ** 2 * PLA_E * I / Ln ** 2     # 오일러(양단 핀, 보수)
+        sf_t, sf_s = PLA_BEND / sig, PLA_SUS_BEND / (sig * SUS_LOAD)
         legs.append(dict(name="ABC"[i], N=float(N[i]), L=Ln, sigma=sig, sec=s_i,
-                         A=A, I=I, Z=Z, SF_yield=PLA_BEND / sig,
-                         SF_buckle=(Pcr / abs(N[i]) if N[i] < 0 else float("inf"))))
+                         A=A, I=I, Z=Z, SF_yield=sf_t, SF_sus=sf_s,
+                         SF=min(sf_t, sf_s), gov="과도" if sf_t <= sf_s else "지속",
+                         SF_buckle=(Pcr / abs(N[i]) if N[i] < 0 else float("inf")),
+                         SF_buckle_sus=(Pcr / (abs(N[i]) * SUS_LOAD) if N[i] < 0
+                                        else float("inf"))))
     A0, I0, Z0 = _sec_props(sec)
-    # 상단 판재: 다리 절점 오프셋의 국부 굽힘. 스트럿 관통구(Ø32)를 뺀 순폭이 지배.
-    w_net = n["plate_w"] - 32.0
+    # 상단 판재: 다리 절점 오프셋의 국부 굽힘. 스트럿 관통구를 뺀 순폭이 지배.
+    w_net = n["plate_w"] - PLATE_HOLE_D
     Zp = w_net * n["plate_t"] ** 2 / 6.0
     sig_p = F_s * n["node_off"] / Zp
-    return dict(F_w=F_w, F_s=F_s, MR=MR, lever=lever, cos=cosang, legs=legs,
-                A=A0, I=I0, plate_sigma=sig_p, plate_SF=PLA_BEND / sig_p,
+    p_t, p_s = PLA_BEND / sig_p, PLA_SUS_BEND / (sig_p * SUS_LOAD)
+    return dict(F_w=L["F_w"], F_s=F_s, MR=L["MR"], lever=L["lever"], cos=L["cos"],
+                legs=legs, A=A0, I=I0, plate_sigma=sig_p,
+                plate_SF=min(p_t, p_s), plate_SF_tr=p_t, plate_SF_sus=p_s,
+                plate_gov="과도" if p_t <= p_s else "지속",
                 plate_w_net=w_net, nodes=n)
 
 
-def shock_tower(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0,
-                x_cross=900.0, cross_top_z=265.0, cross_w=CROSS_SEC[0],
-                cross_h=CROSS_SEC[1],
-                pad_t=FOOT_STRAP["pad_t"], x_saddle=790.0, saddle_top_z=273.0,
-                plate=TOWER_PLATE, sec=TOWER_SEC):
+def ytie_report(side=1, **kw):
+    """Y타이 바(발A<->발B 를 묶어 순 Y분력만 척추로 넘긴다)의 지속/과도 검증.
+
+    다리 i 가 발에 가하는 힘 = N_i x u_i (u = 발->판재절점 단위벡터). 그 Y성분이
+    Y타이 바의 축력이 된다. 발A 성분이 발B 로 흐르는 구간(y_B ~ y_A)이 최대구간,
+    잔차만 인보드 키 구간으로 간다. 압축이면 오일러 좌굴이 지배(PLA E=3300)."""
+    N, n, _L = leg_forces(side=side, **kw)
+    fy = []
+    for i in (0, 1):
+        u = (n["tops"][i] - n["feet"][i])
+        u = u / np.linalg.norm(u)
+        fy.append(float(N[i] * u[1]) * (1 if side > 0 else -1))   # 아웃보드 +
+    F_span = abs(fy[0])                       # 발A 성분 -> 발B 까지 바를 타고 간다
+    F_res = abs(fy[0] + fy[1])                # 잔차 -> 페데스탈/척추 키
+    y_a, y_b = abs(float(n["feet"][0][1])), abs(float(n["feet"][1][1]))
+    span = abs(y_a - y_b)
+    yt = YTIE
+    A = yt["w"] * yt["t"]
+    I = yt["w"] * yt["t"] ** 3 / 12.0         # 약축(두께 방향)
+    Pcr = math.pi ** 2 * PLA_E * I / span ** 2
+    sig = F_span / A
+    return dict(F_span=F_span, F_res=F_res, span=span, A=A, I=I, Pcr=Pcr,
+                sigma=sig, SF_tr=PLA_COMP / sig,
+                SF_sus=PLA_SUS_COMP / (sig * SUS_LOAD),
+                SF_buckle_tr=Pcr / F_span, SF_buckle_sus=Pcr / (F_span * SUS_LOAD))
+
+
+# ================ [R1] 이원 허용치 단면 유도 (단일 진실원천, 손계산 금지) ==========
+def _ceil_q(x, q=1.0):
+    """제작 가능한 눈금 q 로 올림(프린트 치수)."""
+    return math.ceil(x / q - 1e-9) * q
+
+
+def _req_pow(cases, n, q=1.0):
+    """sigma = C / x^n 꼴에서 SF_MIN 을 만족하는 최소 치수 x.
+    cases = [(C, allow), ...] (케이스별 계수/허용치) -> x = max((SF_MIN C/allow)^(1/n))."""
+    x = 0.0
+    for C, allow in cases:
+        if C > 0:
+            x = max(x, (SF_MIN * C / allow) ** (1.0 / n))
+    return _ceil_q(x, q)
+
+
+def _req_solve(sig_of, cases, lo, hi, q=1.0):
+    """sigma 가 치수 x 에 단조감소인 일반형에서 SF_MIN 을 만족하는 최소 x (이분법).
+    sig_of(x, F) -> MPa,  cases = [(F, allow), ...]."""
+    def over(x):
+        return max(sig_of(x, F) * SF_MIN - allow for F, allow in cases)
+    if over(hi) > 0:
+        return _ceil_q(hi, q)          # 상한으로도 못 맞춤 -> 리포트가 SF<2 로 드러낸다
+    a, b = lo, hi
+    for _ in range(80):
+        m = 0.5 * (a + b)
+        if over(m) > 0:
+            a = m
+        else:
+            b = m
+    return _ceil_q(b, q)
+
+
+def mitre_dip(sec_w, sec_h, a, b):
+    """a->b 각관의 '시작 단면'(축에 수직 = 미터컷)이 시작점 a 보다 얼마나 아래로
+    내려가는지 [mm]. _tube 와 **같은 로컬 프레임**(로컬 x = 차량 X 의 축직교 투영,
+    로컬 y = d x x)을 쓴다 - 형상과 검사가 같은 식을 보게 하기 위함.
+    수직 다리면 0, 눕힐수록 커진다(단면이 서기 때문)."""
+    a, b = np.array(a, float), np.array(b, float)
+    dv = b - a
+    dh = dv / np.linalg.norm(dv)
+    xh = np.array([1.0, 0.0, 0.0]) - dh * float(dh @ np.array([1.0, 0.0, 0.0]))
+    nx = float(np.linalg.norm(xh))
+    ex = xh / nx if nx > 1e-6 else np.array([0.0, 1.0, 0.0])
+    ey = np.cross(dh, ex)
+    return 0.5 * sec_w * abs(float(ex[2])) + 0.5 * sec_h * abs(float(ey[2]))
+
+
+def brace_pad_t(side=1, sec_w=TOWER_SEC_W, margin=BRACE_CLEAR, q=1.0, **kw):
+    """다리C 미터컷 최저 코너가 척추 새들 상면을 파고들지 않는 최소 발판 두께 [mm].
+
+    간섭 (b) 의 수치 해법. 발판을 두껍게 하면 발이 올라가 다리가 더 눕고 -> 딥이
+    **커진다**(단조증가, 기울기 ~0.03). 그래서 고정점 반복으로 푼다.
+    새들 상면 Z 는 인자로만 들어온다 -> frame3d 의 SADDLE 두께가 바뀌어도 성립한다.
+    반환: (두께, 그 두께에서의 실제 딥)."""
+    t = 0.0
+    for _ in range(20):
+        n = tower_nodes(side=side, saddle_pad_t=t, pad_t=FOOT_STRAP.get("pad_t", 0.0),
+                        **kw)
+        dip = mitre_dip(sec_w, sec_w, n["feet"][2], n["tops"][2])
+        t_new = _ceil_q(dip + margin, q)
+        if abs(t_new - t) < 1e-9:
+            break
+        t = t_new
+    n = tower_nodes(side=side, saddle_pad_t=t, pad_t=FOOT_STRAP.get("pad_t", 0.0), **kw)
+    return t, mitre_dip(sec_w, sec_w, n["feet"][2], n["tops"][2])
+
+
+def _park_hold(m_total_kg=DESIGN_MASS_KG, wheel_r_mm=225.0, n_wheel=2):
+    """주차 브레이크 '유지 요구' - 밴드 단면과 무관한 부분(유도 순환 회피)."""
+    P = PARK
+    ang = math.atan(P["grade"])
+    F_slope = m_total_kg * 9.81 * math.sin(ang)
+    T_hold = F_slope * (wheel_r_mm / 1000.0) / n_wheel           # N.m per wheel
+    th = math.radians(P["wrap_deg"])
+    ratio = math.exp(TPU_MU_BAND * th)                           # 캡스턴
+    T1 = T_hold / ((P["drum_od"] / 2000.0) * (1.0 - 1.0 / ratio))
+    return dict(ang_deg=math.degrees(ang), F_slope=F_slope, T_hold=T_hold,
+                th=th, ratio=ratio, T1=T1)
+
+
+def derive_sections(iters=8):
+    """과도(2g x 17MPa) / 지속(1g x 5MPa) 두 케이스를 동시에 만족하는 최소 단면을
+    **푼다**. 반환 dict 가 모듈 전역을 채우는 유일한 경로다(손으로 적지 않는다).
+
+    타워는 '발판 두께 -> 발 Z -> 다리 축력 -> 발판 두께' 가 닫힌 고리라 고정점
+    반복으로 푼다(3회 이내 수렴, 반복 상태를 리포트가 출력)."""
+    d = {}
+    F_tr, F_su = corner_load(dyn=DYN), corner_load(dyn=DYN_SUS)
+    F_res_tr = math.hypot(F_tr, MU_TIRE * F_tr)      # 과도 볼조인트 합력
+    F_res_su = F_su                                  # 지속엔 횡력이 없다 -> 수직만
+
+    # (1) 하암 LCA 판 두께 : 등강도 삼각판, sigma = F/(k t^2) -> C = F/k, n=2
+    g = lca_geom()
+    d["LCA_T"] = _req_pow([(F_tr / g["k"], PLA_BEND),
+                           (F_su / g["k"], PLA_SUS_BEND)], 2)
+    # (2) 하암 인보드 피벗 Z : 강도가 아니라 '크로스멤버 하면 관통 회피'가 지배한다.
+    #     부싱 상단(r) 과 판재 상단(t/2) 중 높은 쪽이 크로스 하면에서 LCA_CROSS_CLEAR
+    #     아래에 있어야 한다. 전부 axle_z 상대값이라 축 높이가 바뀌어도 성립한다.
+    z_cross_bot_rel = CROSS_TOP_DZ - CROSS_SEC[1]                # -40 (휠축 상대)
+    d["LCA_PIVOT_DZ"] = min(LCA_PIVOT_DZ0,
+                            math.floor(z_cross_bot_rel - LCA_CROSS_CLEAR
+                                       - max(LCA_BUSH_R, d["LCA_T"] / 2.0)))
+    # (3) 상암 UCA 판 두께 : 스트럿 관통구 순단면 굽힘, sigma = 6 V s /(b_net t^2)
+    u = UCA_GEOM
+    r_hole = STRUT["tube_id"] / 2 + STRUT["tube_t"] + 4.0
+    b_net = u["b_u"] * u["s_hole"] / u["h_u"] - 2 * r_hole
+    d["UCA_b_net"] = b_net
+    d["UCA_T"] = _req_pow([(6.0 * u["v_frac"] * F_tr * u["s_hole"] / b_net, PLA_BEND),
+                           (6.0 * u["v_frac"] * F_su * u["s_hole"] / b_net,
+                            PLA_SUS_BEND)], 2)
+    # (4) 스핀들 : 중실 원봉 굽힘 sigma = 32 M/(pi d^3) -> C = 32 F a/pi, n=3
+    d["SPINDLE_R"] = _req_pow([(32.0 * F_res_tr * SPINDLE_ARM / math.pi, PLA_BEND),
+                               (32.0 * F_res_su * SPINDLE_ARM / math.pi,
+                                PLA_SUS_BEND)], 3) / 2.0
+    # (5) 브레이스 발판(간섭 b) - 하중이 아니라 미터컷 기하가 정한다
+    d["BRACE_T"], d["BRACE_DIP"] = brace_pad_t()
+
+    # (6) 타워 : 발판 두께 <-> 발 Z <-> 다리 축력 고정점
+    sg = strap_geom()
+    pad, lega_w, wall, plate_t = 0.0, 0.0, 0.0, 0.0
+    hist = []
+    for _ in range(iters):
+        N, n, L = leg_forces(pad_t=pad, saddle_pad_t=d["BRACE_T"])
+        # (6a) 다리A : 수직스텁 편심 결합응력 sigma = P(1/w^2 + 6e/w^3), 중실 정사각
+        f0, tp0 = n["feet"][0], n["tops"][0]
+        kink = np.array([f0[0], f0[1], LEGA_KINK_Z])
+        dv = tp0 - f0
+        e = float(np.linalg.norm(np.cross(kink - f0, dv)) / np.linalg.norm(dv))
+        P0 = abs(float(N[0]))
+        lega_w = _req_solve(lambda w, F: F * (1.0 / w ** 2 + 6.0 * e / w ** 3),
+                            [(P0, PLA_BEND), (P0 * SUS_LOAD, PLA_SUS_BEND)],
+                            8.0, TOWER_SEC_W, 1.0)
+        # (6b) 다리B/C : 폭은 타이로드 여유가 28 로 묶었다 -> 벽두께만 푼다.
+        #      A(t) = W^2 - (W-2t)^2 = 4t(W-t) -> t = (W - sqrt(W^2 - A_req))/2
+        A_req = 0.0
+        for i in (1, 2):
+            A_req = max(A_req, SF_MIN * abs(N[i]) / PLA_BEND,
+                        SF_MIN * abs(N[i]) * SUS_LOAD / PLA_SUS_BEND)
+        W = TOWER_SEC_W
+        wall = min(_ceil_q((W - math.sqrt(max(W ** 2 - A_req, 0.0))) / 2.0, 0.5), W / 2)
+        while wall < W / 2:                       # 압축 다리 오일러 좌굴도 만족시킨다
+            _A, I_, _Z = _sec_props((W, W, wall))
+            ok = True
+            for i in (1, 2):
+                if N[i] >= 0:
+                    continue
+                Ln = float(np.linalg.norm(n["feet"][i] - n["tops"][i]))
+                if math.pi ** 2 * PLA_E * I_ / Ln ** 2 < SF_MIN * abs(N[i]):
+                    ok = False
+            if ok:
+                break
+            wall += 0.5
+        # (6c) 상단 판재 : 절점 오프셋 국부굽힘 sigma = 6 F_s off/(w_net t^2)
+        C_p = 6.0 * L["F_s"] * n["node_off"] / (TOWER_PLATE_W - PLATE_HOLE_D)
+        plate_t = _req_pow([(C_p, PLA_BEND), (C_p * SUS_LOAD, PLA_SUS_BEND)], 2)
+        # (6d) 발판 상판 캔틸레버 : 지지선 밖 돌출이 등분포로 매달린다
+        pad_new = 0.0
+        for i, (s0, s1) in enumerate(((sg["x_r"], None), (sg["x_f"], sg["x_b1"]))):
+            wi = lega_w if i == 0 else TOWER_SEC_W
+            fx = float(n["feet"][i][0])
+            ov = max(max(s0 - (fx - wi / 2.0), 0.0),
+                     0.0 if s1 is None else max((fx + wi / 2.0) - s1, 0.0))
+            M = (abs(float(N[i])) / wi) * ov ** 2 / 2.0
+            C_f = 6.0 * M / FOOT_STRAP["pad_w"]
+            pad_new = max(pad_new, _req_pow([(C_f, PLA_BEND),
+                                             (C_f * SUS_LOAD, PLA_SUS_BEND)], 2))
+        pad_new = min(pad_new, PAD_T_MAX)
+        hist.append((pad_new, lega_w, wall, plate_t))
+        if abs(pad_new - pad) < 1e-9:
+            pad = pad_new
+            break
+        pad = pad_new
+    d.update(PAD_T=pad, LEGA_W=lega_w, TOWER_WALL=wall, PLATE_T=plate_t,
+             iters=len(hist), lega_e=e)
+
+    # (7) 주차 브레이크 밴드 : 하중 자체가 지속 -> 지속 허용치가 항상 지배한다.
+    #     밴드 폭은 드럼 폭 안에 들어와야 하고, 그 폭에서 두께를 푼다.
+    ph = _park_hold()
+    band_w = PARK["drum_w"] - 2 * PARK["band_side_gap"]
+    d["BAND_W"] = band_w
+    d["BAND_T"] = _req_pow([(ph["T1"] / band_w, PLA_BEND),
+                            (ph["T1"] / band_w, PLA_SUS_BEND)], 1, q=0.5)
+    return d
+
+
+_D = derive_sections()
+LCA_T = _D["LCA_T"]                        # 하암 판 두께 [mm] (지속 굽힘 지배)
+LCA_PIVOT_DZ = _D["LCA_PIVOT_DZ"]          # 하암 인보드 피벗 Z 오프셋 (크로스 여유 지배)
+UCA_T = _D["UCA_T"]                        # 상암 판 두께 [mm] (관통구 순단면 지배)
+SPINDLE_R = _D["SPINDLE_R"]                # PLA 스핀들 반경 [mm]
+LEGA_SEC[:] = [_D["LEGA_W"], _D["LEGA_W"], _D["LEGA_W"] / 2.0]      # 중실
+TOWER_SEC[2] = _D["TOWER_WALL"]
+TOWER_PLATE[2] = _D["PLATE_T"]
+BRACE_PAD["t"] = _D["BRACE_T"]
+BRACE_PAD["dip"] = _D["BRACE_DIP"]
+FOOT_STRAP["pad_t"] = _D["PAD_T"]
+PARK["band_w"], PARK["band_t"] = _D["BAND_W"], _D["BAND_T"]
+assert min(LCA_T, UCA_T, SPINDLE_R, TOWER_SEC[2], TOWER_PLATE[2], LEGA_SEC[0],
+           BRACE_PAD["t"], FOOT_STRAP["pad_t"], PARK["band_t"]) > 0, "유도 누락"
+
+
+def shock_tower(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF,
+                x_cross=X_CROSS_REF, cross_top_z=CROSS_TOP_Z_REF,
+                cross_w=CROSS_SEC[0], cross_h=CROSS_SEC[1],
+                pad_t=None, x_saddle=X_SADDLE_REF, saddle_top_z=SADDLE_TOP_Z_REF,
+                plate=None, sec=None):
     """스트럿 상단 마운트 -> 프레임 하중경로(3다리 PLA 각관 트러스 + 상단 PLA 판재).
 
     A: 전축 크로스(x=900) 아웃보드 발, B: 같은 크로스 인보드 발,
     C: 척추 새들(x=790) 후방 브레이스 -> 전후 모멘트 반력.
     발판은 크로스 프로파일을 상면-전/후면-하면까지 감싸는 U스트랩(J1) + 하면 슬롯
     전단 키(X 정지), 좌우 자기평형 Y타이 + 페데스탈 + 척추 하면 슬롯 전단 키(J2)."""
+    plate = TOWER_PLATE if plate is None else plate
+    sec = TOWER_SEC if sec is None else sec
     n = tower_nodes(side=side, x_axle=x_axle, track_mm=track_mm, axle_z=axle_z,
                     x_cross=x_cross, cross_top_z=cross_top_z, pad_t=pad_t,
                     x_saddle=x_saddle, saddle_top_z=saddle_top_z,
@@ -640,8 +1038,13 @@ def shock_tower(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0,
     tie.label = "PLA_tower_ytie"
     parts.append(tie)
 
-    fc = n["feet"][2]                                 # 새들 위 브레이스 발판
-    padc = bd.Pos(fc[0], fc[1], saddle_top_z + 4.0) * bd.Box(60, 60, 8)
+    # 새들 위 브레이스 발판(간섭 b 수정): 종전에는 여기서 Box(60,60,8)/z+4 를 하드코딩
+    # 하고 tower_nodes 는 saddle_pad_t=8.0 을 따로 갖고 있었다 - 같은 치수를 두 곳에서
+    # 선언한 것이라 한쪽만 바꾸면 발이 공중에 뜬다. 이제 BRACE_PAD 한 곳만 본다.
+    fc = n["feet"][2]                                 # 발 Y = frame3d.SADDLE["foot_y"]
+    bp = BRACE_PAD
+    padc = bd.Pos(fc[0], fc[1], saddle_top_z + bp["t"] / 2.0) * \
+        bd.Box(bp["lx"], bp["ly"], bp["t"])           # Box = (X, Y, Z)
     padc.label = "PLA_brace_foot"
     parts.append(padc)
 
@@ -729,15 +1132,17 @@ def lega_dogleg_report(side=1):
     d = tp - f
     e = float(np.linalg.norm(np.cross(kink - f, d)) / np.linalg.norm(d))
     rep = tower_report(side=side)
-    P = abs(rep["legs"][0]["N"])                      # 레그A 축력(압축)
+    P = abs(rep["legs"][0]["N"])                      # 레그A 축력(압축, 과도 2g)
     A, I, Z = _sec_props(LEGA_SEC)
     sig = P / A + P * e / Z
-    SF = PLA_BEND / sig
+    sf_t, sf_s = PLA_BEND / sig, PLA_SUS_BEND / (sig * SUS_LOAD)
+    SF, gov = min(sf_t, sf_s), ("과도" if sf_t <= sf_s else "지속")
     w = LEGA_SEC[0]
     print(f"[레그A 수직스텁 PLA {w:.0f}x{LEGA_SEC[1]:.0f} 중실] 발 x={f[0]:.0f}(후면 웹 "
-          f"중심) 킥크 z={LEGA_KINK_Z:.0f} 편심 e={e:.1f}mm P={P:.0f}N")
+          f"중심) 킥크 z={LEGA_KINK_Z:.0f} 편심 e={e:.1f}mm P={P:.0f}N(과도)")
     print(f"  sig = P/A + P e/Z = {P:.0f}/{A:.0f} + {P:.0f}x{e:.1f}/{Z:.0f} "
-          f"= {sig:.2f}MPa -> SF {SF:.2f}" + ("" if SF >= SF_MIN else "  [!] SF<2"))
+          f"= {sig:.2f}MPa | 과도 SF {sf_t:.2f} / 지속 SF {sf_s:.2f}"
+          f" -> 지배 {gov} SF {SF:.2f}" + ("" if SF >= SF_MIN else "  [!] SF<2"))
     # (1b) 발판 상판 캔틸레버: 다리 발자국 중 지지선(발A=크로스 후면 x_r 상면,
     #      발B=전면 웹) 밖으로 나간 부분이 등분포로 매달린다 -> 뿌리 굽힘.
     Z_pad = FOOT_STRAP["pad_w"] * FOOT_STRAP["pad_t"] ** 2 / 6.0
@@ -753,11 +1158,15 @@ def lega_dogleg_report(side=1):
                    max((fx + wi / 2.0) - s1, 0.0) if s1 < 1e8 else 0.0)
         M_i = (Pi / wi) * ov_i ** 2 / 2.0
         s_i = M_i / Z_pad
-        sf_i = PLA_BEND / s_i if s_i > 0 else float("inf")
+        t_i = PLA_BEND / s_i if s_i > 0 else float("inf")
+        u_i = PLA_SUS_BEND / (s_i * SUS_LOAD) if s_i > 0 else float("inf")
+        sf_i = min(t_i, u_i)
         SF_pad = min(SF_pad, sf_i)
         print(f"  발판{nm} 캔틸레버(지지선 x={s0:.0f}, 돌출 {ov_i:.0f}mm 등분포, "
-              f"P={Pi:.0f}N): M={M_i:.0f}N.mm Z={Z_pad:.0f}mm3 -> {s_i:.2f}MPa "
-              f"SF {sf_i:.2f}" + ("" if sf_i >= SF_MIN else "  [!] SF<2"))
+              f"P={Pi:.0f}N): M={M_i:.0f}N.mm t{FOOT_STRAP['pad_t']:.0f} "
+              f"Z={Z_pad:.0f}mm3 -> {s_i:.2f}MPa 과도 {t_i:.2f}/지속 {u_i:.2f} "
+              f"-> {'과도' if t_i <= u_i else '지속'} SF {sf_i:.2f}"
+              + ("" if sf_i >= SF_MIN else "  [!] SF<2"))
     # (2) 타이로드 스윕: 랙 +-70mm 전 구간에서 로드축-다리축 거리 - (로드r + 관 반폭)
     from ev import steering_kin as SKN                # 지연 import(순환 회피)
     g = SKN.geom(side)
@@ -821,7 +1230,8 @@ def leg_arm_clearance_report(side=1):
     return dict(interf=tot, min_dist=worst)
 
 
-def strap_closure_report(axle_z=225.0, x_axle=1050.0, track_mm=1250.0, x_cross=900.0):
+def strap_closure_report(axle_z=AXLE_Z_REF, x_axle=X_AXLE_REF,
+                         track_mm=TRACK_REF, x_cross=X_CROSS_REF):
     """J1/J2 스트랩의 하중경로 폐합 + 비간섭을 솔리드 실측으로 확인.
 
       (a) U스트랩 하판이 크로스 '하면'에 접촉(거리 0.000) + 간섭 0  <- J1 면베어링
@@ -954,15 +1364,13 @@ def park_sizing(m_total_kg=DESIGN_MASS_KG, wheel_r_mm=225.0, n_wheel=2):
     요구:  T_hold = m g sin(atan(grade)) x r_wheel / n_wheel
     밴드:  캡스턴식  T1/T2 = exp(mu theta),  F_fric = T1 (1 - 1/exp(mu theta))
            T_hold = F_fric x r_drum   ->  T1 = T_hold / (r_drum (1-e^-mu.theta))
-    """
+
+    [R1] 주차 브레이크는 경사면에서 수 시간을 버틴다 = 그 자체가 지속하중이다.
+    범프 2g 를 곱할 대상이 아니므로 **하중은 두 케이스가 같고 허용치만 다르다**
+    -> 지속 허용치가 항상 지배한다. 밴드 단면은 그 조건으로 유도됐다."""
     P = PARK
-    ang = math.atan(P["grade"])
-    F_slope = m_total_kg * 9.81 * math.sin(ang)
-    T_hold = F_slope * (wheel_r_mm / 1000.0) / n_wheel        # N.m per wheel
-    th = math.radians(P["wrap_deg"])
-    ratio = math.exp(TPU_MU_BAND * th)
-    r_d = P["drum_od"] / 2000.0                               # m
-    T1 = T_hold / (r_d * (1.0 - 1.0 / ratio))
+    ph = _park_hold(m_total_kg, wheel_r_mm, n_wheel)
+    T_hold, th, T1 = ph["T_hold"], ph["th"], ph["T1"]
     A_band = P["band_t"] * P["band_w"]
     sig_band = T1 / A_band
     # 드럼 원통벽 비틀림 전단 : tau = T / (2 pi r^2 t)
@@ -973,10 +1381,13 @@ def park_sizing(m_total_kg=DESIGN_MASS_KG, wheel_r_mm=225.0, n_wheel=2):
     # 라이닝 면압 : F_fric 를 접촉면(원호길이 x 폭)에 균등분포로 본 평균
     F_fric = T_hold * 1000.0 / r_dm
     A_lin = r_dm * th * P["band_w"]
-    return dict(ang_deg=math.degrees(ang), F_slope=F_slope, T_hold=T_hold,
-                ratio=ratio, T1=T1, sig_band=sig_band, SF_band=PLA_BEND / sig_band,
+    return dict(ang_deg=ph["ang_deg"], F_slope=ph["F_slope"], T_hold=T_hold,
+                ratio=ph["ratio"], T1=T1, sig_band=sig_band,
+                SF_band=PLA_BEND / sig_band, SF_band_sus=PLA_SUS_BEND / sig_band,
                 tau_drum=tau_drum, SF_drum=PLA_SHEAR / tau_drum,
+                SF_drum_sus=PLA_SUS_SHEAR / tau_drum,
                 tau_web=tau_web, SF_web=PLA_SHEAR / tau_web,
+                SF_web_sus=PLA_SUS_SHEAR / tau_web,
                 p_lining=F_fric / A_lin, F_fric=F_fric)
 
 
@@ -1002,13 +1413,22 @@ def _park_brake(x, y_c, z, side):
     return [drum, band, anc]
 
 
-def front_corner(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0, rotor_dia=None,
-                 tower=True, x_cross=900.0, cross_top_z=265.0, x_saddle=790.0,
-                 saddle_top_z=273.0):
+def lca_pivots(side=1, x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF):
+    """하암 인보드 피벗 2점(단일 진실원천). Z 는 derive_sections() 가 크로스멤버
+    하면 클리어런스로 푼 LCA_PIVOT_DZ 를 쓴다 - 리터럴 -52 를 쓰는 곳은 없다."""
+    yi = side * LCA_HP["y_in"]
+    z = axle_z + LCA_PIVOT_DZ
+    return ((x_axle + LCA_HP["dx"], yi, z), (x_axle - LCA_HP["dx"], yi, z))
+
+
+def front_corner(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF,
+                 rotor_dia=None, tower=True, x_cross=X_CROSS_REF,
+                 cross_top_z=CROSS_TOP_Z_REF, x_saddle=X_SADDLE_REF,
+                 saddle_top_z=SADDLE_TOP_Z_REF):
     """전륜 코너 1개(전 PLA/TPU). rotor_dia 인자는 마찰브레이크 삭제로 무시된다
     (구 호출부 하위호환용으로만 남긴다)."""
     y = side * track_mm / 2                            # 바퀴중심 Y
-    yi = side * 120.0                                  # 인보드(섀시측) Y
+    yi = side * LCA_HP["y_in"]                         # 인보드(섀시측) Y
     parts = []
     p_low, p_up = strut_axis(side, x_axle, track_mm, axle_z)       # 단일 진실원천
 
@@ -1019,8 +1439,8 @@ def front_corner(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0, rotor_dia
 
     # --- 하부 A암(PLA 판재): 전후 피벗 -> 하부 볼조인트 ---
     # 등강도 삼각판: 팁하중에서 sigma = F_w/(k t^2), k = base/(6 x height) -> 두께 지배
-    parts += _tri_wishbone((x_axle + 155, yi, axle_z - 52),
-                           (x_axle - 155, yi, axle_z - 52),
+    pv1, pv2 = lca_pivots(side, x_axle, axle_z)
+    parts += _tri_wishbone(pv1, pv2,
                            lo_bj, thick=LCA_T, bush_r=LCA_BUSH_R,
                            bush_len=LCA_BUSH_L, ball_r=LCA_BALL_R,
                            label="PLA_LCA")
@@ -1071,96 +1491,115 @@ def front_corner(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0, rotor_dia
 
 
 # ===================== 사이징 리포트 (공식 -> 수치 -> SF) =======================
-def corner_sizing(side=1, x_axle=1050.0, track_mm=1250.0, axle_z=225.0):
-    """코너 부재별 PLA 사이징: (부재, 하중케이스, 공식, sigma, allow, SF) 목록."""
-    F_w = corner_load()
-    F_y = MU_TIRE * F_w                       # 횡(코너링) - 트랙션 캡 mu 0.75
-    F_x = LONG_G * F_w                        # 전후(전륜 비구동·비제동 -> 범프/구름)
-    F_res = math.hypot(F_w, F_y)              # 볼조인트 합력
+def _corner_rows(L, side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
+    """하중집합 L(load_set) 하나에 대한 코너 부재별 (부재, 하중케이스, 공식, 수요,
+    허용종류) 목록. **두 케이스가 같은 함수를 통과한다** - 공식이 두 벌 존재하지
+    않게 하기 위함. 허용종류가 문자열이면 ALLOW[종류][케이스], 실수면 그대로 쓴다."""
+    F_w, F_y, F_x, F_res, F_tie = (L["F_w"], L["F_y"], L["F_x"], L["F_res"],
+                                   L["F_tie"])
     rows = []
 
     # ---- 하암 LCA : 등강도 삼각판 (팁 F_w) ----
-    base, height = 310.0, 425.0               # 피벗간 X스팬 / 피벗선->볼조인트 Y거리
-    k = base / (6.0 * height)                 # Z(s) = k s t^2  (s = 팁으로부터 거리)
-    sig = F_w / (k * LCA_T ** 2)
+    g = lca_geom(track_mm)
+    base, height, k = g["base"], g["height"], g["k"]
     rows.append(("하암 LCA 판 t%.0f" % LCA_T, "수직 F_w=%.0fN 팁하중" % F_w,
-                 "sig=F/(k t^2), k=base/(6H)=%.4f" % k, sig, PLA_BEND))
-    # 인플레인(횡/전후)은 판 폭이 워낙 커서 무해 - 수치로 남긴다
+                 "sig=F/(k t^2), k=base/(6H)=%.4f" % k,
+                 F_w / (k * LCA_T ** 2), "bend"))
+    # 인플레인(횡/전후)은 판 폭이 워낙 커서 무해 - 수치로 남긴다.
+    # [R1] F_x 는 제동/구름저항 -> 지속 케이스에서 0 이다(load_set 참조) => 과도 전용.
     Z_in = LCA_T * base ** 2 / 6.0
     rows.append(("하암 LCA 인플레인", "전후 F_x=%.0fN @ %.0fmm" % (F_x, height),
-                 "sig=F_x H/(t b^2/6)", F_x * height / Z_in, PLA_BEND))
+                 "sig=F_x H/(t b^2/6)", F_x * height / Z_in, "bend"))
     # 볼조인트 컵 면압(미끄럼 접촉)
     rows.append(("하암 볼조인트 R%.0f" % LCA_BALL_R, "합력 %.0fN" % F_res,
-                 "p=F/(pi r^2) 투영면적", F_res / (math.pi * LCA_BALL_R ** 2),
-                 PLA_BEAR_SLIDE))
+                 "p=F/(pi r^2) 투영면적", F_res / (math.pi * LCA_BALL_R ** 2), "bear"))
     # 부싱 면압 (피벗반력: 수직평형 + 전후 커플의 큰 쪽)
-    F_sv = F_w * height / (height - 185.0)    # 스프링 픽업(y=360)에서의 수직반력
+    F_sv = F_w * height / g["a_sh"]           # 스프링 픽업에서의 수직반력
     F_piv = abs(F_sv - F_w) / 2.0
     F_cpl = F_x * height / base
     F_bush = math.hypot(F_piv, F_cpl)
     rows.append(("하암 부싱 Ø%.0fxL%.0f" % (2 * PIVOT_BOLT_R, LCA_BUSH_L),
                  "피벗반력 %.0fN" % F_bush, "p=F/(d L) 투영면적",
-                 F_bush / (2 * PIVOT_BOLT_R * LCA_BUSH_L), PLA_BEAR_SLIDE))
+                 F_bush / (2 * PIVOT_BOLT_R * LCA_BUSH_L), "bear"))
 
     # ---- 상암 UCA : 스트럿 관통구 순단면이 지배 ----
-    d_bj = 170.0                              # 상/하 볼조인트 Z 간격
-    h_lo = 147.0                              # 접지면 -> 하부 볼조인트 Z
-    F_uca = F_y * h_lo / d_bj                 # 캠버커플 -> 상암 인플레인 축력
-    V_uca = 0.25 * F_w                        # 가정: 킹핀오프셋/범프 비대칭 유입분
-    b_u, h_u = 236.0, 342.0
-    r_hole = STRUT["tube_id"] / 2 + STRUT["tube_t"] + 4.0
-    s_hole = 156.0                            # 볼조인트 -> 관통구 중심 거리
-    b_at = b_u * s_hole / h_u                 # 그 위치의 판 폭
-    b_net = b_at - 2 * r_hole
+    u = UCA_GEOM
+    F_uca = F_y * u["h_lo"] / u["d_bj"]       # 캠버커플 -> 상암 인플레인 축력(횡력원)
+    V_uca = u["v_frac"] * F_w                 # 가정: 킹핀오프셋/범프 비대칭 유입분
+    b_net = _D["UCA_b_net"]                   # 유도와 같은 값(재계산 금지)
     Z_net = b_net * UCA_T ** 2 / 6.0
     rows.append(("상암 UCA 판 t%.0f" % UCA_T,
-                 "수직 %.0fN(가정 0.25F_w) @ 관통구" % V_uca,
-                 "sig=V s/(b_net t^2/6), b_net=%.1fmm" % b_net,
-                 V_uca * s_hole / Z_net, PLA_BEND))
+                 "수직 %.0fN(가정 %.2fF_w) @ 관통구" % (V_uca, u["v_frac"]),
+                 "sig=V s/(b_net t^2/6), b_net=%.1f" % b_net,
+                 V_uca * u["s_hole"] / Z_net, "bend"))
     rows.append(("상암 UCA 순단면 축력", "인플레인 %.0fN(캠버커플)" % F_uca,
-                 "sig=F/(b_net t)", F_uca / (b_net * UCA_T), PLA_BEND))
+                 "sig=F/(b_net t)", F_uca / (b_net * UCA_T), "bend"))
     rows.append(("상암 볼조인트 R%.0f" % UCA_BALL_R, "%.0fN" % F_uca,
-                 "p=F/(pi r^2)", F_uca / (math.pi * UCA_BALL_R ** 2), PLA_BEAR_SLIDE))
+                 "p=F/(pi r^2)", F_uca / (math.pi * UCA_BALL_R ** 2), "bear"))
 
     # ---- 스핀들 (PLA 중실 원봉) ----
-    a_sp = 55.0
-    M_sp = F_res * a_sp
     d_sp = 2 * SPINDLE_R
-    rows.append(("스핀들 Ø%.0f" % d_sp, "합력 %.0fN x %.0fmm" % (F_res, a_sp),
-                 "sig=32M/(pi d^3)", 32 * M_sp / (math.pi * d_sp ** 3), PLA_BEND))
+    rows.append(("스핀들 Ø%.0f" % d_sp, "합력 %.0fN x %.0fmm" % (F_res, SPINDLE_ARM),
+                 "sig=32M/(pi d^3)",
+                 32 * F_res * SPINDLE_ARM / (math.pi * d_sp ** 3), "bend"))
     rows.append(("스핀들 전단", "%.0fN" % F_res, "tau=4V/(3A) 원단면",
-                 4 * F_res / (3 * math.pi * SPINDLE_R ** 2), PLA_SHEAR))
-    rows.append(("베어링 시트(6008 Ø40x15)", "%.0fN" % F_res, "p=F/(d B) COTS 강 베어링",
-                 F_res / (40.0 * 15.0), PLA_BEAR_SLIDE))
+                 4 * F_res / (3 * math.pi * SPINDLE_R ** 2), "shear"))
+    rows.append(("베어링 시트(6008 Ø%.0fx%.0f)" % BEARING, "%.0fN" % F_res,
+                 "p=F/(d B) COTS 강 베어링", F_res / (BEARING[0] * BEARING[1]), "bear"))
 
     # ---- 업라이트 ----
-    Z_up = 64.0 * 58.0 ** 2 / 6.0
-    rows.append(("업라이트 64x58", "합력 %.0fN x 50mm" % F_res, "sig=M/(w h^2/6)",
-                 F_res * 50.0 / Z_up, PLA_BEND))
+    Z_up = UPRIGHT_SEC[0] * UPRIGHT_SEC[1] ** 2 / 6.0
+    rows.append(("업라이트 %.0fx%.0f" % UPRIGHT_SEC,
+                 "합력 %.0fN x %.0fmm" % (F_res, UPRIGHT_ARM), "sig=M/(w h^2/6)",
+                 F_res * UPRIGHT_ARM / Z_up, "bend"))
 
     # ---- 조향 (타이로드 좌굴 / 조향암 굽힘) ----
-    from ev.subsystems3d import rack_mount_report
-    F_tie = rack_mount_report()["F_tie"]
+    # [R1] 조향 하중은 '조향 중'에만 존재한다 -> 지속 케이스에서 F_tie = 0 (load_set).
+    #      즉 타이로드/조향암/조향 볼조인트는 지속 케이스가 없고 과도가 항상 지배 ->
+    #      단면 불변. 아래 행의 지속 SF 가 inf 로 찍히는 것이 그 증거다.
     hp = steer_hardpoints(side, x_axle, track_mm, axle_z)
-    L_tie = hp["tie_len"]
     r_t = STEER_GEOM["rod_r"]
     I_t = math.pi * r_t ** 4 / 4.0
-    Pcr = math.pi ** 2 * PLA_E * I_t / L_tie ** 2
-    # 좌굴은 응력이 아니라 하중 비교다 -> sigma/allow 칸에 '하중'을 넣고 단위를 명시한다
-    # (의미 없는 응력값을 sigma 칸에 넣지 않는다).
+    Pcr = math.pi ** 2 * PLA_E * I_t / hp["tie_len"] ** 2
+    # 좌굴은 응력이 아니라 하중 비교다 -> 수요/허용 칸에 '하중[N]'을 넣고 라벨에 명시.
     rows.append(("타이로드 Ø%.0f 좌굴[N]" % (2 * r_t),
-                 "축력 %.0fN L%.0fmm I=%.0fmm4" % (F_tie, L_tie, I_t),
+                 "축력 %.0fN L%.0fmm I=%.0fmm4" % (F_tie, hp["tie_len"], I_t),
                  "Pcr=pi^2 E I/L^2, SF=Pcr/F", F_tie, Pcr))
     rows.append(("타이로드 축응력", "%.0fN" % F_tie, "sig=F/(pi r^2)",
-                 F_tie / (math.pi * r_t ** 2), PLA_BEND))
+                 F_tie / (math.pi * r_t ** 2), "bend"))
     Z_arm = STEER_GEOM["arm_t"] * STEER_GEOM["arm_h"] ** 2 / 6.0
     rows.append(("조향암 %.0fx%.0f" % (STEER_GEOM["arm_h"], STEER_GEOM["arm_t"]),
                  "%.0fN x 팔 %.0fmm" % (F_tie, STEER_GEOM["arm_len"]),
-                 "sig=M/(t h^2/6)", F_tie * STEER_GEOM["arm_len"] / Z_arm, PLA_BEND))
+                 "sig=M/(t h^2/6)", F_tie * STEER_GEOM["arm_len"] / Z_arm, "bend"))
     rows.append(("조향 볼조인트 R%.0f" % STEER_GEOM["ball_r"], "%.0fN" % F_tie,
-                 "p=F/(pi r^2)", F_tie / (math.pi * STEER_GEOM["ball_r"] ** 2),
-                 PLA_BEAR_SLIDE))
-    return rows, dict(F_w=F_w, F_y=F_y, F_x=F_x, F_res=F_res, F_tie=F_tie)
+                 "p=F/(pi r^2)", F_tie / (math.pi * STEER_GEOM["ball_r"] ** 2), "bear"))
+    return rows
+
+
+def _sf(demand, allow):
+    return allow / demand if demand > 1e-12 else float("inf")
+
+
+def corner_sizing(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
+    """코너 부재별 PLA 이원 사이징. 각 행은 dict:
+       name / case_tr / case_sus / formula / sig_tr / allow_tr / sig_sus / allow_sus
+       + 파생 sf_tr / sf_sus / gov / sf.
+    같은 _corner_rows() 를 두 하중집합으로 통과시키므로 공식이 두 벌 존재하지 않는다."""
+    L_tr, L_su = load_set(False), load_set(True)
+    a = _corner_rows(L_tr, side, x_axle, track_mm, axle_z)
+    b = _corner_rows(L_su, side, x_axle, track_mm, axle_z)
+    rows = []
+    for (nm, c1, fm, d1, k1), (_n2, c2, _f2, d2, k2) in zip(a, b):
+        al1 = ALLOW[k1][0] if isinstance(k1, str) else k1
+        al2 = ALLOW[k2][1] if isinstance(k2, str) else k2
+        sf1, sf2 = _sf(d1, al1), _sf(d2, al2)
+        rows.append(dict(name=nm, case_tr=c1, case_sus=c2, formula=fm,
+                         sig_tr=d1, allow_tr=al1, sig_sus=d2, allow_sus=al2,
+                         sf_tr=sf1, sf_sus=sf2, sf=min(sf1, sf2),
+                         gov=("과도" if sf1 <= sf2 else "지속")))
+    return rows, dict(F_w=L_tr["F_w"], F_y=L_tr["F_y"], F_x=L_tr["F_x"],
+                      F_res=L_tr["F_res"], F_tie=L_tr["F_tie"],
+                      F_w_sus=L_su["F_w"], F_res_sus=L_su["F_res"])
 
 
 def label_audit(side=1):
@@ -1187,39 +1626,168 @@ def corner_mass(side=1):
     return tot, agg
 
 
+# ============ 간섭 수정 (a)(b) 의 수치 게이트 - 솔리드 실측, 사진 금지 ============
+def lca_cross_clearance_report(axle_z=AXLE_Z_REF, x_axle=X_AXLE_REF,
+                               track_mm=TRACK_REF):
+    """(a) 하암(LCA) 인보드 부싱/판재 vs 전축 크로스멤버(AL4080) 실측.
+
+    종전: 부싱 상단 z = axle_z + (-52) + 18 = 191 > 크로스 하면 185 -> 6,419mm3 관통.
+    수정: 피벗 Z 를 LCA_PIVOT_DZ 로 내려 (부싱 상단, 판재 상단) 이 크로스 하면에서
+    LCA_CROSS_CLEAR 이상 아래에 있게 했다. 여기서는 공식값과 솔리드 실측을 같이 찍는다."""
+    from ev.frame3d import build_frame
+    z_bot = axle_z + CROSS_TOP_DZ - CROSS_SEC[1]          # 크로스 하면 (185)
+    z_piv = axle_z + LCA_PIVOT_DZ
+    z_bush, z_plate = z_piv + LCA_BUSH_R, z_piv + LCA_T / 2.0
+    gap = z_bot - max(z_bush, z_plate)
+    print("[간섭(a) 하암 인보드 피벗 vs 전축 크로스멤버] 공식")
+    print("  피벗 Z = axle_z%+.0f = %.1f (종전 %+.0f -> %.0fmm 하강). 부싱 상단 %.1f / "
+          "판재 상단(t%.0f/2) %.1f" % (LCA_PIVOT_DZ, z_piv, LCA_PIVOT_DZ0,
+                                     LCA_PIVOT_DZ0 - LCA_PIVOT_DZ, z_bush,
+                                     LCA_T, z_plate))
+    print("  크로스 하면 z=%.1f -> 여유 %.2f mm (요구 %.1f) %s"
+          % (z_bot, gap, LCA_CROSS_CLEAR, "OK" if gap >= LCA_CROSS_CLEAR - 1e-6
+             else "[!] 부족"))
+    arms = [s for l, s in _leaves(front_corner(+1, x_axle=x_axle, track_mm=track_mm,
+                                               axle_z=axle_z, tower=False))
+            if l == "PLA_LCA"]
+    frame = bd.Pos(0, 0, axle_z) * build_frame()
+    al = [s for l, s in _leaves(frame) if "AL4080" in l]
+    vol = sum(max(_ivol(a, b), 0.0) for a in arms for b in al if _bbox_hit(a, b, 0.5))
+    dist = min(_dist(a, b) for a in arms for b in al)
+    print("  솔리드 실측: PLA_LCA(%d리프) x AL4080(%d리프) 간섭 %.1f mm3 / 최소거리 "
+          "%.2f mm" % (len(arms), len(al), vol, dist))
+    # 파급효과: 모션비는 Y좌표만 쓰므로 불변이어야 한다(수치로 확인).
+    MR, lever, cosang = motion_ratio(track_mm=track_mm, axle_z=axle_z)
+    g = lca_geom(track_mm)
+    print("  파급 확인: 모션비 MR %.4f (레버 %.4f x cos %.4f) - Y 좌표만 쓰므로 피벗 Z "
+          "하강과 무관. base %.0f / height %.0f (lca_geom 단일 선언)"
+          % (MR, lever, cosang, g["base"], g["height"]))
+    # 스트럿 하단 아이가 여전히 하암 판재를 물고 있는지(하중경로 폐합) 실측
+    eyes = [s for l, s in _leaves(front_corner(+1, x_axle=x_axle, track_mm=track_mm,
+                                               axle_z=axle_z, tower=False))
+            if l == "PLA_strut_eye"]
+    ov = sum(max(_ivol(e, a), 0.0) for e in eyes for a in arms)
+    p_low, _p_up = strut_axis(1, x_axle, track_mm, axle_z)
+    print("  스트럿 하단 아이 z=%.1f vs 하암 중립면 z=%.1f (편차 %.1fmm) - 결합부피 "
+          "%.0f mm3 %s" % (p_low[2], z_piv, p_low[2] - z_piv, ov,
+                           "OK(폐합)" if ov > 1.0 else "[!] 떨어짐"))
+    return dict(gap=gap, interf=vol, dist=dist, MR=MR, eye_overlap=ov)
+
+
+def brace_saddle_clearance_report(side=1, saddle_top_z=SADDLE_TOP_Z_REF, **kw):
+    """(b) 쇼크타워 다리C 미터컷 끝단 vs 척추 새들 상판 실측.
+
+    다리C 단면은 축에 수직(미터컷)이라 최저 코너가 시작점보다 dip 만큼 내려간다.
+    종전엔 발판이 8mm 고정이라 코너가 새들 상판(z=saddle_top_z)을 987mm3 파고들었다.
+    이제 BRACE_PAD["t"] 를 dip + BRACE_CLEAR 로 유도한다 - 값은 saddle_top_z 에만
+    상대적이므로 frame3d 의 SADDLE 두께가 바뀌어도 그대로 성립한다."""
+    from ev.frame3d import build_frame
+    n = tower_nodes(side=side, saddle_top_z=saddle_top_z, **kw)
+    fc, tc = n["feet"][2], n["tops"][2]
+    dip = mitre_dip(TOWER_SEC[0], TOWER_SEC[1], fc, tc)
+    z_low = float(fc[2]) - dip
+    gap = z_low - saddle_top_z
+    print("[간섭(b) 타워 다리C 미터컷 vs 척추 새들 상판] 공식")
+    print("  발 z = saddle_top_z(%.1f) + 발판 t%.1f = %.1f. 단면 %0.fx%0.f 미터컷 딥 "
+          "%.2fmm -> 최저코너 z=%.2f" % (saddle_top_z, BRACE_PAD["t"], fc[2],
+                                      TOWER_SEC[0], TOWER_SEC[1], dip, z_low))
+    print("  새들 상면 z=%.1f -> 여유 %.2f mm (요구 %.1f) %s   [발판 유도: dip %.2f + "
+          "여유 %.1f -> t %.1f]" % (saddle_top_z, gap, BRACE_CLEAR,
+                                  "OK" if gap >= BRACE_CLEAR - 1e-6 else "[!] 부족",
+                                  BRACE_PAD["dip"], BRACE_CLEAR, BRACE_PAD["t"]))
+    legC = _tube(fc, tc, TOWER_SEC, "C")
+    # 새들 상판 점유역 프로브: 발판 발자국 아래 20mm (saddle_top_z 상대, 리터럴 없음)
+    probe = bd.Pos(float(fc[0]), float(fc[1]), saddle_top_z - 10.0) * \
+        bd.Box(BRACE_PAD["lx"], BRACE_PAD["ly"], 20.0)
+    v_probe = max(_ivol(legC, probe), 0.0)
+    frame = bd.Pos(0, 0, kw.get("axle_z", AXLE_Z_REF)) * build_frame()
+    sad = [s for l, s in _leaves(frame) if "saddle" in l.lower()]
+    v_sad = sum(max(_ivol(legC, s), 0.0) for s in sad if _bbox_hit(legC, s, 0.5))
+    d_sad = min(_dist(legC, s) for s in sad) if sad else float("nan")
+    print("  솔리드 실측: 다리C x '상면아래 프로브' 간섭 %.1f mm3 / 다리C x 새들리프"
+          "(%d) 간섭 %.1f mm3 최소거리 %.2f mm" % (v_probe, len(sad), v_sad, d_sad))
+    # 좌우 발판이 중심선에서 서로 겹치지 않는지(발 Y = frame3d.SADDLE["foot_y"] 추종)
+    y_in = abs(float(fc[1])) - BRACE_PAD["ly"] / 2.0
+    y_out = abs(float(fc[1])) + BRACE_PAD["ly"] / 2.0
+    print("  발판 Y 범위 |y| %.1f..%.1f (발 y=%.1f = frame3d.SADDLE['foot_y'], Y폭 "
+          "%.1f) -> 좌우 발판 중심선 간극 %.1f mm %s"
+          % (y_in, y_out, abs(float(fc[1])), BRACE_PAD["ly"], 2 * y_in,
+             "OK" if y_in > 0 else "[!] 좌우 겹침"))
+    print("     발판 X 범위 %.1f..%.1f (발 x=%.1f = SADDLE['x'])"
+          % (fc[0] - BRACE_PAD["lx"] / 2, fc[0] + BRACE_PAD["lx"] / 2, fc[0]))
+    cover = BRACE_PAD["ly"] - TOWER_SEC[1]
+    if cover < BRACE_PAD_COVER - 1e-6 or y_in <= 0:
+        print("     [!] 발판이 다리 발자국(%.0f)을 %.1fmm 밖에 못 덮는다 / 겹침여부 %s"
+              % (TOWER_SEC[1], cover, y_in <= 0))
+    # 발판 두께의 강도 정당화(지속 허용치): 다리C 축력이 발자국 밖으로 내미는 캔틸레버
+    N, _n, _L = leg_forces(side=side, saddle_top_z=saddle_top_z, **kw)
+    P = abs(float(N[2]))
+    ovh = max((BRACE_PAD["ly"] - TOWER_SEC[1]) / 2.0, 0.0)
+    M = (P / BRACE_PAD["ly"]) * ovh ** 2 / 2.0
+    Zp = BRACE_PAD["ly"] * BRACE_PAD["t"] ** 2 / 6.0
+    sig = M / Zp if Zp > 0 else 0.0
+    sf_t = PLA_BEND / sig if sig > 0 else float("inf")
+    sf_s = PLA_SUS_BEND / (sig * SUS_LOAD) if sig > 0 else float("inf")
+    print("  발판 굽힘 정당화: 다리C 축력 %.0fN(과도) 발자국 %.0f -> 발판 %.0f 돌출 "
+          "%.0fmm 등분포" % (P, TOWER_SEC[1], BRACE_PAD["ly"], ovh))
+    print("    M=%.0fN.mm Z=%.0fmm3 -> %.3fMPa | 과도 SF %.1f / 지속 SF %.1f -> 지배 "
+          "%s SF %.1f %s" % (M, Zp, sig, sf_t, sf_s, "과도" if sf_t <= sf_s else "지속",
+                             min(sf_t, sf_s),
+                             "" if min(sf_t, sf_s) >= SF_MIN else "[!] SF<2"))
+    print("    => 두께를 정한 것은 강도가 아니라 미터컷 기하다(강도는 %.0f배 여유)."
+          % min(sf_t, sf_s))
+    return dict(dip=dip, gap=gap, interf_probe=v_probe, interf_saddle=v_sad,
+                SF=min(sf_t, sf_s))
+
+
+def _sfs(x):
+    """SF 를 표에 넣을 문자열로(무한대 = 그 케이스에 하중이 없다)."""
+    return "  -   " if x == float("inf") else "%6.2f" % x
+
+
 def sizing_report():
     """전 PLA/TPU 재사이징의 공식-수치-SF 를 한 번에 출력. 반환: 실패 목록."""
     fails = []
     line = "=" * 78
     print(line)
-    print("  전륜 코너 전(全) PLA/TPU 재사이징 - 공식 / 수치 / SF   (결정 1 + 결정 2)")
+    print("  전륜 코너 전(全) PLA/TPU 이원(과도/지속) 재사이징 - 공식 / 수치 / SF")
     print(line)
-    print("  설계질량 %.0fkg x %.1fg / 4 = 코너 동하중 %.0f N   (종전 337kg -> 1653N)"
-          % (DESIGN_MASS_KG, DYN, corner_load()))
-    print("  PLA 허용: 굽힘/인장 %.1f  전단 %.1f  면압(정적) %.1f  면압(미끄럼) %.1f MPa"
+    print("  설계질량 %.0fkg. 과도 %.1fg -> 코너하중 %.0f N / 지속 %.1fg -> %.0f N"
+          % (DESIGN_MASS_KG, DYN, corner_load(dyn=DYN), DYN_SUS,
+             corner_load(dyn=DYN_SUS)))
+    print("  PLA 과도 허용: 굽힘 %.1f  전단 %.1f  면압 %.1f  미끄럼면압 %.1f MPa"
           % (PLA_BEND, PLA_SHEAR, PLA_COMP, PLA_BEAR_SLIDE))
+    print("  PLA 지속 허용: 굽힘 %.1f  전단 %.2f  면압 %.2f  미끄럼면압 %.2f MPa "
+          "(= 과도 x %.3f)" % (PLA_SUS_BEND, PLA_SUS_SHEAR, PLA_SUS_COMP,
+                             PLA_SUS_BEAR_SLIDE, SUS_RATIO))
     print("  PLA E = %.0f MPa (좌굴 지배 부재의 근거) / TPU 95A sig %.1fMPa @ eps %.2f"
           % (PLA_E, TPU_SIG, TPU_EPS))
-    print("  * 17.0MPa 는 '연속하중(크리프) 허용'이다. 2g 동하중에 그대로 걸었으므로")
-    print("    아래 SF 는 이중으로 보수적이다(정직한 천장: 실물 크리프 시험 없음).")
+    print("  [R1] 지속하중 5.0MPa 는 '수 시간 이상 걸리는 하중'의 문헌 허용치(항복의")
+    print("       ~1/4, 크리프 지배)다. 하중이 절반으로 주는 부재는 과도 SF 가 %.2f"
+          % SF_TR_FOR_SUS)
+    print("       미만이면 지속이 지배한다 -> derive_sections() 가 그 조건까지 풀어")
+    print("       단면을 정했다(아래 '지배케이스' 칸이 어느 쪽이 정했는지 보여준다).")
 
     rows, L = corner_sizing()
     print("-" * 78)
-    print("  %-26s%-26s%9s%9s%7s"
-          % ("부재", "공식", "수요", "허용", "SF"))
-    print("  %s" % ("(단위: 라벨에 [N] 표시가 없으면 MPa)"))
+    print("  %-22s%-22s%7s%7s%7s%7s"
+          % ("부재", "공식", "과도SF", "지속SF", "지배", "최종SF"))
+    print("  (수요/허용 단위: 라벨에 [N] 표시가 없으면 MPa. '-' = 그 케이스에 하중 없음)")
     print("-" * 78)
-    for name, case, formula, sig, allow in rows:
-        sf = allow / sig if sig > 0 else float("inf")
-        flag = "" if sf >= SF_MIN else "  [!]"
-        print("  %-26s%-26s%9.2f%9.1f%7.2f%s" % (name[:25], formula[:25], sig, allow,
-                                                 sf, flag))
-        print("      %s" % case)
-        if sf < SF_MIN:
-            fails.append("%s SF %.2f" % (name, sf))
-    print("  하중 케이스: 수직 %.0fN / 횡 %.0fN(mu %.2f) / 전후 %.0fN(%.2fg) / "
-          "볼조인트 합력 %.0fN" % (L["F_w"], L["F_y"], MU_TIRE, L["F_x"], LONG_G,
-                              L["F_res"]))
+    for r in rows:
+        flag = "" if r["sf"] >= SF_MIN else "  [!]"
+        print("  %-22s%-22s%s%s%7s%s%s"
+              % (r["name"][:21], r["formula"][:21], _sfs(r["sf_tr"]),
+                 _sfs(r["sf_sus"]), r["gov"], _sfs(r["sf"]), flag))
+        print("      과도 %s | 수요 %.2f/허용 %.2f -> 지속 수요 %.2f/허용 %.2f"
+              % (r["case_tr"], r["sig_tr"], r["allow_tr"], r["sig_sus"],
+                 r["allow_sus"]))
+        if r["sf"] < SF_MIN:
+            fails.append("%s 지배(%s) SF %.2f" % (r["name"], r["gov"], r["sf"]))
+    print("  과도 하중: 수직 %.0fN / 횡 %.0fN(mu %.2f) / 전후 %.0fN(%.2fg) / 합력 %.0fN"
+          % (L["F_w"], L["F_y"], MU_TIRE, L["F_x"], LONG_G, L["F_res"]))
+    print("  지속 하중: 수직 %.0fN / 횡 0N / 전후 0N / 합력 %.0fN  "
+          "(주차·착석·직진순항에 남는 것은 중량뿐)" % (L["F_w_sus"], L["F_res_sus"]))
     print("  타이로드 축력 %.0fN 은 subsystems3d.rack_mount_report() 단일 진실원천"
           % L["F_tie"])
     print("  (킹핀모멘트 66N.m 는 337kg 기준의 보수값 - 150kg 물리식 "
@@ -1238,6 +1806,21 @@ def sizing_report():
     print("  2g 응력 %.2f MPa (허용 %.1f) SF %.2f%s   정적 응력 %.2f MPa"
           % (sp["sig_2g"], TPU_SIG, sp["SF_stress"],
              "" if sp["SF_stress"] >= 1.0 else "  [!]", sp["sig_st"]))
+    # [R1] TPU 지속 검증 - PLA 의 5.0MPa 을 여기 쓰지 않는 이유를 수치와 함께 남긴다.
+    ok_tpu = sp["sig_st"] <= TPU_SUS_SIG and sp["eps_st"] <= TPU_SUS_EPS
+    print("  [지속] 정적 응력 %.2f <= TPU 지속허용 %.2f MPa (SF %.2f) / 정적 변형률 "
+          "%.1f%% <= %.0f%%  -> %s"
+          % (sp["sig_st"], TPU_SUS_SIG, TPU_SUS_SIG / sp["sig_st"],
+             100 * sp["eps_st"], 100 * TPU_SUS_EPS, "OK" if ok_tpu else "[!] 초과"))
+    print("       PLA 지속허용 5.0MPa 를 TPU 에 적용하지 않는다: TPU 95A 는 열가소성")
+    print("       엘라스토머로 지속압축의 지배 모드가 크리프 파단이 아니라 압축 세트")
+    print("       (영구변형)다. 문헌 관리기준은 지속 압축변형률 %.0f%% 이하 -> 같은"
+          % (100 * TPU_SUS_EPS))
+    print("       할선계수 E_sec %.1fMPa 로 응력 환산해 %.2fMPa 를 지속허용으로 쓴다."
+          % (TPU_ESEC, TPU_SUS_SIG))
+    if not ok_tpu:
+        fails.append("TPU 지속응력/변형률 초과 (%.2fMPa / %.1f%%)"
+                     % (sp["sig_st"], 100 * sp["eps_st"]))
     print("  k = E_sec A/H = %.1f x %.0f / %.0f = %.1f N/mm  ->  휠레이트 k MR^2 = %.2f N/mm"
           % (TPU_ESEC, sp["A"], sp["H"], sp["k"], sp["k_w"]))
     print("  정적 처짐 %.1fmm (eps %.1f%%) / 2g 처짐 %.1fmm (eps %.1f%%) "
@@ -1267,13 +1850,22 @@ def sizing_report():
           % (100 * P["grade"], pb["ang_deg"], pb["F_slope"], pb["T_hold"]))
     print("  캡스턴: T1/T2 = exp(mu.theta) = exp(%.2fx%.3f) = %.2f -> 인장단 T1 %.0f N"
           % (TPU_MU_BAND, math.radians(P["wrap_deg"]), pb["ratio"], pb["T1"]))
-    for nm, sig, allow, sf in (("밴드 인장", pb["sig_band"], PLA_BEND, pb["SF_band"]),
-                               ("드럼 원통 전단", pb["tau_drum"], PLA_SHEAR, pb["SF_drum"]),
-                               ("드럼 웹 전단", pb["tau_web"], PLA_SHEAR, pb["SF_web"])):
-        print("    %-16s %6.2f MPa / 허용 %.1f -> SF %6.2f%s"
-              % (nm, sig, allow, sf, "" if sf >= SF_MIN else "  [!]"))
-        if sf < SF_MIN:
-            fails.append("주차브레이크 %s SF %.2f" % (nm, sf))
+    print("  [R1] 경사면 유지는 수 시간 지속된다 -> 하중은 두 케이스가 같고 허용치만")
+    print("       다르다. 따라서 지속 허용치가 **항상** 지배한다(2g 를 곱하지 않는다).")
+    print("    %-14s%10s%10s%9s%9s%7s" % ("항목", "수요MPa", "과도허용", "과도SF",
+                                          "지속허용", "지속SF"))
+    for nm, sig, a_t, a_s, sf_t, sf_s in (
+            ("밴드 인장", pb["sig_band"], PLA_BEND, PLA_SUS_BEND,
+             pb["SF_band"], pb["SF_band_sus"]),
+            ("드럼 원통 전단", pb["tau_drum"], PLA_SHEAR, PLA_SUS_SHEAR,
+             pb["SF_drum"], pb["SF_drum_sus"]),
+            ("드럼 웹 전단", pb["tau_web"], PLA_SHEAR, PLA_SUS_SHEAR,
+             pb["SF_web"], pb["SF_web_sus"])):
+        print("    %-14s%10.2f%10.2f%9.2f%9.2f%7.2f%s"
+              % (nm, sig, a_t, sf_t, a_s, sf_s,
+                 "" if sf_s >= SF_MIN else "  [!] 지배(지속) SF<2"))
+        if sf_s < SF_MIN:
+            fails.append("주차브레이크 %s 지속 SF %.2f" % (nm, sf_s))
     print("    라이닝 평균 면압 %.3f MPa (정지 유지 전용 -> 소산에너지 0, Tg 무관)"
           % pb["p_lining"])
 
@@ -1321,26 +1913,43 @@ if __name__ == "__main__":
     print(f"[하중] 코너 동하중 {r['F_w']:.0f}N ({DESIGN_MASS_KG:.0f}kg x{DYN:.0f}g /4) . "
           f"모션비 MR={r['MR']:.3f} (레버 {r['lever']:.3f} x cos {r['cos']:.3f}) "
           f"-> 스프링축 {r['F_s']:.0f}N")
-    print(f"[다리 단면] PLA 항복 {PLA_BEND:.1f}MPa  E {PLA_E:.0f}MPa")
+    print(f"[다리 단면] 과도 허용 {PLA_BEND:.1f} / 지속 허용 {PLA_SUS_BEND:.1f} MPa, "
+          f"E {PLA_E:.0f}MPa. 스트럿은 정지시에도 중량을 떠받친다 -> 전 부재 지속하중.")
     for lg in r["legs"]:
         kind = "인장" if lg["N"] > 0 else "압축"
-        sb = "-" if lg["SF_buckle"] == float("inf") else f"{lg['SF_buckle']:.0f}"
+        sb = "-" if lg["SF_buckle"] == float("inf") else \
+            f"{lg['SF_buckle']:.0f}/{lg['SF_buckle_sus']:.0f}"
         w, h, t = lg["sec"]
-        print(f"  다리{lg['name']}: {w:.0f}x{h:.0f}x{t:.0f} A={lg['A']:.0f}mm2 "
+        print(f"  다리{lg['name']}: {w:.0f}x{h:.0f}x{t:.1f} A={lg['A']:.0f}mm2 "
               f"축력 {lg['N']:+7.0f}N({kind}) L {lg['L']:5.1f}mm "
-              f"응력 {lg['sigma']:5.2f}MPa SF {lg['SF_yield']:5.2f} 좌굴SF {sb}")
-        if lg["SF_yield"] < SF_MIN:
-            fails.append(f"타워 다리{lg['name']} SF {lg['SF_yield']:.2f}")
-    print(f"  상단판재 {n['plate_w']:.0f}x{n['plate_t']:.0f}t (관통구 Ø32 제외 순폭 "
-          f"{r['plate_w_net']:.0f}): 절점오프셋 {n['node_off']:.0f}mm "
-          f"국부굽힘 {r['plate_sigma']:.2f}MPa SF {r['plate_SF']:.2f}")
+              f"응력 {lg['sigma']:5.2f}MPa 과도SF {lg['SF_yield']:5.2f} "
+              f"지속SF {lg['SF_sus']:5.2f} -> 지배 {lg['gov']} {lg['SF']:5.2f} "
+              f"좌굴SF(과도/지속) {sb}")
+        if lg["SF"] < SF_MIN:
+            fails.append(f"타워 다리{lg['name']} 지배({lg['gov']}) SF {lg['SF']:.2f}")
+    print(f"  상단판재 {n['plate_w']:.0f}x{n['plate_t']:.0f}t (관통구 Ø{PLATE_HOLE_D:.0f} "
+          f"제외 순폭 {r['plate_w_net']:.0f}): 절점오프셋 {n['node_off']:.0f}mm "
+          f"국부굽힘 {r['plate_sigma']:.2f}MPa 과도SF {r['plate_SF_tr']:.2f} "
+          f"지속SF {r['plate_SF_sus']:.2f} -> 지배 {r['plate_gov']} {r['plate_SF']:.2f}")
     if r["plate_SF"] < SF_MIN:
-        fails.append(f"타워 판재 SF {r['plate_SF']:.2f}")
+        fails.append(f"타워 판재 지배({r['plate_gov']}) SF {r['plate_SF']:.2f}")
+    yt = ytie_report(side=+1)
+    yt_sf = min(yt["SF_tr"], yt["SF_sus"], yt["SF_buckle_tr"], yt["SF_buckle_sus"])
+    print(f"  Y타이 바 {YTIE['w']:.0f}x{YTIE['t']:.0f} (스팬 {yt['span']:.0f}mm): "
+          f"축력 {yt['F_span']:.0f}N(과도) 잔차 {yt['F_res']:.0f}N -> 응력 "
+          f"{yt['sigma']:.2f}MPa 과도SF {yt['SF_tr']:.1f} 지속SF {yt['SF_sus']:.1f} / "
+          f"좌굴 Pcr {yt['Pcr']:.0f}N SF {yt['SF_buckle_tr']:.1f}/"
+          f"{yt['SF_buckle_sus']:.1f} -> 최저 {yt_sf:.1f} (단면 불변 근거)")
+    if yt_sf < SF_MIN:
+        fails.append(f"Y타이 SF {yt_sf:.2f}")
     sg = strap_geom()
     print(f"  조인트 수요(joints.py J1/J2가 상세): 다리B 인장 "
           f"{max(l['N'] for l in r['legs']):.0f}N -> U스트랩 하면 면베어링 "
           f"{sg['brg_w']:.0f}x{sg['strap_w']:.0f}mm2 + 하면슬롯 전단 키(X), "
           f"Y분력은 Y타이 -> 페데스탈 -> 척추 하면슬롯 전단 키")
+    print(f"  [주의·팔로업] joints.py 는 아직 PLA_BEND(17.0) 단일 허용치로 J1/J2 용량을"
+          f" 계산한다. 이 파일 소유가 아니라 손대지 않았다 - 지속하중 부재이므로 그쪽"
+          f" SF 가 {SF_TR_FOR_SUS:.2f} 미만이면 재사이징이 필요하다.")
 
     # --- 조향 링크 폐합(이중모델링 제거 검증) ---
     from ev.subsystems3d import steering_rack, rack_layout
@@ -1351,7 +1960,8 @@ if __name__ == "__main__":
     print(f"  조향암 {STEER_GEOM['arm_len']:.0f}mm, 인보드각 {h['arm_deg']:.2f}deg "
           f"(100%애커만 기하각 {h['ack_deg']:.2f} {STEER_GEOM['arm_detune_deg']:+.1f} 디튠), "
           f"타이로드 {h['tie_len']:.1f}mm")
-    off = bd.Pos(1050.0 + STEER_GEOM["rack_dx"], 0, 225.0 + STEER_GEOM["rack_dz"])
+    off = bd.Pos(X_AXLE_REF + STEER_GEOM["rack_dx"], 0,
+                 AXLE_Z_REF + STEER_GEOM["rack_dz"])
     ctr = None
     for ch in steering_rack().children:            # Compound 자식은 로컬좌표 -> 직접 이동
         if ch.label == "METAL_rod_end_R":
@@ -1389,12 +1999,67 @@ if __name__ == "__main__":
     # --- J1/J2 조인트 폐합: 신설 U스트랩/Y타이 실측 검증 ---
     fails += strap_closure_report()
 
+    # --- [R1] 간섭 수정 (a)(b) 수치 게이트 ---
+    print("-" * 78)
+    ca = lca_cross_clearance_report()
+    if ca["gap"] < LCA_CROSS_CLEAR - 1e-6:
+        fails.append("하암-크로스 여유 %.2fmm < %.1f" % (ca["gap"], LCA_CROSS_CLEAR))
+    if ca["interf"] > 1.0:
+        fails.append("하암 x 크로스멤버 간섭 %.0f mm3" % ca["interf"])
+    if ca["eye_overlap"] <= 1.0:
+        fails.append("스트럿 아이-하암 결합 소실")
+    print("-" * 78)
+    cb = brace_saddle_clearance_report()
+    if cb["gap"] < BRACE_CLEAR - 1e-6:
+        fails.append("다리C-새들 여유 %.2fmm < %.1f" % (cb["gap"], BRACE_CLEAR))
+    if max(cb["interf_probe"], cb["interf_saddle"]) > 1.0:
+        fails.append("다리C x 새들 간섭 %.0f mm3"
+                     % max(cb["interf_probe"], cb["interf_saddle"]))
+    if cb["SF"] < SF_MIN:
+        fails.append("브레이스 발판 SF %.2f" % cb["SF"])
+
+    # --- [R1] 유도 단면 요약 (구단면 -> 신단면) ---
+    print("-" * 78)
+    print("  [R1] 이원 허용치 재사이징 - 유도된 단면 (고정점 %d회 수렴)" % _D["iters"])
+    print("-" * 78)
+    print("  %-22s%12s%12s%s" % ("부재", "구(17MPa)", "신(이원)", "  지배/근거"))
+    for nm, old, new, why in (
+            ("하암 LCA 판 t", "28", "%.0f" % LCA_T, "지속 굽힘"),
+            ("하암 피벗 Z 오프셋", "-52", "%.0f" % LCA_PIVOT_DZ, "크로스 하면 간섭(a)"),
+            ("상암 UCA 판 t", "26", "%.0f" % UCA_T, "지속 굽힘(관통구 순단면)"),
+            ("스핀들 Ø", "42", "%.0f" % (2 * SPINDLE_R), "지속 굽힘"),
+            ("업라이트 wxh", "64x58", "%.0fx%.0f" % UPRIGHT_SEC, "불변(지속 SF 여유)"),
+            ("타워 다리A 중실", "26x26", "%.0fx%.0f" % (LEGA_SEC[0], LEGA_SEC[1]),
+             "지속 편심결합응력"),
+            ("타워 다리B/C 각관 t", "28x28x7", "%.0fx%.0fx%.1f" % tuple(TOWER_SEC),
+             "지속 축응력(다리B)"),
+            ("타워 상판 t", "24", "%.0f" % TOWER_PLATE[2], "지속 국부굽힘"),
+            ("발판 pad_t", "10", "%.0f" % FOOT_STRAP["pad_t"], "지속 발판 캔틸레버"),
+            ("브레이스 발판 t", "8", "%.0f" % BRACE_PAD["t"], "미터컷 딥 간섭(b)"),
+            ("주차밴드 t x w", "4x20", "%.1fx%.0f" % (PARK["band_t"], PARK["band_w"]),
+             "지속 인장(주차=지속하중)"),
+            ("타이로드 Ø/조향암", "16 / 44x26", "16 / 44x26", "불변(조향=과도 전용)"),
+            ("Y타이 t", "16", "%.0f" % YTIE["t"], "불변(수치 검증 위 참조)"),
+            ("U스트랩 bot_t/fl_t", "20 / 6", "%.0f / %.0f" % (FOOT_STRAP["bot_t"],
+                                                             FOOT_STRAP["fl_t"]),
+             "불변(용량식은 joints.py 소유)")):
+        print("  %-22s%12s%12s  %s" % (nm, old, new, why))
+    print("  [읽는 법] '구' 열은 17MPa 단일허용 시절 값이다. 타워 다리 단면이 오히려")
+    print("  작아진 것은 허용치가 느슨해져서가 아니라, 간섭(b) 수정으로 브레이스 발이")
+    print("  올라가고(frame3d 의 새들 x/foot_y/t 변경까지 추종) 트러스 기하가 바뀌어")
+    print("  다리 축력 자체가 줄었기 때문이다 - 위 '쇼크타워' 절의 축력이 근거다.")
+    print("  모든 값은 매 실행 derive_sections() 가 다시 푼다(frame3d 가 새들을 또")
+    print("  바꾸면 자동 추종).")
+
     # --- 질량 ---
     tot, agg = corner_mass(+1)
     print("-" * 78)
     print("  코너 1개 실물질량 %.2f kg (전축 2코너 %.2f kg)  ["
           % (tot, 2 * tot) + " ".join("%s %.2f" % (k, v) for k, v in sorted(agg.items()))
           + " ]")
+    print("  이원 허용치 재사이징 전(17MPa 단일) 3.28 kg/코너 = 6.56 kg -> 델타 "
+          "%+.2f kg (%+.0f%%)  <- 단면이 커진 만큼 정직하게 늘었다"
+          % (2 * tot - 6.56, 100 * (2 * tot / 6.56 - 1)))
     print("  종전(강재 코너) 31.62 kg/코너 = 63.25 kg -> 델타 %+.2f kg (%.0f%% 감소)"
           % (2 * tot - 63.25, 100 * (1 - 2 * tot / 63.25)))
     render(front_corner(+1), "car/outputs/suspension_render.png", az=52, el=18,

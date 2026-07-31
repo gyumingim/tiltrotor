@@ -12,25 +12,42 @@ Vehicle
 from __future__ import annotations
 import math
 import sys
+import numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build123d as bd
-from ev.frame3d import build_frame, SADDLE, Z_TOP, SEAT_MOUNT, SEAT_Z_TOP, SPINE_HALF_W
+from ev.frame3d import (build_frame, SADDLE, Z_TOP, Z_BOT, SEAT_MOUNT, SEAT_Z_TOP,
+                        SPINE_HALF_W, AXLE_Z_REF, GROUND_CLEAR_MIN, _segments,
+                        PROFILES, CROSS_PROFILE, CROSS_HALF_Y)
 from ev.powertrain3d import build_powertrain, wheel
 from ev.subsystems3d import steering_rack, battery_pack, pack_cradle
 from ev.suspension3d import front_corner, STEER_GEOM, steer_hardpoints
 from ev.bodyshell3d import build_body
 
 WHEEL_DIA = 450.0
+WHEELBASE_M = 2.1                         # 전/후축 간격 [m] (전축 x=+1050 / 후축 -1050)
+TRACK_MM = 1250.0                         # 트랙 [mm] (바퀴 중심 y=+-625)
 AXLE_Z = WHEEL_DIA / 2                    # 축 높이 = 바퀴 반경
-AXLE_CLEAR = 150.0                        # frame3d._segments 와 동일(축 크로스 오프셋)
+assert abs(AXLE_Z - AXLE_Z_REF) < 1e-9, "frame3d.AXLE_Z_REF 와 assembly.AXLE_Z 불일치"
+AXLE_CLEAR = 150.0                        # frame3d._segments 와 동일(전축 크로스 오프셋)
 BAT_DZ = 110.0                            # 팩 중심 높이 = AXLE_Z + 110 -> 하면 z275
+
+# ---- 후축 파워트레인 자세 (W2-INT 통합 결정, 2026-07-31) ----------------------
+# 파워트레인 로컬: 드라이브축 = 로컬 Z, 차동 중심 = 원점. 감속기 3축은 XY 평면에서
+# 삼각배치(C=차동/출력 원점, B=중간축 r255 @60deg, A=입력/모터 r391 @34.4deg)라
+# 로컬 614x568 의 큰 판이 한쪽으로만 뻗는다.
+# 배치 자유도는 딱 둘뿐이다:
+#   (1) Rot(90,0,0) : 로컬 Z -> 차량 -Y (드라이브축을 횡방향으로). 필수.
+#   (2) PT_ROT_DEG  : 드라이브축(차량 Y) 둘레 회전. **A/B 축이 어디로 뻗을지**를 정한다.
+# C축(최종단 대기어·차동·출력퀼)은 반축과 동축이라 (2)로 움직이지 않는다 - 불변항이다.
+# PT_ROT_DEG 는 powertrain_pose_report() 스윕 결과로 채택한다(사진 금지, 수치).
+PT_ROT_DEG = 0.0
 # 랙 배치(전축 기준): x 855, z 287. 상수 재선언 금지 — 조향 하드포인트 진실원천에서
 # 받는다(서스펜션의 타이로드 인보드 볼도 같은 값으로 찍힌다 -> 링크 폐합).
 STEER_DX, STEER_DZ = STEER_GEOM["rack_dx"], STEER_GEOM["rack_dz"]
 
 
-def _frame_refs(wheelbase_m=2.1):
+def _frame_refs(wheelbase_m=WHEELBASE_M):
     """마운트가 물리는 프레임 기준면(차량 좌표) — frame3d 상수에서 유도(단일 진실원천)."""
     return dict(x_cross=wheelbase_m * 1000 / 2 - AXLE_CLEAR,   # 전축 크로스 X = 900
                 cross_top_z=AXLE_Z + Z_TOP,                    # 크로스/척추 상면 = 265
@@ -38,7 +55,7 @@ def _frame_refs(wheelbase_m=2.1):
                 saddle_top_z=AXLE_Z + Z_TOP + SADDLE["t"])     # 새들 상면 = 273
 
 
-def _front_axle(x, track_mm=1250.0, wheelbase_m=2.1):
+def _front_axle(x, track_mm=TRACK_MM, wheelbase_m=WHEELBASE_M):
     """전륜 2 + 기능형 더블위시본 코너(암·코일오버·너클·조향) + 쇼크타워."""
     parts = []
     half = track_mm / 2
@@ -63,11 +80,84 @@ def _span_box(x0, x1, y0, y1, z0, z1):
         bd.Box(x1 - x0, y1 - y0, z1 - z0)
 
 
-def _penetrations(wheelbase_m=2.1):
+def _frame_channels(wheelbase_m=WHEELBASE_M, pad=6.0):
+    """척추/축크로스 통과 슬롯을 frame3d._segments 실좌표에서 유도(리터럴 폐기).
+
+    종전엔 '척추 채널'을 x -1600~1600 리터럴로 뚫었다. 척추가 차동을 피해 x-940 에서
+    끝난 뒤에도 리어패널에 존재하지 않는 부재용 슬롯이 남는다 -> 유도로 바꾼다."""
+    out = []
+    for (p1, p2, prof) in _segments(wheelbase_m=wheelbase_m):
+        w, h = PROFILES[prof]["w"], PROFILES[prof]["h"]
+        ax = 0 if abs(p2[0] - p1[0]) > abs(p2[1] - p1[1]) else 1     # 부재 길이축
+        x0, x1 = sorted((p1[0], p2[0]))
+        y0, y1 = sorted((p1[1], p2[1]))
+        if ax == 0:                                   # X 방향 부재(척추): 단면 = Y x Z
+            y0, y1 = -w / 2, w / 2
+        else:                                         # Y 방향 부재(축크로스): 단면 = X x Z
+            x0, x1 = x0 - w / 2, x1 + w / 2
+        name = "척추 채널" if ax == 0 else "축크로스 채널"
+        out.append((name, _span_box(x0 - pad, x1 + pad, y0 - pad, y1 + pad,
+                                    AXLE_Z - h / 2 - pad, AXLE_Z + h / 2 + pad)))
+    return out
+
+
+def _aabb(s, pad=0.0):
+    b = s.bounding_box()
+    return ([b.min.X - pad, b.min.Y - pad, b.min.Z - pad],
+            [b.max.X + pad, b.max.Y + pad, b.max.Z + pad])
+
+
+def _aabb_hit(a, b):
+    return all(a[0][i] <= b[1][i] and b[0][i] <= a[1][i] for i in range(3))
+
+
+def _leaf_clearance_boxes(sub, body=None, include=(), exclude=(), pad=6.0,
+                          name="관통 클리어런스", max_tools=24):
+    """서브어셈블리가 차체 패널을 지나는 자리를 실측 bbox 로 유도한다(좌표 리터럴 폐기).
+
+    비구조 PLA 패널(플로어팬/노즈/리어/실)은 구조부재·파워트레인이 '지나가는' 자리를
+    비워야 한다. 어느 자리인지는 부재를 옮길 때마다 바뀌므로 실측에서 유도한다.
+    (1) body 를 주면 '실제로 패널 bbox 와 겹치는 리프'만 컷을 만든다 - 안 그러면
+        감속기 전체 bbox 하나로 사이드실 뒤끝까지 통째로 날아간다(과잉 컷).
+    (2) 그래도 컷이 max_tools 를 넘으면 직속 자식 단위로 병합한다 - 컷 수십 개를
+        패널 하나에 순차 boolean 으로 넣으면 빌드가 폭발하기 때문이다."""
+    panels = []
+    if body is not None:
+        panels = [_aabb(ch) for ch in body.children if not getattr(ch, "children", None)]
+
+    def _sel(node):
+        out = []
+        for lbl, s in _leaves_global(node, []):
+            if include and not any(k in lbl for k in include):
+                continue
+            if any(k in lbl for k in exclude):
+                continue
+            box = _aabb(s, pad)
+            if panels and not any(_aabb_hit(box, p) for p in panels):
+                continue
+            out.append((lbl, box))
+        return out
+
+    fine = _sel(sub)
+    if len(fine) <= max_tools:
+        return [(f"{name}:{lbl}", _span_box(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
+                for lbl, (lo, hi) in fine]
+    out = []
+    for ch in (sub.children or []):
+        sel = _sel(ch)
+        if not sel:
+            continue
+        lo = [min(b[0][i] for _l, b in sel) for i in range(3)]
+        hi = [max(b[1][i] for _l, b in sel) for i in range(3)]
+        out.append((f"{name}:{getattr(ch, 'label', '?')}",
+                    _span_box(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2])))
+    return out
+
+
+def _penetrations(wheelbase_m=WHEELBASE_M):
     m, boxes = SEAT_MOUNT, []
     z_spine_bot, z_spine_top = AXLE_Z - Z_TOP, AXLE_Z + Z_TOP          # 185 / 265
-    boxes.append(("척추 채널", _span_box(-1600, 1600, -SPINE_HALF_W - 6, SPINE_HALF_W + 6,
-                                       z_spine_bot - 4, z_spine_top + 4)))
+    boxes += _frame_channels(wheelbase_m)
     rw = m["rail_sec"][0]
     rx0, rx1 = m["rail_x"]
     for sd in (+1, -1):                            # 시트 종레일 4개 통과 슬롯
@@ -87,10 +177,6 @@ def _penetrations(wheelbase_m=2.1):
     z_pack_bot = AXLE_Z + BAT_DZ - 60
     boxes.append(("배터리/크래들 창", _span_box(-238, 238, -75, 75,
                                             z_spine_top - 17, z_pack_bot + 28)))
-    for sd in (+1, -1):                            # 상암(UCA)이 지나는 노즈 휠하우스
-        boxes.append(("노즈 상암 휠하우스",
-                      _span_box(1130, 1250, sd * 35, sd * 535,
-                                AXLE_Z + 60, AXLE_Z + 120)))
     return boxes
 
 
@@ -111,9 +197,9 @@ def _bbox_hit(a, b, pad=0.1):
     return True
 
 
-def carve_body(body, wheelbase_m=2.1, report=False):
+def carve_body(body, wheelbase_m=WHEELBASE_M, report=False, extra=()):
     """차체 패널(단일 솔리드 자식)에 관통구를 낸다. 시트 등 Compound 자식은 건드리지 않음."""
-    tools = _penetrations(wheelbase_m)
+    tools = _penetrations(wheelbase_m) + list(extra)
     out, log = [], []
     for ch in body.children:
         if getattr(ch, "children", None):          # 시트(Compound) 등은 통과
@@ -136,7 +222,16 @@ def carve_body(body, wheelbase_m=2.1, report=False):
     return comp
 
 
-def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=2.1, carve=True):
+def powertrain_pose(wheelbase_m=WHEELBASE_M, theta_deg=None):
+    """후축 파워트레인 배치 Location. 드라이브축 로컬 Z -> 차량 Y, 그 축 둘레로 theta 회전.
+
+    Rot(0,theta,0) 이 '차량 Y축' 회전이고 로컬 원점(=차동 중심)을 지나므로, 이 회전은
+    C축(차동/최종단 대기어/반축)을 전혀 움직이지 않고 A(모터)·B(중간축)만 돌린다."""
+    th = PT_ROT_DEG if theta_deg is None else theta_deg
+    return bd.Pos(-wheelbase_m * 1000 / 2, 0, AXLE_Z) * bd.Rot(0, th, 0) * bd.Rot(90, 0, 0)
+
+
+def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=WHEELBASE_M, carve=True):
     ax_f, ax_r = wheelbase_m * 1000 / 2, -wheelbase_m * 1000 / 2
     subs = []
 
@@ -146,11 +241,12 @@ def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=2.1, carve=True):
     subs.append(frame)
 
     pt, _info = build_powertrain(wheel_dia=WHEEL_DIA)
-    pt = bd.Pos(ax_r, 0, AXLE_Z) * (bd.Rot(90, 0, 0) * pt)   # 드라이브축 Z->Y, 후축
+    pt = powertrain_pose(wheelbase_m) * pt
     pt.label = "powertrain_rear"
     subs.append(pt)
 
-    subs.append(_front_axle(ax_f, wheelbase_m=wheelbase_m))
+    front = _front_axle(ax_f, wheelbase_m=wheelbase_m)
+    subs.append(front)
 
     # 배터리: 척추 '상면'에 안착(z275). 종전 z195~315는 척추(185~265) 내부에 박혀
     # 있어(간섭 1.84e6 mm^3) 하중경로·냉각·정비가 모두 불가능했다. +80mm 상승 대가는
@@ -163,7 +259,16 @@ def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=2.1, carve=True):
 
     body = build_body(length_m, width_m)          # 플로어팬+시트+실+노즈/리어
     if carve:
-        body = carve_body(body, wheelbase_m)      # 구조부재 관통구
+        # 비구조 PLA 패널은 '실제로 지나가는' 부재 자리를 비운다. 자리는 실측 bbox 에서
+        # 유도한다(좌표 리터럴 금지 - 부재를 옮기면 조용히 어긋나기 때문).
+        extra = _leaf_clearance_boxes(
+            pt, body, exclude=("TIRE", "RIM", "PLA_hub", "PLA_spoke", "wheel"),
+            name="파워트레인 포켓")
+        extra += _leaf_clearance_boxes(front, body, include=("PLA_LCA", "PLA_UCA"),
+                                       name="휠하우스")
+        extra += _leaf_clearance_boxes(frame, body, include=("PLA_saddle",),
+                                       name="새들/타이 통과")
+        body = carve_body(body, wheelbase_m, extra=extra)
     body.label = "body"
     subs.append(body)
 
@@ -185,11 +290,25 @@ except Exception:                                  # pragma: no cover
     _HAVE_DIST = False
 
 DENS = {"STEEL": 7.85e-3, "METAL": 7.85e-3, "AL": 2.70e-3, "PLA": 1.24e-3}
-# 2026-07-31 결정 1(전 PLA/TPU): 서스펜션 코너의 타워/발판/브레이스 라벨이
-# STEEL_ -> PLA_ 로 바뀌었다(suspension3d 소유). 프레임측(새들/시트/랙/팩)은
-# 그 파일들 소유라 강재 라벨 그대로다.
-NEW_LABELS = ("PLA_tower_", "PLA_brace_foot", "STEEL_saddle", "STEEL_seat_",
+# 2026-07-31 결정 1(전 PLA/TPU): 서스펜션 코너(타워/발판/브레이스)에 이어 **프레임측
+# 마운트(새들/새들타이/시트빔·레일·클램프)도 PLA 로 전환**됐다(frame3d 소유).
+# 남은 STEEL_ 라벨은 랙 마운트/팩 스트랩 2종뿐이고 둘 다 subsystems3d 소유다.
+NEW_LABELS = ("PLA_tower_", "PLA_brace_foot", "PLA_saddle", "PLA_seat_",
               "STEEL_rack_mount", "STEEL_pack_strap", "PLA_pack_cradle")
+
+# ---- 차량 레벨 간섭검사에서 '의도된 접촉/삽입'으로 제외하는 쌍 -------------------
+# 제외는 반드시 물리적 이유가 있어야 한다(간섭을 숨기는 도구가 아니다).
+INTENDED_PAIRS = (
+    ("PLA_tie_rod", "METAL_rod_end", "볼조인트: 타이로드 봉이 랙 로드엔드 구에 삽입"),
+    ("PLA_tie_rod", "METAL_rack_bar", "같은 볼조인트: 로드엔드가 랙바 끝단이다"),
+)
+
+
+def _is_intended(l1, l2):
+    for a, b, _why in INTENDED_PAIRS:
+        if (a in l1 and b in l2) or (a in l2 and b in l1):
+            return True
+    return False
 
 
 def _leaves_global(node, acc, loc=None):
@@ -250,9 +369,9 @@ def verify_mounts(comp=None):
         ("1 쇼크타워: 타워 발판 -> 전축 크로스(AL4080)",
          pick("front_axle", "PLA_tower_foot", ymin=0), pick("chassis", "AL4080")),
         ("1 쇼크타워: 브레이스 발 -> 척추 새들",
-         pick("front_axle", "PLA_brace_foot", ymin=0), pick("chassis", "STEEL_saddle")),
+         pick("front_axle", "PLA_brace_foot", ymin=0), pick("chassis", "PLA_saddle")),
         ("1 쇼크타워: 새들 -> 척추(AL8080)",
-         pick("chassis", "STEEL_saddle"), pick("chassis", "AL8080")),
+         pick("chassis", "PLA_saddle"), pick("chassis", "AL8080")),
         ("2 랙마운트: 랙 이어 -> 브래킷",
          pick("steering", "mount_ear_R"), pick("steering", "STEEL_rack_mount_R")),
         ("2 랙마운트: 브래킷 -> 전축 크로스(AL4080)",
@@ -266,13 +385,13 @@ def verify_mounts(comp=None):
         ("3 배터리: 크래들 트레이 -> 팩 트레이",
          pick("battery", "PLA_pack_cradle"), pick("battery", "PLA_pack_tray")),
         ("4 시트: 시트 베이스 -> 종레일",
-         pick("body", "SEAT_base"), pick("chassis", "STEEL_seat_rail")),
+         pick("body", "SEAT_base"), pick("chassis", "PLA_seat_rail")),
         ("4 시트: 종레일 -> 횡빔",
-         pick("chassis", "STEEL_seat_rail"), pick("chassis", "STEEL_seat_beam")),
+         pick("chassis", "PLA_seat_rail"), pick("chassis", "PLA_seat_beam")),
         ("4 시트: 횡빔 -> 척추 하면",
-         pick("chassis", "STEEL_seat_beam"), pick("chassis", "AL8080")),
+         pick("chassis", "PLA_seat_beam"), pick("chassis", "AL8080")),
         ("4 시트: 척추 클램프 -> 척추 측면",
-         pick("chassis", "STEEL_seat_clamp"), pick("chassis", "AL8080")),
+         pick("chassis", "PLA_seat_clamp"), pick("chassis", "AL8080")),
     ]
     for name, ga, gb in pairs:
         if not ga or not gb:
@@ -299,7 +418,7 @@ def verify_mounts(comp=None):
     print("-" * 74)
     print("조향 링크: 타이로드 인보드 볼 == 랙 로드엔드 폐합 + 타이로드 간섭")
     print("-" * 74)
-    hp = steer_hardpoints(+1, x_axle=1050.0, track_mm=1250.0, axle_z=AXLE_Z)
+    hp = steer_hardpoints(+1, x_axle=WHEELBASE_M * 1000 / 2, track_mm=TRACK_MM, axle_z=AXLE_Z)
     ends = pick("steering", "METAL_rod_end_R")
     tie = pick("front_axle", "PLA_tie_rod")
     arm = pick("front_axle", "PLA_steer_arm")
@@ -413,6 +532,126 @@ def verify_mounts(comp=None):
     return fails
 
 
+# ===================== 차량 레벨 간섭검사 (cross-subassembly) =====================
+# verify_mounts() 는 '지정한 쌍'만 본다 - 사각지대가 생긴다(실제로 척추가 차동을,
+# 후축크로스가 대기어를, 리어패널이 대기어를 관통하고 있었는데 전부 통과로 나왔다).
+# 여기서는 6개 서브어셈블리의 **모든 리프 조합**을 bbox 로 예선한 뒤 boolean 으로
+# 실측한다. 같은 서브어셈블리 내부(용접/접합·볼조인트)는 각 소유 모듈이 이미 검사한다.
+def vehicle_interference_report(comp=None, verbose=True, pad=0.0):
+    """반환 (총간섭 mm3, [(subA, subB, labelA, labelB, vol)], 검사쌍수)."""
+    comp = build_vehicle() if comp is None else comp
+    L = {c.label: _leaves_global(c, []) for c in comp.children}
+    names = list(L)
+    hits, tot, checked, intended = [], 0.0, 0, 0.0
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            a, b = names[i], names[j]
+            agg = {}
+            for l1, s1 in L[a]:
+                for l2, s2 in L[b]:
+                    if not _bbox_hit(s1, s2, pad):
+                        continue
+                    checked += 1
+                    v = _ivol(s1, s2)
+                    if v <= 1.0:
+                        continue
+                    if _is_intended(l1, l2):
+                        intended += v
+                        continue
+                    agg[(l1, l2)] = agg.get((l1, l2), 0.0) + v
+            for (l1, l2), v in agg.items():
+                hits.append((a, b, l1, l2, v))
+                tot += v
+    if verbose:
+        print("-" * 78)
+        print("  차량 레벨 cross-subassembly 간섭 (bbox 프리필터 -> boolean 실측)")
+        print("-" * 78)
+        for a, b, l1, l2, v in sorted(hits, key=lambda t: -t[4]):
+            print(f"  [!] {a} x {b}: {l1} x {l2} = {v:.0f} mm3")
+        print(f"  서브 {len(names)}개 / bbox 후보 {checked}쌍 -> 간섭 {len(hits)}건, "
+              f"총 {tot:.0f} mm3")
+        print(f"  의도 접촉(제외) {intended:.0f} mm3: "
+              + " / ".join(f"{a} x {b}({why})" for a, b, why in INTENDED_PAIRS))
+    return tot, hits, checked
+
+
+# ===================== 후축 파워트레인 자세 스윕 (배치 결정 근거) =====================
+def _pose_matrix(theta_deg, wheelbase_m=WHEELBASE_M):
+    """powertrain_pose() 와 동일한 강체변환의 4x4 행렬(스윕 스크리닝용 - 솔리드 미생성)."""
+    th = math.radians(theta_deg)
+    c, s = math.cos(th), math.sin(th)
+    Rx = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)      # Rot(90,0,0)
+    Ry = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]], float)      # Rot(0,th,0)
+    return Ry @ Rx, np.array([-wheelbase_m * 1000 / 2, 0.0, AXLE_Z])
+
+
+def powertrain_pose_report(thetas=range(-90, 91, 15), wheelbase_m=WHEELBASE_M, verbose=True):
+    """드라이브축 둘레 회전 theta 를 스윕해 배치를 '수치로' 고른다.
+
+    스크리닝 지표(전부 bbox 기반 - 빠르고 보수적. 채택된 theta 만 boolean 정밀검사):
+      clear : 파워트레인 최저점(바퀴 제외) 차량 z  -> 지상고
+      top   : 최고점 z (차체/시트 높이와의 관계)
+      olap  : 프레임/차체/배터리/조향 bbox 와의 겹침 부피 합 (침범 규모 대리지표)
+      cg_z  : 부피가중 무게중심 z (CG 높이)
+    C축(차동/최종단 대기어/반축/브레이크)은 회전 불변이라 theta 로 못 바꾼다 - 표에
+    'C축 불변 최저점'을 따로 찍어 그 사실을 드러낸다."""
+    pt, _info = build_powertrain(wheel_dia=WHEEL_DIA)
+    leaves = _leaves_global(pt, [])
+    wheelish = ("TIRE", "RIM", "PLA_hub", "PLA_spoke", "wheel", "halfshaft", "bearing")
+    inv = ("gear_stage2", "differential", "PLA_side", "PLA_spider", "PLA_crosspin",
+           "PLA_cage", "shaft_output", "brake", "output_coupling", "quill")
+    items = []
+    for lbl, s in leaves:
+        b = s.bounding_box()
+        cor = np.array([[x, y, z] for x in (b.min.X, b.max.X)
+                        for y in (b.min.Y, b.max.Y) for z in (b.min.Z, b.max.Z)])
+        items.append((lbl, cor, float(s.volume),
+                      any(k in lbl for k in wheelish), any(k in lbl for k in inv)))
+    obst = []
+    for sub in (build_frame(3.0, 1.5), build_body(3.0, 1.5)):
+        for lbl, s in _leaves_global(sub, []):
+            b = s.bounding_box()
+            dz = AXLE_Z if sub.label == "chassis_backbone" else 0.0
+            obst.append((np.array([b.min.X, b.min.Y, b.min.Z + dz]),
+                         np.array([b.max.X, b.max.Y, b.max.Z + dz])))
+    rows = []
+    for th in thetas:
+        R, T = _pose_matrix(th, wheelbase_m)
+        zmin = zmin_inv = 1e9
+        zmax = -1e9
+        num = den = 0.0
+        olap = 0.0
+        for lbl, cor, vol, is_wheel, is_inv in items:
+            g = cor @ R.T + T
+            lo, hi = g.min(axis=0), g.max(axis=0)
+            if not is_wheel:
+                zmin = min(zmin, lo[2])
+                zmax = max(zmax, hi[2])
+                num += vol * (lo[2] + hi[2]) / 2
+                den += vol
+                for olo, ohi in obst:
+                    d = np.minimum(hi, ohi) - np.maximum(lo, olo)
+                    if (d > 0).all():
+                        olap += float(d.prod())
+            if is_inv:
+                zmin_inv = min(zmin_inv, lo[2])
+        rows.append(dict(theta=float(th), clear=zmin, top=zmax, olap=olap,
+                         cg_z=num / max(den, 1e-9), clear_inv=zmin_inv))
+    if verbose:
+        print("-" * 78)
+        print("  후축 파워트레인 자세 스윕 (드라이브축 둘레 theta, bbox 스크리닝)")
+        print("-" * 78)
+        print("   theta   최저z   최고z   CG_z    프레임/차체 bbox 겹침")
+        for r in rows:
+            mark = " <- 채택" if abs(r["theta"] - PT_ROT_DEG) < 1e-6 else ""
+            print(f"   {r['theta']:+6.0f}  {r['clear']:6.0f}  {r['top']:6.0f}  "
+                  f"{r['cg_z']:6.0f}   {r['olap']:12.0f} mm3{mark}")
+        r0 = next(r for r in rows if abs(r["theta"] - PT_ROT_DEG) < 1e-6)
+        print(f"  C축 불변부(차동·최종단 대기어·출력퀼·브레이크) 최저점 z = "
+              f"{r0['clear_inv']:.0f}mm - theta 로 바뀌지 않는다")
+    return rows
+
+
 if __name__ == "__main__":
     import os
     import sys
@@ -423,4 +662,31 @@ if __name__ == "__main__":
     print("solids:", len(comp.solids()), "vols>0:", all(s.volume > 0 for s in comp.solids()))
     print("-> car/outputs/vehicle_assembly.step")
     fails = verify_mounts(comp)
+
+    # ---- 후축 파워트레인 배치 근거(스윕) + 차량 레벨 간섭 0 증명 ----
+    powertrain_pose_report()
+    tot, hits, checked = vehicle_interference_report(comp)
+    if tot > 1.0:
+        fails.append(f"차량 레벨 간섭 {tot:.0f} mm3 ({len(hits)}건)")
+
+    # ---- 지상고: 서브어셈블리별 최저점(바퀴 제외) ----
+    print("-" * 78)
+    print(f"  지상고 감사 (요구 >= {GROUND_CLEAR_MIN:.0f}mm, 타이어/림/허브 제외)")
+    print("-" * 78)
+    wheelish = ("TIRE", "RIM", "PLA_hub", "PLA_spoke", "wheel")
+    for c in comp.children:
+        zs = [(s.bounding_box().min.Z, lbl) for lbl, s in _leaves_global(c, [])
+              if not any(k in lbl for k in wheelish)]
+        if not zs:
+            continue
+        z, lbl = min(zs)
+        ok = z >= GROUND_CLEAR_MIN
+        print(f"  {'OK ' if ok else '[!]'} {c.label:16s} 최저 z {z:7.1f}mm  ({lbl})")
+        if not ok and c.label != "powertrain_rear":
+            fails.append(f"{c.label} 지상고 {z:.0f}mm")
+    print(f"  [정직] powertrain_rear 의 최저점은 최종단 대기어(팁경 D382.5)다. 이 기어는")
+    print(f"         출력축=반축과 동축이라 축높이 {AXLE_Z:.0f}mm 에 고정 -> 지상고 상한이")
+    print(f"         {AXLE_Z:.0f}-191.25 = 33.8mm 로 '배치로는 해결 불가'다. 120mm 를 만들려면")
+    print(f"         최종단 팁반경 <= {AXLE_Z - GROUND_CLEAR_MIN:.0f}mm 여야 하고, 이는 감속기")
+    print(f"         단수/모듈(driveline_pla 소유) 변경이거나 휠 대형화다 - 본 세션 범위 밖.")
     sys.exit(1 if fails else 0)

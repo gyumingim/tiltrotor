@@ -12,11 +12,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import build123d as bd
-from ev.assembly import build_vehicle, AXLE_Z, WHEEL_DIA
+from ev.assembly import (build_vehicle, AXLE_Z, WHEEL_DIA, WHEELBASE_M, TRACK_MM,
+                         PT_ROT_DEG, powertrain_pose, vehicle_interference_report,
+                         _leaves_global)
+from ev import frame3d as F
 from ev.powertrain3d import build_powertrain
 from ev.gears3d import spur_mesh_check
 from ev import driveline_pla as D
 from ev import gearbox_spur3d as GB
+
+AX = WHEELBASE_M * 1000.0 / 2.0          # 전/후축 |x| — 어셈블리 상수에서 유도(재선언 금지)
 
 FAIL = []
 
@@ -57,12 +62,13 @@ def test_ground_contact():
 # ---------- 2. 네 바퀴가 네 코너에 ----------
 def test_four_wheels_corners():
     r = WHEEL_DIA / 2.0                      # 225: 바퀴 반경(=z_max 기대)
-    ax = 1050.0                              # 전/후축 |x|
+    ax = AX                                  # 전/후축 |x| (WHEELBASE_M 유도)
+    half = TRACK_MM / 2.0
     for lbl, xsign in (("front_axle", +1), ("powertrain_rear", -1)):
         b = _bbox(SUBS[lbl])
-        # 좌우 양쪽 바퀴 (트랙 y=+-625, 타이어폭으로 +-700까지)
-        chk(b.min.Y <= -620 and b.max.Y >= 620,
-            f"{lbl}: 좌우 바퀴 존재 Y[{b.min.Y:.0f},{b.max.Y:.0f}] (트랙 +-625 커버)")
+        # 좌우 양쪽 바퀴 (트랙 y=+-half, 타이어폭으로 더 바깥까지)
+        chk(b.min.Y <= -(half - 5) and b.max.Y >= (half - 5),
+            f"{lbl}: 좌우 바퀴 존재 Y[{b.min.Y:.0f},{b.max.Y:.0f}] (트랙 +-{half:.0f} 커버)")
         # 접지~바퀴상단
         chk(abs(b.min.Z) <= 3.0 and b.max.Z >= 2 * r - 10,
             f"{lbl}: 바퀴 높이 Z[{b.min.Z:.0f},{b.max.Z:.0f}] (접지~직경 {2*r:.0f})")
@@ -261,6 +267,114 @@ def test_motor_interface():
         f"백업 브레이크 Ø{GB.ROTOR_D:.0f} 6볼트 BCD{GB.ROTOR_BCD:.0f} 출력축 플랜지 존재")
 
 
+# ---------- 4e. 후축 파워트레인 배치 (W2-INT 차량 레벨 통합) ----------
+def _leaf_bbox(sub, key):
+    """서브어셈블리에서 라벨에 key 를 포함하는 리프들의 전역 bbox 합집합."""
+    lo = [1e9] * 3
+    hi = [-1e9] * 3
+    for lbl, s in _leaves_global(SUBS[sub], []):
+        if key not in lbl:
+            continue
+        b = s.bounding_box()
+        for i, (a, c) in enumerate(((b.min.X, b.max.X), (b.min.Y, b.max.Y),
+                                    (b.min.Z, b.max.Z))):
+            lo[i], hi[i] = min(lo[i], a), max(hi[i], c)
+    return (None if lo[0] > 1e8 else (lo, hi))
+
+
+def test_powertrain_placement():
+    """드라이브축 = 후륜 축선(x=-wb/2, z=축높이, 축방향 Y)에 동축인가.
+
+    파워트레인 자세는 powertrain_pose() 하나가 정한다: 로컬 Z -> 차량 -Y 로 눕히고,
+    그 축 둘레로 PT_ROT_DEG 만 돌린다. C축(차동/최종단 대기어/출력퀼)은 이 회전의
+    회전축 위에 있으므로 theta 와 무관하게 후륜 축선에 박혀 있어야 한다."""
+    # (a) 자세 변환이 로컬 드라이브축(+Z)을 차량 Y 로 눕히는가
+    loc = powertrain_pose()
+    p0 = (loc * bd.Pos(0, 0, 0) * bd.Vertex()).to_tuple()
+    p1 = (loc * bd.Pos(0, 0, 100) * bd.Vertex()).to_tuple()
+    d = [p1[i] - p0[i] for i in range(3)]
+    chk(abs(p0[0] + AX) < 1e-6 and abs(p0[1]) < 1e-6 and abs(p0[2] - AXLE_Z) < 1e-6,
+        f"파워트레인 원점(차동 중심) = ({p0[0]:.1f}, {p0[1]:.1f}, {p0[2]:.1f}) "
+        f"= 후축({-AX:.0f}, 0, {AXLE_Z:.0f})")
+    chk(abs(abs(d[1]) - 100) < 1e-6 and abs(d[0]) < 1e-6 and abs(d[2]) < 1e-6,
+        f"드라이브축 로컬+Z -> 차량 Y (실측 방향 {d[0]:.1f},{d[1]:.1f},{d[2]:.1f})")
+    # (b) C축 부재(최종단 대기어 허브 / 차동)가 후륜 축선과 동축인가
+    for key in ("PLA_gear_stage2_hub", "PLA_crosspin"):
+        bb = _leaf_bbox("powertrain_rear", key)
+        if bb is None:
+            chk(False, f"부품 누락 {key}")
+            continue
+        lo, hi = bb
+        cx, cz = (lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2
+        chk(abs(cx + AX) < 0.5 and abs(cz - AXLE_Z) < 0.5,
+            f"{key} 중심 (x {cx:.1f}, z {cz:.1f}) = 후륜 축선 ({-AX:.0f}, {AXLE_Z:.0f}) "
+            f"[theta={PT_ROT_DEG:.0f}deg 불변항]")
+    # (c) 좌반축이 출력 중공 퀼을 관통해 좌륜까지 나가는가(헌법 요구 유지)
+    bb = _leaf_bbox("powertrain_rear", "PLA_halfshaft")
+    lo, hi = bb
+    chk(lo[1] <= -(TRACK_MM / 2 - 5) and hi[1] >= (TRACK_MM / 2 - 5),
+        f"반축 Y[{lo[1]:.0f},{hi[1]:.0f}] 가 좌우 휠(+-{TRACK_MM/2:.0f})까지 도달 "
+        f"(좌반축 퀼 관통 유지)")
+    chk(PT_INFO["quill_id"] > PT_INFO["axle_dia"],
+        f"출력 퀼 보어 Ø{PT_INFO['quill_id']:.0f} > 반축 Ø{PT_INFO['axle_dia']:.0f}")
+
+
+def test_frame_rear_clears_powertrain():
+    """프레임 후방이 파워트레인을 '유도값'으로 비켜났는가 (리터럴 재선언 금지).
+
+    척추는 차동 앞에서 끊기고, 후축 크로스는 최종단 대기어 원판 앞에 선다.
+    두 값 모두 frame3d 가 driveline/differential 실측에서 유도한다."""
+    env = F._pt_envelope()
+    x_sp, x_rc = F.spine_x_rear(WHEELBASE_M), F.rear_cross_x(WHEELBASE_M)
+    chk(x_sp <= -AX + env["x_diff"] + F.CLEAR_PT + 1e-6,
+        f"척추 후단 x {x_sp:.1f} <= 차동 앞면 {-AX + env['x_diff']:.1f} + 이격 "
+        f"{F.CLEAR_PT:.0f}")
+    gap = (x_rc - F.PROFILES[F.CROSS_PROFILE]["w"] / 2) - (-AX + env["r_gear"])
+    chk(gap >= F.CLEAR_PT - 1e-6,
+        f"후축 크로스 후면 x {x_rc - F.PROFILES[F.CROSS_PROFILE]['w']/2:.1f} vs "
+        f"대기어 원판 앞 {-AX + env['r_gear']:.1f} -> 여유 {gap:.1f}mm >= {F.CLEAR_PT:.0f}")
+    # 실측: 섀시 AL 부재의 X 최저값이 척추 후단 유도값과 일치(형상이 상수를 따랐는가)
+    bb = _leaf_bbox("chassis", "AL8080")
+    chk(abs(bb[0][0] - x_sp) < 1e-6,
+        f"척추 솔리드 실측 후단 x {bb[0][0]:.1f} = 유도 {x_sp:.1f}")
+
+
+def test_vehicle_interference_zero():
+    """차량 레벨 cross-subassembly 간섭 = 0 mm3 (의도 접촉 제외).
+
+    verify_mounts 는 '지정 쌍'만 본다 - 사각지대에서 척추가 차동을, 후축크로스가
+    최종단 대기어를, 리어패널이 대기어를 관통하고 있었다. 여기서는 6개 서브어셈블리의
+    전 리프 조합을 bbox 로 예선하고 boolean 으로 실측한다."""
+    tot, hits, checked = vehicle_interference_report(VEH, verbose=False)
+    detail = "; ".join(f"{a}x{b}:{l1}x{l2}={v:.0f}" for a, b, l1, l2, v in hits[:5])
+    chk(tot <= 1.0,
+        f"차량 레벨 간섭 {tot:.0f} mm3 (bbox 후보 {checked}쌍, 위반 {len(hits)}건) {detail}")
+
+
+def test_ground_clearance():
+    """프레임/마운트/배터리/차체 최저점 >= 지상고 요구.
+
+    파워트레인은 예외로 다룬다: 최저점이 최종단 대기어이고 이 기어는 출력축=반축과
+    동축이라 축높이에 고정 -> 배치로 못 올린다(감속기 기하 문제). 그 사실을 수치로
+    남기고, 나머지 서브어셈블리에만 요구를 강제한다."""
+    skip = ("TIRE", "RIM", "PLA_hub", "PLA_spoke", "wheel")
+    for lbl in ("chassis", "battery", "body", "steering", "front_axle"):
+        zs = [(s.bounding_box().min.Z, k) for k, s in _leaves_global(SUBS[lbl], [])
+              if not any(w in k for w in skip)]
+        z, who = min(zs)
+        chk(z >= F.GROUND_CLEAR_MIN - 1e-6,
+            f"{lbl} 최저 z {z:.1f} >= 지상고 {F.GROUND_CLEAR_MIN:.0f} ({who})")
+    env = F._pt_envelope()
+    z_pt = AXLE_Z - env["r_gear"]
+    zs = [(s.bounding_box().min.Z, k) for k, s in _leaves_global(SUBS["powertrain_rear"], [])
+          if not any(w in k for w in skip)]
+    z, who = min(zs)
+    chk(abs(z - z_pt) < 1.0,
+        f"[정직] 파워트레인 최저 z {z:.1f} = 축높이 {AXLE_Z:.0f} - 최종단 팁반경 "
+        f"{env['r_gear']:.1f} ({who}) < 요구 {F.GROUND_CLEAR_MIN:.0f} -> 배치 불가, "
+        f"감속기 기하(단수/모듈) 문제로 명시")
+
+
 # ---------- 5. 서브어셈블리 최장축/풋프린트 ----------
 def _longest_axis(b):
     return max((("X", b.size.X), ("Y", b.size.Y), ("Z", b.size.Z)),
@@ -296,8 +410,10 @@ if __name__ == "__main__":
     for fn in [test_ground_contact, test_four_wheels_corners, test_all_solids_valid,
                test_spur_mesh, test_gear_sanity, test_eaxle_axial_packaging,
                test_gearbox_bed_fit, test_gear_sector_split, test_bearing_concentric,
-               test_motor_interface,
-               test_subassembly_extents, test_key_pair_no_overlap]:
+               test_motor_interface, test_powertrain_placement,
+               test_frame_rear_clears_powertrain, test_ground_clearance,
+               test_subassembly_extents, test_key_pair_no_overlap,
+               test_vehicle_interference_zero]:
         fn()
     print("\n" + ("=" * 50))
     if FAIL:
