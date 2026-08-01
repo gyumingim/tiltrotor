@@ -1,7 +1,7 @@
 # 요구사항 추적 매트릭스 (V&V) — DIY 전기 마이크로카 KIT-mu1 (car/)
 
 > **이 파일은 자동생성물이다. 손으로 고치지 마라** — `car/requirements.json` 이 기계 원본이고 이 문서는 그 렌더 결과다. 마크다운을 고치면 다음 재생성에서 덮어써지고, 그 차이가 곧 드리프트다.
-> 생성 `car/src/ev/validation.py` · 2026-07-31T23:11:16+09:00
+> 생성 `car/src/ev/validation.py` · 2026-08-01T09:51:41+09:00
 
 ## 0. 정직한 천장 — M&S 신뢰도 자체평가
 
@@ -15,8 +15,8 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 
 | 상태 | 건수 | 뜻 |
 |---|---:|---|
-| 검증됨 (`verified`) | 26 | 성공기준이 실행 가능한 증거로 충족됨(해석·검사 수준). |
-| 미결 (`open`) | 6 | 미충족 또는 미해결. 경로가 notes 에 있어야 한다. |
+| 검증됨 (`verified`) | 29 | 성공기준이 실행 가능한 증거로 충족됨(해석·검사 수준). |
+| 미결 (`open`) | 3 | 미충족 또는 미해결. 경로가 notes 에 있어야 한다. |
 | 위험수용 (`risk-accepted`) | 4 | 요구를 그대로 못 지키나 근거를 남기고 수용함. 근거·완화책이 notes 에 있어야 한다. |
 | 증거파손 (`broken-evidence`) | 0 | 증거 포인터가 전부 해석됨 |
 | **합계** | **36** | |
@@ -29,19 +29,17 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 
 ## 2. 검사 실행 결과 (이 문서를 만든 실행)
 
-`--reuse` 로 이전 실행 결과를 재사용했다. **재사용분은 비고에 실행시각이 찍힌다** — 그 시각 이후의 코드 변경은 이 표에 반영돼 있지 않다.
-
 | 검사 | 명령 | 결과 | exit | 초 | PASS 줄 | 비고 |
 |---|---|---|---:|---:|---:|---|
-| `suite:test_ev` | `car/tests/test_ev.py` | **PASS** | 0 | 47.1 | 148 | 재사용 2026-07-31T22:13:01+09:00 |
-| `suite:test_geom3d` | `car/tests/test_geom3d.py` | **FAIL** | 1 | 759.6 | 67 | 재사용 2026-07-31T23:09:30+09:00 / stderr: OCP.OCP.Standard.Standard_OutOfMemory: Standard_MMgrRaw::Allocate(): malloc failed |
-| `report:driveline` | `car/src/ev/driveline_pla.py` | **PASS** | 0 | 5.9 | - | 재사용 2026-07-31T22:27:30+09:00 |
-| `report:joints` | `car/src/ev/joints.py` | **PASS** | 0 | 3.6 | - | 재사용 2026-07-31T22:27:34+09:00 |
-| `report:steering_kin` | `car/src/ev/steering_kin.py` | **PASS** | 0 | 3.6 | - | 재사용 2026-07-31T22:27:37+09:00 |
-| `report:suspension_kin` | `car/src/ev/suspension_kin.py` | **PASS** | 0 | 3.7 | - | 재사용 2026-07-31T22:27:41+09:00 |
-| `report:differential_kin` | `car/src/ev/differential_kin.py` | **PASS** | 0 | 0.2 | - | 재사용 2026-07-31T22:27:41+09:00 |
-| `report:vehicle` | `car/src/ev/vehicle.py` | **PASS** | 0 | 134.0 | - | 재사용 2026-07-31T22:29:55+09:00 |
-| `report:suspension3d` | `car/src/ev/suspension3d.py` | **PASS** | 0 | 92.8 | - | 재사용 2026-07-31T22:31:28+09:00 / 간헐 결함: bodyshell3d._nose() 의 build123d loft 가 재현성 없이 실패해(같은 입력에 성공/실패가 갈린다) strap_closure_report() 단계에서 죽고 종료코드 1 이 되는 경우가 있다. 사이징·라벨감사 수치는 그 앞에서 전부 … |
+| `suite:test_ev` | `car/tests/test_ev.py` | **PASS** | 0 | 56.8 | 148 | - |
+| `suite:test_geom3d` | `car/tests/test_geom3d.py` | **PASS** | 0 | 3052.3 | 84 | 2026-07-31 22~23시 실행분은 메모리 부족으로 중단됐다: 3회 연속 OCP.Standard_OutOfMemory (Standard_MMgrRaw::Allocate(): malloc failed), 각각 67 / 74 / 67 개 PASS 뒤 사망. **어서… |
+| `report:driveline` | `car/src/ev/driveline_pla.py` | **PASS** | 0 | 3.6 | - | - |
+| `report:joints` | `car/src/ev/joints.py` | **PASS** | 0 | 3.4 | - | - |
+| `report:steering_kin` | `car/src/ev/steering_kin.py` | **PASS** | 0 | 3.4 | - | - |
+| `report:suspension_kin` | `car/src/ev/suspension_kin.py` | **PASS** | 0 | 3.4 | - | - |
+| `report:differential_kin` | `car/src/ev/differential_kin.py` | **PASS** | 0 | 0.1 | - | - |
+| `report:vehicle` | `car/src/ev/vehicle.py` | **PASS** | 0 | 176.1 | - | - |
+| `report:suspension3d` | `car/src/ev/suspension3d.py` | **PASS** | 0 | 94.2 | - | 간헐 결함: bodyshell3d._nose() 의 build123d loft 가 재현성 없이 실패해(같은 입력에 성공/실패가 갈린다) strap_closure_report() 단계에서 죽고 종료코드 1 이 되는 경우가 있다. 사이징·라벨감사 수치는 그 앞에서 전부 … |
 
 ## 3. 요구사항 추적 매트릭스
 
@@ -57,12 +55,12 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 | `req~backup-brake~1` | 감속기 출력축은 COTS 강재 디스크(직경 203 mm)와 기계식 캘리퍼를 장착할 수 있는 플랜지 인터페이스를 제공 shall. | Safety | I(검사) | 조립체에 PLA_brake_flange 와 STEEL_brake_rotor_D203 라벨이 실재하고, 로터 6볼트 BCD 44 mm 가 플랜지와 동심 | 백업 브레이크 Ø203 6볼트 BCD44 출력축 플랜지 존재 | **검증됨** | `req~braking-arch~2` |
 | `req~reducer-arch~2` | 감속기는 평행축 스퍼 2단 헤링본으로 하고 각 단 잇수는 17T/43T (총감속비 6.3979) 로 shall. | Functional | A(해석) | stages 2단, 각 단 (z_pinion, z_gear) = (17, 43), i_act = 6.39792, 3D 조립이 herringbone=True | 감속 바퀴 472rpm -> 목표 6.362 / 실비 6.3979:1 (43/17x43/17) | **검증됨** | `req~top-speed~1` |
 | `req~stage-module~3` | 감속 1단 모듈은 6.5 mm, 2단 모듈은 8.5 mm 로 shall. | Physical | A(해석) | stage1 m = 6.50 (a = 195.0 mm), stage2 m = 8.50 (a = 255.0 mm), 두 단 모두 sigma_max <= sigma_lim 19.55 MPa | [스퍼 2단] 피니언17T / 기어43T i=2.5294 / 모듈 m8.50(원시 8.244) / 이폭 b=34.0mm / 중심거리 a=255.0mm / 백래시 0.40mm | **검증됨** | `req~reducer-arch~2` |
-| `req~diff-arch~1` | 차동은 개방형 직선베벨 사이드기어 24T / 스파이더 16T, 모듈 6.5 mm (피치경 156 / 104 mm), 스파이더 4개로 shall. | Functional | A(해석) | m_diff = 6.5, Z_side = 24, Z_spider = 16, D_side = 156.0, D_spider = 104.0, n_spider = 4, wL + wR = 2 x w_cage, 토크 50/50 | [차동 직선베벨] side24 spider16x4 / 공통모듈 m6.50(원시 6.224) / 백래시 0.45mm / 루트필렛 >= 2.47mm | **검증됨** | `req~traction-cap~1` |
+| `req~diff-arch~1` | 차동은 개방형 직선베벨 사이드기어 24T / 스파이더 16T, 모듈 6.5 mm (피치경 156 / 104 mm), 스파이더 4개로 shall. | Functional | A(해석) | m_diff = 6.5, Z_side = 24, Z_spider = 16, D_side = 156.0, D_spider = 104.0, n_spider = 4, wL + wR = 2 x w_cage, 토크 50/50 | [차동 직선베벨] side24 spider16x4 / 공통모듈 m6.50(원시 6.224) / 백래시 0.45mm / 루트필렛 >= 3.25mm (0.50*m) | **검증됨** | `req~traction-cap~1` |
 | `req~bevel-no-herringbone~1` | 직선베벨(차동)의 허용굽힘응력에 헤링본 보정 1.15 를 적용하지 않 shall. | Constraint | I(검사) | derive(reducer='spur') 반환의 sigma_diff == sigma_bend (17.0 MPa), sigma_lim(19.55) 이 아님 | 검사 1종 전부 PASS | **검증됨** | `req~diff-arch~1` |
 | `req~hub-bearing~1` | 차동 사이드기어(허브) 베어링은 6814 (보어 70 / 외경 90 / 폭 10 mm) 로 shall. | Interface | I(검사) | SPEC_SHEET 의 DIFF_HUB_BEARING == ('6814', 70.0, 90.0, 10.0) | (문서·코드 검사) | **검증됨** | `req~diff-arch~1` |
 | `req~module-policy~1` | 모듈 선정은 프린트 정책(비표준 모듈 허용, 고정 그리드 올림)을 따 shall. | Constraint | I(검사) | MODULE_POLICY == 'print', round_module 이 STD_MODULES 가 아니라 MODULE_STEP 그리드로 올림 | 검사 1종 전부 PASS | **위험수용** | - |
-| `req~backlash~1` | 백래시는 차동 0.45 mm, 감속 2단 0.40 mm, 감속 1단 0.30 mm 로 하고 치형에 구워 넣 shall. | Physical | I(검사) | BACKLASH_SPUR == (0.30, 0.40), BACKLASH_DIFF == 0.45, 3D 치형이 치두께를 j/2 씩 깎아 생성 | suite:test_ev=PASS, suite:test_geom3d=FAIL | **검증됨** | `req~module-policy~1` |
-| `req~root-fillet~2` | 모든 기어 이뿌리 필렛 반경은 0.50 x 모듈 이상으로 shall. | Physical | I(검사) | (1) FILLET_PER_M == 0.50 이고 (2) SPEC_SHEET / PRINT_PLAN 이 단별 필렛 하한(1단 3.25 / 2단 4.25 / 차동 3.25 mm)을 명기하며 (3) 출력용 3D 치형(gears3d.gear_face)에 실제로 r >= 0.50 x m 의 루트필렛이 존재 | [차동 직선베벨] side24 spider16x4 / 공통모듈 m6.50(원시 6.224) / 백래시 0.45mm / 루트필렛 >= 2.47mm | **미결** | `req~kf-ext~1` |
+| `req~backlash~1` | 백래시는 차동 0.45 mm, 감속 2단 0.40 mm, 감속 1단 0.30 mm 로 하고 치형에 구워 넣 shall. | Physical | I(검사) | BACKLASH_SPUR == (0.30, 0.40), BACKLASH_DIFF == 0.45, 3D 치형이 치두께를 j/2 씩 깎아 생성 | 검사 2종 전부 PASS | **검증됨** | `req~module-policy~1` |
+| `req~root-fillet~2` | 모든 기어 이뿌리 필렛 반경은 0.50 x 모듈 이상으로 shall. | Physical | I(검사) | (1) FILLET_PER_M == 0.50 이고 (2) SPEC_SHEET / PRINT_PLAN 이 단별 필렛 하한(1단 3.25 / 2단 4.25 / 차동 3.25 mm)을 명기하며 (3) 출력용 3D 치형(gears3d.gear_face)에 실제로 r >= 0.50 x m 의 루트필렛이 존재 | [차동 직선베벨] side24 spider16x4 / 공통모듈 m6.50(원시 6.224) / 백래시 0.45mm / 루트필렛 >= 3.25mm (0.50*m) | **검증됨** | `req~kf-ext~1` |
 | `req~kf-ext~1` | 외접 스퍼/헤링본 메시의 이뿌리 응력집중계수는 FEA 실측 상한 2.09 를 적용 shall. | Performance | A(해석) | KF_EXT == 2.09 이고 spur_stages / gear_stress 가 외접 메시에서 이 값을 사용, 그 결과 2단 피니언 sigma 17.84 <= 19.55 MPa | 검사 2종 전부 PASS | **검증됨** | `req~gear-stress~1` |
 | `req~gear-stress~1` | 전 기어의 Lewis 이뿌리 굽힘응력은 응력집중계수 적용 후 PLA 허용굽힘응력 이하로 shall. | Performance | A(해석) | 감속기 전 기어 sigma <= sigma_lim 19.55 MPa (헤링본 보너스 포함), 차동 전 기어 sigma <= sigma_diff 17.0 MPa | [스퍼 1단] 피니언17T / 기어43T i=2.5294 / 모듈 m6.50(원시 6.051) / 이폭 b=26.0mm / 중심거리 a=195.0mm / 백래시 0.30mm | **검증됨** | `req~pla-allowable~1` |
 | `req~pla-allowable~1` | 과도·간헐 하중(기어 이빨·충격)에 대한 PLA 허용굽힘응력은 17.0 MPa 이하로 shall (평행축 헤링본 메시 한정 19.55 MPa). | Physical | A(해석) | pla_allowable(duty='continuous') 가 (17.0, 9.35) 을 반환하고 sigma_lim == 19.55 | 재료허용 굽힘 17.0MPa . 평행축 메시(헤링본 x1.15) -> 19.5MPa . 직선베벨 차동 -> 17.0MPa (헤링본 아님) . 전단 9.4MPa | **위험수용** | - |
@@ -71,18 +69,18 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 | `req~pla-thermal~1` | 하중경로상의 PLA 부품은 사용 중 표면온도를 PLA 유리전이온도(57 도) 미만으로 유지 shall. | Safety | A(해석) | 정상 사용 중 하중경로 PLA 부품 표면온도 < 57 도 | (문서·코드 검사) | **위험수용** | `req~pla-allowable~1` |
 | `req~motor-cots~1` | 감속기 입력 플랜지는 BLDC-D130BLD3000 의 실치수(파일럿 110 mm, 볼트 PCD 145 mm 4개, 축 22 mm, 키 6 mm)와 정합 shall. | Interface | I(검사) | (MOTOR_PILOT_D, MOTOR_BOLT_PCD, MOTOR_BOLT_N, MOTOR_SHAFT_D, MOTOR_KEY_W) == (110.0, 145.0, 4, 22.0, 6.0) | 모터 인터페이스 파일럿Ø110 PCD145 x4, 축Ø22 키6 | **검증됨** | `req~reducer-arch~2` |
 | `req~pinion-hub-adapter~1` | 1단 피니언은 모터 축에 직결하지 않고 강재 키드 허브어댑터를 거쳐 6 x M5 볼트로 체결 shall. | Physical | I(검사) | 감속기 조립체에 강재 키드 허브어댑터 라벨이 실재하고 PLA 피니언에 키홈이 없음 | 강재 키드 허브어댑터 존재 (PLA 키홈 지압 23>17MPa 회피) | **검증됨** | `req~motor-cots~1` |
-| `req~no-interference~1` | 조립체 내 임의 두 부품의 교차부피는 1 mm^3 이하로 shall (백래시로 의도설계된 간극과 압입 공차는 제외). | Physical | I(검사) | 차량 레벨 cross-subassembly 총 교차부피 <= 1 mm^3 | (추출 실패 - 정규식이 출력과 어긋났다) | **검증됨** | - |
+| `req~no-interference~1` | 조립체 내 임의 두 부품의 교차부피는 1 mm^3 이하로 shall (백래시로 의도설계된 간극과 압입 공차는 제외). | Physical | I(검사) | 차량 레벨 cross-subassembly 총 교차부피 <= 1 mm^3 | 차량 레벨 간섭 0 mm3 (bbox 후보 140쌍, 위반 0건) | **검증됨** | - |
 | `req~bed-fit~1` | 감속기·파워트레인의 모든 프린트 부품은 베드 256 x 256 x 256 mm 안에 들어 shall (빌드 Z 축 회전 허용). | Physical | I(검사) | PT_INFO['printed'] 전 부품의 bed_fit(solid, BED)['fits'] == True | 베드핏 256^3: 프린트 부품 21종 중 초과 0종 [] | **검증됨** | - |
-| `req~oversize-split~1` | 베드를 초과하는 모든 부품은 볼트 + 정합 도웰을 갖춘 분할설계를 제공 shall. | Physical | I(검사) | PRINT_PLAN 3절 OVERSIZE 목록의 부품 수 == 0 | (문서·코드 검사) | **미결** | `req~bed-fit~1` |
-| `req~sector-split~1` | 베드를 넘는 대기어는 이빨 사이 공간 중심에서 3섹터로 분할하고, 섹터당 도웰 2개와 볼트 3개로 재조립 shall. | Physical | I(검사) | 섹터 3개, 절단각 == (k + 0.5) x (360/z_gear), 랩 외반경 < 치근반경, 허브링 외경 <= 256 mm, 재조립 부피비 1.000 +- 1% | stage2 재조립 부피비 0.99626 (차이=체결구멍 0.37%, 기준 +-1%) | **검증됨** | `req~bed-fit~1` |
-| `req~ground-clearance~2` | 프레임·마운트·배터리·차체·조향·전축의 최저점은 지상고 120 mm 이상으로 shall. 파워트레인 최종단 대기어는 카트급 지상고(25~40 mm)로 별도 분류하고 스키드 가드를 권고한다. | Physical | I(검사) | chassis / battery / body / steering / front_axle 최저 z >= 120 mm. 파워트레인 최저 z 는 축높이 225 - 최종단 팁반경 191.2 = 33.9 mm 로 수치 명기. | (추출 실패 - 정규식이 출력과 어긋났다) | **위험수용** | - |
+| `req~oversize-split~1` | 베드를 초과하는 모든 부품은 볼트 + 정합 도웰을 갖춘 분할설계를 제공 shall. | Physical | I(검사) | PRINT_PLAN 3절 OVERSIZE 목록의 부품 수 == 0 | (문서·코드 검사) | **검증됨** | `req~bed-fit~1` |
+| `req~sector-split~1` | 베드를 넘는 대기어는 이빨 사이 공간 중심에서 3섹터로 분할하고, 섹터당 도웰 2개와 볼트 3개로 재조립 shall. | Physical | I(검사) | 섹터 3개, 절단각 == (k + 0.5) x (360/z_gear), 랩 외반경 < 치근반경, 허브링 외경 <= 256 mm, 재조립 부피비 1.000 +- 1% | stage2 재조립 부피비 0.99627 (차이=체결구멍 0.37%, 기준 +-1%) | **검증됨** | `req~bed-fit~1` |
+| `req~ground-clearance~2` | 프레임·마운트·배터리·차체·조향·전축의 최저점은 지상고 120 mm 이상으로 shall. 파워트레인 최종단 대기어는 카트급 지상고(25~40 mm)로 별도 분류하고 스키드 가드를 권고한다. | Physical | I(검사) | chassis / battery / body / steering / front_axle 최저 z >= 120 mm. 파워트레인 최저 z 는 축높이 225 - 최종단 팁반경 191.2 = 33.9 mm 로 수치 명기. | [정직] 파워트레인 최저 z 33.9 = 축높이 225 - 최종단 팁반경 191.2 (PLA_gear_stage2_sector1) < 요구 120 -> 배치 불가, 감속기 기하(단수/모듈) 문제로 명시 | **위험수용** | - |
 | `req~frame-strength~1` | 프레임 척추의 최대 굽힘응력은 알루미늄 항복강도 대비 안전계수 2.0 이상을 확보 shall. 검증은 유한요소해와 Euler-Bernoulli 손계산의 오차 2% 이내 대조로 수행한다. | Performance | A(해석) | FEA vs Euler-Bernoulli 오차 <= 2%, 척추·T슬롯 단면 SF >= 2.0, 하중 입력이 현행 설계질량과 일치 | (문서·코드 검사) | **미결** | `req~design-mass~1` |
 | `req~joint-sf~1` | 볼트·브래킷 조인트의 지배 파괴모드 안전계수는 2.0 이상으로 shall. | Performance | A(해석) | J1~J6 전 조인트의 지배모드 SF >= 2.0 | J5 조향랙 브래킷 -> 전축크로스 후면 T슬롯 Y(슬롯 평행) 마찰 과도 4.36 4.36 0.00 [~]마찰지배 | **검증됨** | `req~design-mass~1` |
 | `req~bump-steer~1` | 랙을 고정한 상태에서 휠 트래블 +-50 mm 구간의 토각 변화(범프스티어)는 1.5 도 이하로 shall. | Performance | A(해석) | max /toe(bump)/ <= 1.5 도, 전 범프에서 타이로드 해 존재(링크 잠김 없음) | 최대 /토각변화/ = 0.740 deg @ ±50mm (OK <=1.5deg) | **검증됨** | - |
 | `req~steering-ackermann~2` | 실사용 조향역(내측 5 도 ~ 40 도)에서 애커먼 부합도는 30% 이상 100% 이하로 shall. | Performance | A(해석) | 실사용역 Ackermann 평균이 30~100% 밴드 안, 최대 애커먼 오차 명기 | 실사용역(inner 5..40) Ackermann 평균 = 79.9 % (중간각 80.1 %, 록에서 100.0 %) | **검증됨** | - |
 | `req~range~1` | 차량은 1회 충전으로 40 km 를 주행 shall. | Performance | A(해석) | range_km_actual >= 40 km | [성능] 최고속 40km/h . 0-40 3.0s . 등판 43% . 항속 18km (설계 70Wh/km, 이론순항 25) | **미결** | - |
 | `req~print-conditions~1` | 기어·토크 전달 부품은 채움 100%(SOLID 등급)로, 기어축을 빌드 Z 축과 평행하게 눕혀서 출력 shall. | Process | I(검사) | PRINT_PLAN 부품표에서 기어류 등급 == SOLID(재료계수 1.00), 방향 == 눕혀서 평치(기어축 = 빌드 Z), 특기란에 모듈·백래시·루트필렛 하한 명기 | (문서·코드 검사) | **검증됨** | `req~pla-allowable~1` |
-| `req~single-source~1` | 모든 사이징 수치는 driveline_pla.derive() 한 곳에서만 산출 shall. 어떤 값도 두 파일에서 계산하지 않는다. | Process | I(검사) | spec_sheet / bom / powertrain3d / gearbox_spur3d / parts_export / onepager / 테스트가 derive() 결과만 사용하고 잇수·모듈·백래시를 재선언하지 않음 | suite:test_geom3d=FAIL | **미결** | - |
+| `req~single-source~1` | 모든 사이징 수치는 driveline_pla.derive() 한 곳에서만 산출 shall. 어떤 값도 두 파일에서 계산하지 않는다. | Process | I(검사) | spec_sheet / bom / powertrain3d / gearbox_spur3d / parts_export / onepager / 테스트가 derive() 결과만 사용하고 잇수·모듈·백래시를 재선언하지 않음 | 검사 1종 전부 PASS | **검증됨** | - |
 | `req~regen-manifest~1` | 배포 산출물(스펙시트·BOM·V&V·렌더·사이트)은 재생성 파이프라인 1회 실행으로 전량 갱신되고, 매니페스트 sha256 이 일치 shall. | Process | I(검사) | manifest.json 의 전 artifact 가 존재하고 실계산 sha256 이 기록과 일치, failed_steps 와 quarantined_steps 가 공집합 | (문서·코드 검사) | **검증됨** | `req~single-source~1` |
 | `req~regulatory-envelope~1` | 차량 제원은 한국 초소형자동차 기준(정격출력 15 kW 이하, 길이 3.6 m / 너비 1.5 m / 높이 2.0 m 이하, 차량중량 600 kg 이하) 이내로 shall. | Regulatory | A(해석) | 모터 정격 3 kW <= 15 kW, 전장 3.0 m <= 3.6, 전폭 1.5 m <= 1.5, 공차중량 155 kg <= 600 kg | 검사 1종 전부 PASS | **검증됨** | - |
 
@@ -137,18 +135,6 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 - **왜 필요한가**: 헌법 결정2. 전 PLA/TPU 구성의 상한이자 트랙션 캡·프레임 하중·서스펜션 사이징의 유일한 질량 입력이다.
 - **현재**: **미충족.** 기하 실측 공차는 약 153~155 kg 이고 운전자 70 kg 을 더하면 약 223~225 kg 이다(+50% 수준). 정확한 현재값은 위 '결과(실측)' 칸이 매 실행마다 vehicle.py 출력에서 뽑아 온다 - 여기 숫자를 고정으로 적어 두면 그 자체가 스테일 원본이 되므로 적지 않는다. 실측질량 기준 트랙션 캡은 약 205 N.m 인데 사이징 캡은 136.6 N.m 이므로 기어가 실차에서 과소사이징될 위험이 있다. 경로 (a) 감량으로 150 달성 - 주 타깃은 시트/바디(약 56 kg)와 휠(약 21 kg). 경로 (b) 사이징 질량을 225 로 올려 derive() 전 파생량 재산출(기어 모듈 상승·질량 증가의 되먹임 확인 필요). 사용자 결정 항목이며 임의로 헌법을 바꾸지 않았다.
 
-### `req~root-fillet~2` — 모든 기어 이뿌리 필렛 반경은 0.50 x 모듈 이상으로 shall.
-
-- **성공기준**: (1) FILLET_PER_M == 0.50 이고 (2) SPEC_SHEET / PRINT_PLAN 이 단별 필렛 하한(1단 3.25 / 2단 4.25 / 차동 3.25 mm)을 명기하며 (3) 출력용 3D 치형(gears3d.gear_face)에 실제로 r >= 0.50 x m 의 루트필렛이 존재
-- **왜 필요한가**: rev1 은 0.38 x m 이었다(문헌 권장대역 0.3~0.4 x m 의 중앙). 2026-07-31 fea_gear 스윕에서 0.38 x m 의 실측 Kt 가 허용을 넘어 인쇄 가능한 최대 필렛으로 올렸다. 기하 상한은 0.58 x m(인접 필렛 2개가 뿌리 랜드를 다 먹는 지점)이고 0.50 x m 은 1.3 mm 랜드를 남긴다.
-- **현재**: **성공기준 3항 미충족 - 이 매트릭스가 처음 잡은 결함이다.** (1)(2)는 충족한다(FILLET_PER_M = 0.50, SPEC_SHEET·PRINT_PLAN 명기). 그러나 (3) 출력 형상에는 필렛이 없다: gears3d 의 치형 생성은 주석에 스스로 적어 두었듯 '트로코이드 필렛 없는 샤프 루트 근사'다. 즉 STEP/STL 로 나가는 이빨의 뿌리는 각져 있고, 필렛은 문서 지시로만 존재한다. SPEC_SHEET 자신이 '슬라이서가 아니라 CAD 치형에 넣어야 한다 - 프린터는 뿌리를 알아서 둥글려 주지 않는다'고 쓰고 있으므로 문서와 형상이 정면으로 어긋난다. 필렛이 없는 실제 치근의 Kt 는 fea_gear 스윕의 2.09 보다 높으므로 req~kf-ext~1 / req~gear-stress~1 의 마진도 함께 재확인 대상이다. 부수 결함: driveline_pla.py 의 차동 리포트 줄이 0.38 x m 을 하드코딩해 2.47 mm 를 인쇄하는데 이는 0.50 x m = 3.25 mm 와 어긋난다(req~single-source~1 위반). gears3d / driveline_pla 는 본 작업의 소유 파일이 아니므로 고치지 않고 보고한다.
-
-### `req~oversize-split~1` — 베드를 초과하는 모든 부품은 볼트 + 정합 도웰을 갖춘 분할설계를 제공 shall.
-
-- **성공기준**: PRINT_PLAN 3절 OVERSIZE 목록의 부품 수 == 0
-- **왜 필요한가**: 최종 산출물이 STEP 어셈블리가 아니라 '바로 프린트 -> 조립 -> 구동' 제조 패키지로 격상됐다. 초과 부품은 STL 만으로는 납품이 아니다.
-- **현재**: **미충족 16종.** 대분류 4가지 - (a) 휠 계통 TIRE / RIM_alloy: W2D 림 섹터 + TPU 트레드 도브테일 세그먼트 분할 대기, (b) 바디 패널 6종(floorpan 1600 mm 등): 볼트 플랜지 + 정합 도웰 분할 대기(외장 우선순위 낮음), (c) 서스펜션 링크 LCA 414 / UCA 386: 랩조인트 2분할 필요, 소유자 suspension3d, (d) 반축 Ø39 x 498(Z 초과): 축 분할 + 스플라인/육각 슬리브 또는 COTS 강봉 대체 검토. 대기어는 이미 분할 완료다(req~sector-split~1).
-
 ### `req~frame-strength~1` — 프레임 척추의 최대 굽힘응력은 알루미늄 항복강도 대비 안전계수 2.0 이상을 확보 shall. 검증은 유한요소해와 Euler-Bernoulli 손계산의 오차 2% 이내 대조로 수행한다.
 
 - **성공기준**: FEA vs Euler-Bernoulli 오차 <= 2%, 척추·T슬롯 단면 SF >= 2.0, 하중 입력이 현행 설계질량과 일치
@@ -160,12 +146,6 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 - **성공기준**: range_km_actual >= 40 km
 - **왜 필요한가**: 저속 근거리 용도의 사용성 하한. 구버전은 목표 항속에서 배터리 용량을 역산했으나 R2 실물 팩과 어긋났다 - 이제 실물 팩이 1차이고 항속은 결과로 보고한다.
 - **현재**: **미충족.** 실팩 1개(48 V 30 Ah = 1.55 kWh)로 나오는 항속은 설계소비 70 Wh/km 기준 18 km 다(목표의 45%). 옵션 (a) n_packs = 2 또는 3 으로 병렬 확장 - battery(v, n_packs) 가 이미 파라미터화돼 있고 팩당 8 kg 이 질량예산에 더해진다(req~design-mass~1 과 상충), (b) 목표 항속을 20 km 급으로 하향 재정의, (c) 설계소비 70 Wh/km 의 보수마진을 실측으로 걷어냄 - X7 질량결합 진단은 현실소비 34 Wh/km 로 실질 37 km 를 시사하나 이는 진단값이지 설계값이 아니다. 사용자 결정 항목.
-
-### `req~single-source~1` — 모든 사이징 수치는 driveline_pla.derive() 한 곳에서만 산출 shall. 어떤 값도 두 파일에서 계산하지 않는다.
-
-- **성공기준**: spec_sheet / bom / powertrain3d / gearbox_spur3d / parts_export / onepager / 테스트가 derive() 결과만 사용하고 잇수·모듈·백래시를 재선언하지 않음
-- **왜 필요한가**: D8(차동 m5 하드코딩), B1(유도 3중복), B6(질량 폼팩터 이중정의)가 전부 이 규칙의 위반이었다. 테스트도 설계값을 재선언하지 않고 derive() 를 불러 검증해야 한다.
-- **현재**: **부분 충족.** 잘 지켜지는 쪽: 잇수·모듈·백래시·중심거리·토크는 전부 derive() 한 곳에서 나오고, test_geom3d 가 모듈 최상단에서 DES = D.derive(...) 를 잡아 기대값을 재선언하지 않는다(B5 파라미터화 완료). **위반 1건 실재:** 루트필렛 계수가 세 곳에 선언돼 있다 - fea_gear.FILLET_PER_M = 0.50, spec_sheet.ROOT_FILLET_PER_M = 0.50(주석으로 출처를 적어 뒀을 뿐 import 가 아니다), parts_export 의 폴백 상수 0.50. 게다가 driveline_pla 의 차동 리포트 줄은 0.38 을 하드코딩해 **이미 값이 갈렸다**(2.47 mm vs 3.25 mm). 처방은 D8/B1/B6 때와 같다 - 한 곳(예: driveline_pla)에 ROOT_FILLET_PER_M 을 두고 나머지가 import 한다. 소유자가 다른 파일이라 여기서 고치지 않았다. 또한 이 REQ 의 검사 방식은 코드 리뷰 수준의 inspection 이라 자동 강제가 아니다 - 새 파일이 상수를 재선언해도 기계가 잡아주지 못한다는 한계가 이번 위반으로 실증됐다.
 
 ## 6. 위험 수용 (risk-accepted)
 
