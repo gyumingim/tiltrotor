@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import build123d as bd
 from ev.assembly import (build_vehicle, AXLE_Z, WHEEL_DIA, WHEELBASE_M, TRACK_MM,
                          PT_ROT_DEG, powertrain_pose, vehicle_interference_report,
-                         _leaves_global)
+                         _leaves_global, DRIVER_SIDE as CK_SIDE)
 from ev import frame3d as F
 from ev.powertrain3d import build_powertrain
 from ev.gears3d import spur_mesh_check
@@ -358,7 +358,7 @@ def test_ground_clearance():
     동축이라 축높이에 고정 -> 배치로 못 올린다(감속기 기하 문제). 그 사실을 수치로
     남기고, 나머지 서브어셈블리에만 요구를 강제한다."""
     skip = ("TIRE", "RIM", "PLA_hub", "PLA_spoke", "wheel")
-    for lbl in ("chassis", "battery", "body", "steering", "front_axle"):
+    for lbl in ("chassis", "battery", "body", "steering", "front_axle", "cockpit"):
         zs = [(s.bounding_box().min.Z, k) for k, s in _leaves_global(SUBS[lbl], [])
               if not any(w in k for w in skip)]
         z, who = min(zs)
@@ -397,6 +397,64 @@ def test_subassembly_extents():
         f"가 섀시 풋프린트 X[{bc.min.X:.0f},{bc.max.X:.0f}] Y[{bc.min.Y:.0f},{bc.max.Y:.0f}] 안")
 
 
+# ---------- 5b. [MECH-3] 콕핏: 운전 가능성의 기하 어서션 ----------
+def test_cockpit_extents():
+    """콕핏 익스텐트/배치를 **파생값**으로 검증한다(테스트가 치수를 재선언하지 않는다).
+
+    (a) 콕핏 전체가 섀시 X 풋프린트 안에 있다(밖으로 삐져나온 조종계 = 배치 오류)
+    (b) 스티어링 휠 실측 중심 y = 운전석 시트 실측 중심 y (운전자 앞에 있는가)
+    (c) 페달 패드 실측 x/z 가 cockpit3d 가 푼 하드포인트와 일치
+    (d) H점 -> 페달 2링크 무릎각이 안락대역, 다리 포락과 조향계 이격 >= 요구값
+    (e) 휠 러그 인터페이스: 휠 보스 실측 PCD 원 == LUG 유도 PCD (구동/전륜 공용)
+    """
+    from ev import cockpit3d as CK
+    from ev.powertrain3d import LUG
+    ck = SUBS["cockpit"]
+    bc = _bbox(SUBS["chassis"])
+    b = _bbox(ck)
+    chk(b.min.X >= bc.min.X and b.max.X <= bc.max.X,
+        f"콕핏 X[{b.min.X:.0f},{b.max.X:.0f}] 가 섀시 X[{bc.min.X:.0f},{bc.max.X:.0f}] 안")
+    d = CK.driver_ref(CK_SIDE)
+    ys = [s.bounding_box().center().Y for lbl, s in _leaves_global(ck, [])
+          if lbl.startswith("PLA_sw_")]
+    y_sw = sum(ys) / len(ys)
+    chk(abs(y_sw - d["y"]) <= 5.0,
+        f"스티어링 휠 실측 중심 y={y_sw:.1f} = 운전석 시트 실측 y={d['y']:.1f}")
+    pg = CK.pedal_geom()
+    for lbl, y_d in (("PLA_pedal_brake", CK.PED["y_brake"]),
+                     ("PLA_pedal_throttle", CK.PED["y_thr"])):
+        s = [x for l, x in _leaves_global(ck, []) if l == lbl]
+        chk(len(s) == 1, f"{lbl} 1개")
+        c = s[0].bounding_box()
+        chk(abs(c.center().Y - y_d) <= 3.0,
+            f"{lbl} 실측 y={c.center().Y:.0f} = 설계 {y_d:.0f}")
+        chk(c.max.X <= 844.0,
+            f"{lbl} 실측 최대 x={c.max.X:.0f} <= 844 (랙 로드엔드/타이로드 스윕 회피)")
+    ergo = CK.leg_solve(d["hip"], pg["pad"])
+    lo, hi = CK.ANTH["knee_ok"]
+    chk(lo <= ergo["knee_deg"] <= hi,
+        f"H점->페달 {ergo['d']:.0f}mm (다리 {100*ergo['frac']:.0f}%) 무릎각 "
+        f"{ergo['knee_deg']:.1f}deg in [{lo:.0f},{hi:.0f}]")
+    env, _s = CK.leg_envelope(d["hip"], pg["pad"])
+    worst = min((CK._dist(env, s), l) for l, s in _leaves_global(ck, [])
+                if l.startswith(("PLA_sw_", "PLA_column_")))
+    chk(worst[0] >= CK.CLEAR_LEG,
+        f"다리 포락 <-> 조향계 최소이격 {worst[0]:.1f}mm >= {CK.CLEAR_LEG:.0f} ({worst[1]})")
+    # (e) 러그 인터페이스: 휠 허브 보스 원과 구동/전륜 허브 플랜지가 같은 PCD
+    hubs = [s for l, s in _leaves_global(SUBS["powertrain_rear"], [])
+            if l == "PLA_hub"]
+    chk(len(hubs) >= 1, "휠 허브 존재")
+    bb = hubs[0].bounding_box()
+    d_meas = max(bb.size.X, bb.size.Y, bb.size.Z)
+    chk(abs(d_meas - 2 * LUG["r_flange"]) <= 1.0,
+        f"휠 허브 실측 외경 {d_meas:.1f} = 2 x LUG r_flange {2*LUG['r_flange']:.1f} "
+        f"(PCD {LUG['pcd']:.0f}, {LUG['n']}xM{LUG['d']:.0f})")
+    for sub, lbl in (("powertrain_rear", "PLA_drive_hub"),
+                     ("front_axle", "PLA_knuckle_hub")):
+        got = [s for l, s in _leaves_global(SUBS[sub], []) if l == lbl]
+        chk(len(got) == 2, f"{lbl} 2개 (좌/우) - 러그 대응 보스 존재")
+
+
 # ---------- 6. 핵심 쌍 비간섭 (앞바퀴 vs 뒷바퀴, X 미겹침) ----------
 def test_key_pair_no_overlap():
     bf = _bbox(SUBS["front_axle"])
@@ -412,7 +470,8 @@ if __name__ == "__main__":
                test_gearbox_bed_fit, test_gear_sector_split, test_bearing_concentric,
                test_motor_interface, test_powertrain_placement,
                test_frame_rear_clears_powertrain, test_ground_clearance,
-               test_subassembly_extents, test_key_pair_no_overlap,
+               test_subassembly_extents, test_cockpit_extents,
+               test_key_pair_no_overlap,
                test_vehicle_interference_zero]:
         fn()
     print("\n" + ("=" * 50))

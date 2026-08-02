@@ -39,6 +39,9 @@ from ev.frame3d import PROFILES, CROSS_PROFILE, SPINE_HALF_W, Z_TOP, SADDLE
 # (반축 분할)가 이미 선언한 값을 그대로 쓴다.
 from ev.gearbox_spur3d import BED as PRINT_BED
 from ev.powertrain3d import BED_MARGIN, SPLIT_SF
+# [MECH-3] 휠 러그 체결 스펙은 powertrain3d 가 유일 선언(휠을 소유하는 파일).
+# 전륜 너클도 **같은 스펙**을 쓴다 - 여기서 PCD/두께를 다시 적지 않는다.
+from ev.powertrain3d import LUG, lug_flange, lug_xy, LUG_PILOT_WALL, SPOKE_HALF_W
 
 
 # ============================ 재료 상수 (문헌 라벨값) ==========================
@@ -80,6 +83,7 @@ TPU_ESEC = TPU_SIG / TPU_EPS       # = 8.0 MPa 할선탄성계수
 TPU_SUS_EPS = 0.15
 TPU_SUS_SIG = TPU_ESEC * TPU_SUS_EPS             # = 1.20 MPa
 TPU_MU_BAND = 0.35   # 밴드 브레이크 마찰계수 (PLA 드럼 x TPU/PLA 밴드, 건조 문헌 하한)
+PIN_STEEL_TAU = 384.0  # MPa 8.8 강 핀/볼트 전단 허용 (0.6 x 640, 문헌 라벨)
 SF_MIN = 2.0         # 요구 안전율 (지배 케이스 기준)
 
 # ---- 하중 기준 (결정 2: 설계질량 150kg, 사람 포함) ----
@@ -132,7 +136,13 @@ COTS_METAL = (
     ("M8 볼트/T너트 8.8", 12, "타워 발판 U스트랩 클램프 + Y타이 랩 (프레임 T슬롯)"),
     ("6008 深溝 볼베어링 (40x68x15)", 4, "휠 허브 베어링 (코너당 2) - PLA 스핀들 시트에 압입"),
     ("M6 볼트", 6, "스트럿 아이/타워 판재 체결"),
-    ("주차 브레이크 케이블 + 조정 너트", 2, "밴드 브레이크 액추에이션"),
+    ("주차 브레이크 케이블 + 조정 너트", 2, "밴드 브레이크 액추에이션 (콕핏 -> 코너)"),
+    # [MECH-3] 러그/캠 기구 하드웨어 - 수량은 LUG/park_mech() 가 푼 값이 근거다.
+    ("M8 볼트/육각너트 8.8 + Ø24 대형와셔", 8, "전륜 휠 러그 (코너당 4) [MECH-3]"),
+    ("M8 핀 + 강 부싱 Ø14 숄더슬리브", 2, "주차 캠 피벗 (코너당 1) [MECH-3]"),
+    ("M8 핀 + 강 부싱 Ø8", 4, "주차 캠 풀링크 / 밴드 고정단 핀 [MECH-3]"),
+    ("M6 볼트/너트 8.8", 8, "주차 드럼 웹 -> 허브 배럴 (코너당 4) [MECH-3]"),
+    ("볼 디텐트 플런저 M8", 2, "주차 캠 조정 디텐트 (코너당 1) [MECH-3]"),
     # [W2D] 베드 초과 부재 분할이 만든 체결구 - 수량은 splice_plan() 이 푼 값이
     # 유일 진실원천이고 splice_report() 가 매 실행 출력한다(여기 숫자는 코너 1개 기준).
     ("M8 볼트/너트 + 와셔 8.8", 10, "하암 랩 스플라이스(스팬 6 + 밑변 4) [W2D]"),
@@ -152,7 +162,11 @@ LCA_BUSH_R, LCA_BUSH_L = 18.0, 36.0
 UCA_BUSH_R, UCA_BUSH_L = 16.0, 30.0
 PIVOT_BOLT_R = 6.5              # COTS M12 볼트 반경(부싱 내경)
 LCA_BALL_R, UCA_BALL_R = 16.0, 13.0
-HUB_R, HUB_W = 40.0, 42.0
+HUB_R, HUB_W = 40.0, 30.0
+# [MECH-3] HUB_W 42 -> 30. 러그 플랜지(t_fl)와 러그 보스(t_boss/2)가 휠 평면 안쪽
+# 축방향 공간을 먹는데, 인보드 한계는 업라이트 보스 바깥면(휠평면 -38mm)이다.
+# 6008 x2 를 스페이서 없이 배면조합(15x2 = 30)하면 배럴이 30 으로 줄어 전부 들어간다.
+# 배열 간격이 30 으로 좁아진 대가는 hub_layout() 리포트가 베어링 반력으로 출력한다.
 BEARING = (40.0, 15.0)          # COTS 6008 내경 Ø x 폭 [mm] (스핀들 베어링 시트)
 UPRIGHT_SEC = (64.0, 58.0)      # 업라이트 박스 단면 (w, h) - 3D 와 사이징의 단일 선언
 SPINDLE_ARM = 55.0              # 휠 하중작용선 -> 스핀들 뿌리 거리 [mm]
@@ -244,10 +258,38 @@ STRUT = dict(post_d=32.0,       # PLA 가이드 포스트 Ø (하단 아이에 �
 # [R1] 주차 브레이크는 '경사면에서 수 시간 유지'한다 -> 하중 자체가 지속하중이다.
 # 2g 를 곱하지 않는 대신 허용치를 지속(5.0MPa)으로 낮춘다 -> 밴드 단면을 재유도.
 # band_w/band_t 는 derive_sections() 가 정한다(밴드는 드럼 폭 안에 들어와야 한다).
+# [MECH-3] 드럼 치수는 **패키징이 정한다**(강도는 압도적 여유 - park_sizing 참조).
+#   drum_od 180 -> 150 : 드럼 셸은 휠평면 -29 ~ -61 축방향 구간에 살아야 한다
+#     (인보드 한계 = 업라이트 박스 바깥면 -63). Ø180 은 그 구간에서 업라이트를
+#     반경 84~90 으로 관통했다(업라이트 박스 반경 max ~105). Ø150 은 관통하지
+#     않으면서 밴드 외경 84.5 로 림 내경 157 사이에 기구 공간 72mm 를 남긴다.
+#   wrap 270 -> 300 : 밴드 끝단을 상단 60deg 틈으로 모으면 앵커/레버가 한자리에
+#     모이고, 캡스턴 비가 5.20 -> 6.24 로 올라 인장단 T1 이 내려간다.
 PARK = dict(grade=0.20,         # 유지 등판 구배 20%
-            drum_od=180.0, drum_t=6.0, drum_w=40.0, web_t=6.0,
+            drum_od=150.0, drum_t=6.0, drum_w=32.0, web_t=6.0,
             band_side_gap=4.0,  # 밴드 양측 여유(드럼 폭 - 2 x 이 값 = 밴드 폭)
-            wrap_deg=270.0)
+            wrap_deg=300.0)
+
+# ---- [MECH-3] 주차 밴드 액추에이션 기구 (캠 레버 + 케이블 + 리턴 + 래칫) --------
+# 좌표계: 코너 로컬 (x_rel, z_rel) = 휠축을 원점으로 한 차량 X-Z 평면. dz = 휠 평면
+# 기준 축방향 오프셋(바깥 +). 기구는 밴드 바깥 환형(r 84.5 ~ 림 내경 157)에 산다.
+# 각도 규약: 밴드 틈은 상단 중심(90deg), 끝단은 90 +- wrap 여각/2 = 60deg / 120deg.
+PARK_CAM = dict(
+    ear_r=100.0,        # 밴드 끝단 러그(귀)의 핀 반경 [mm] - 밴드 밖으로 세운 탭
+    link_len=80.0,      # 인장단 <-> 캠 핀 풀링크 길이 [mm] (밴드 접선방향)
+    a_band=30.0,        # 캠 피벗 -> 풀링크선 수직거리 [mm] (= 밴드측 모멘트팔)
+    arm_c=(5.0, 40.0),  # 피벗 -> 케이블 핀 벡터 (x_rel, z_rel) [mm]
+    t_lever=27.0,       # 캠 레버 판 두께(축방향) [mm] - 축방향 여유 전량을 쓴다
+    pin_d=8.0,          # COTS M8 피벗/핀 (지압은 강 부싱이 받는다 - park_mech 가 푼다)
+    lever_gap=2.0,      # 앵커판 <-> 레버 축방향 간극 [mm]
+    plate_t=12.0,       # 앵커 브래킷 판 두께
+    ratchet_r=45.0,     # 래칫 피치반경 [mm]
+    n_tooth=16,         # 래칫 잇수(유지 각도 분해능)
+    tooth_h=6.0,        # 래칫 이 높이 [mm]
+    ret_frac=0.12,      # 리턴 스프링이 잡아먹는 캠 모멘트 비율(작용력 대비) - 설계 목표
+    ret_eps=0.06, ret_h=28.0,   # TPU 블록 사용변형률/높이 -> 단면은 park_mech 가 푼다
+    stroke_clear=0.5,   # 해제시 밴드가 벌어져야 하는 반경 간극 [mm]
+)
 
 # ---- T슬롯 홈 치수 (frame3d.profile_face 의 Rectangle(8,12) 슬롯홈) -----------
 # frame3d 는 이 값을 상수로 노출하지 않고 함수 안 리터럴로 갖고 있다(그 파일은 본
@@ -1946,6 +1988,156 @@ def _upright(x, y, z_lo, z_hi, side, label="PLA_upright"):
     return solid
 
 
+def hub_layout(side=1, track_mm=TRACK_REF):
+    """[MECH-3] 휠축 축방향 배치 단일 진실원천. dz = 휠 평면 기준 오프셋(바깥 +).
+
+    바깥 -> 안쪽 순서 (전부 LUG/HUB_W/PARK 에서 유도, 리터럴 좌표 없음):
+      파일럿 스피곳  dz  +t_boss/2 .. -t_boss/2   (휠 보어에 들어간다)
+      러그 체결면    dz  -t_boss/2                (휠 보스가 여기 닿는다)
+      러그 플랜지    dz  -t_boss/2-t_fl .. -t_boss/2
+      베어링 배럴    dz  -t_boss/2-HUB_W .. -t_boss/2   (플랜지가 이 안에 겹친다)
+      드럼 웹        dz  플랜지 안쪽면 -web_t .. 플랜지 안쪽면
+      드럼 셸        dz  웹 안쪽면 -drum_w .. 웹 안쪽면
+    한계(둘 다 실측 유도):
+      업라이트 보스 바깥면 -38  >= 배럴 안쪽끝
+      업라이트 몸통 바깥면 -63  <= 드럼 셸 안쪽끝
+      휠 스포크 반폭 SPOKE_HALF_W  <= 드럼 웹 바깥면 (겹침 금지)
+    """
+    P = PARK
+    t_b, t_fl = LUG["t_boss"], LUG["t_fl"]
+    face = -t_b / 2.0
+    d = dict(side=side, y=side * track_mm / 2.0, face=face,
+             pilot=(face, face + t_b),
+             flange=(face - t_fl, face),
+             barrel=(face - HUB_W, face),
+             web=(face - t_fl - P["web_t"], face - t_fl),
+             shell=(face - t_fl - P["web_t"] - P["drum_w"], face - t_fl - P["web_t"]))
+    g = P["band_side_gap"]
+    d["band"] = (d["shell"][0] + g, d["shell"][1] - g)
+    d["band_w"] = d["band"][1] - d["band"][0]
+    # 업라이트 실측 한계 (_upright 가 만드는 형상에서 그대로 유도)
+    d["lim_boss"] = -(92.0 - 24.0 - 30.0)          # 보스 바깥면 dz = -38
+    d["lim_body"] = -(92.0 - UPRIGHT_SEC[1] / 2.0)  # 몸통 바깥면 dz = -63
+    d["clr_boss"] = d["barrel"][0] - d["lim_boss"]
+    d["clr_body"] = d["shell"][0] - d["lim_body"]
+    d["clr_spoke"] = (-SPOKE_HALF_W) - d["web"][1]
+    d["r_band_out"] = P["drum_od"] / 2.0 + 0.5 + P["band_t"]
+    d["r_rim_in"] = 225.0 - 42.0 - 26.0             # 휠 림 내경 반경(powertrain3d 형상)
+    return d
+
+
+def _wedge_xy(a0, a1, r, h):
+    """로컬 XY 평면 각도 [a0,a1] deg, 반경 r, 두께 h 의 부채꼴 프리즘(중심 z=0)."""
+    n = max(2, int(abs(a1 - a0) / 5.0) + 1)
+    pts = [(0.0, 0.0)] + [(r * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
+                           r * math.sin(math.radians(a0 + (a1 - a0) * i / n)))
+                          for i in range(n + 1)]
+    return bd.extrude(bd.make_face(bd.Polyline(*pts, close=True)), h / 2, both=True)
+
+
+def _ax(side, d0, d1):
+    """dz 구간 -> (로컬 Z 중심, 높이). 로컬 Z 는 Rot(90,0,0) 으로 차량 -Y 가 된다."""
+    a, b = sorted((-side * d0, -side * d1))
+    return (a + b) / 2.0, (b - a)
+
+
+def _bar2d(p0, p1, w, h, label=None):
+    """로컬 XY 평면의 두 점을 잇는 바(면내 폭 w, 축방향 두께 h, 중심 z=0)."""
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    L = math.hypot(dx, dy)
+    g = bd.Pos((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, 0) * \
+        (bd.Rot(0, 0, math.degrees(math.atan2(dy, dx))) * bd.Box(L, w, h))
+    if label:
+        g.label = label
+    return g
+
+
+def park_cam_geom():
+    """[MECH-3] 캠 기구 기하를 **푼다**(코너 로컬 x_rel/z_rel, 단위 mm).
+
+    밴드 틈은 상단 중심, 끝단 각 = 90 -+ (360-wrap)/2.
+      인장단(T1)  : 밴드 접선방향으로 풀링크 -> 캠 레버 핀
+      캠 피벗     : 그 링크선에서 수직거리 a_band (= 밴드측 모멘트팔)
+      케이블 핀   : 피벗에서 arm_c 만큼 (= a_cable, 케이블은 이 팔에 수직으로 당긴다)
+    링크를 접선 '앞쪽'으로 놓으면 링크는 압축 스트럿이 되고 피벗이 드럼 전방으로
+    나와 고정단(후상방)과 자리가 겹치지 않는다 - 그래서 이 방향을 택했다.
+    """
+    P, C = PARK, PARK_CAM
+    half_gap = (360.0 - P["wrap_deg"]) / 2.0
+    a_t, a_f = math.radians(90.0 - half_gap), math.radians(90.0 + half_gap)
+    ear_t = (C["ear_r"] * math.cos(a_t), C["ear_r"] * math.sin(a_t))
+    ear_f = (C["ear_r"] * math.cos(a_f), C["ear_r"] * math.sin(a_f))
+    tan_t = (math.sin(a_t), -math.cos(a_t))          # 랩 안쪽으로 감기는 접선
+    rad_t = (math.cos(a_t), math.sin(a_t))
+    pin = (ear_t[0] + C["link_len"] * tan_t[0], ear_t[1] + C["link_len"] * tan_t[1])
+    piv = (pin[0] - C["a_band"] * rad_t[0], pin[1] - C["a_band"] * rad_t[1])
+    cab = (piv[0] + C["arm_c"][0], piv[1] + C["arm_c"][1])
+    a_cable = math.hypot(*C["arm_c"])
+    return dict(a_t_deg=math.degrees(a_t), a_f_deg=math.degrees(a_f),
+                ear_t=ear_t, ear_f=ear_f, tan_t=tan_t, pin=pin, piv=piv, cab=cab,
+                a_band=C["a_band"], a_cable=a_cable, ratio=a_cable / C["a_band"],
+                r_piv=math.hypot(*piv), r_cab=math.hypot(*cab),
+                r_pin=math.hypot(*pin))
+
+
+def park_mech(m_total_kg=DESIGN_MASS_KG, wheel_r_mm=225.0, n_wheel=2, n_corner=2):
+    """[MECH-3] 케이블 장력 -> 밴드 토크 **체인 공식**(캡스턴 포함) + 부재 SF.
+
+    (1) 유지요구   T_hold = m g sin(atan(grade)) r_wheel / n_wheel
+    (2) 캡스턴     T1/T2 = e^(mu theta),  T_hold = T1(1 - e^-mu.theta) r_drum
+    (3) 캠 레버    F_cable = T1 a_band / a_cable        (모멘트 평형)
+    (4) 이퀄라이저 F_lever = n_corner x F_cable          (좌우 병렬)
+    (5) 스트로크   해제 반경간극 c -> 밴드 끝 이동 = theta c
+                   -> 캠 회전 = 그것/a_band -> 케이블 행정 = 회전 x a_cable
+    부재는 전부 **지속하중**으로 본다(경사면 유지는 수 시간) -> 지속 허용치 지배.
+    """
+    C, G = PARK_CAM, park_cam_geom()
+    ph = _park_hold(m_total_kg, wheel_r_mm, n_wheel)
+    T1 = ph["T1"]
+    F_cable = T1 * G["a_band"] / G["a_cable"]
+    F_lever = n_corner * F_cable
+    d_end = ph["th"] * C["stroke_clear"]              # 밴드 끝단 이동량 [mm]
+    rot = d_end / G["a_band"]                         # 캠 회전 [rad]
+    s_cable = rot * G["a_cable"]                      # 케이블 행정 [mm]
+    # 캠 레버 뿌리 굽힘 : M = T1 a_band (= F_cable a_cable), Z = t w^2/6  -> w 를 푼다
+    M = F_cable * G["a_cable"]
+    t_lv = C["t_lever"]
+    w_lv = _ceil_q(math.sqrt(6.0 * SF_MIN * M / (t_lv * PLA_SUS_BEND)), 1.0)
+    sig_lv = 6.0 * M / (t_lv * w_lv ** 2)
+    # 핀 조인트: 강 핀은 전단이 압도적 여유지만 **PLA 보어 지압이 지배**한다.
+    # -> COTS 강 부싱(숄더 슬리브) OD 를 지압으로 푼다(손으로 적지 않는다).
+    d_pin = C["pin_d"]
+    R_piv = F_cable * (1.0 + G["ratio"])              # 피벗 반력 상한(동일선상 보수)
+    tau_pin = R_piv / (math.pi * d_pin ** 2 / 4.0)
+    d_bush_piv = _ceil_q(SF_MIN * R_piv / (t_lv * PLA_SUS_COMP), 2.0)
+    d_bush_pin = _ceil_q(SF_MIN * T1 / (t_lv * PLA_SUS_COMP), 2.0)
+    p_piv = R_piv / (d_bush_piv * t_lv)
+    p_pin = T1 / (d_bush_pin * t_lv)
+    # 밴드 귀(탭) 뿌리 전단 : 밴드 폭 x 두께
+    HL = hub_layout()
+    p_ear = T1 / (HL["band_w"] * PARK["band_t"])
+    # TPU 리턴 스프링 : 해제 방향 복원. 캠 회전을 되돌릴 만큼의 힘 + 케이블 처짐 흡수
+    F_ret = C["ret_frac"] * F_cable
+    A_ret = F_ret / (TPU_ESEC * C["ret_eps"])
+    ret_od = _ceil_q(math.sqrt(4.0 * A_ret / math.pi), 1.0)
+    M_ret = F_ret * G["a_cable"]
+    return dict(T_hold=ph["T_hold"], ratio_cap=ph["ratio"], T1=T1, T2=T1 / ph["ratio"],
+                a_band=G["a_band"], a_cable=G["a_cable"], lever_ratio=G["ratio"],
+                F_cable=F_cable, F_lever=F_lever, n_corner=n_corner,
+                d_end=d_end, rot_deg=math.degrees(rot), s_cable=s_cable,
+                M_lever=M, t_lever=t_lv, w_lever=w_lv, sig_lever=sig_lv,
+                SF_lever=PLA_SUS_BEND / sig_lv,
+                R_piv=R_piv, tau_pin=tau_pin, SF_pin=PIN_STEEL_TAU / tau_pin,
+                d_bush_piv=d_bush_piv, d_bush_pin=d_bush_pin,
+                p_piv=p_piv, SF_piv=PLA_SUS_COMP / p_piv,
+                p_pin=p_pin, SF_pin_bore=PLA_SUS_COMP / p_pin,
+                p_ear=p_ear, SF_ear=PLA_SUS_BEND / p_ear,
+                F_ret=F_ret, M_ret=M_ret, ret_od=ret_od,
+                ret_frac=M_ret / (T1 * G["a_band"]),
+                geom=G, band_w=HL["band_w"], band_t=PARK["band_t"],
+                r_band_out=HL["r_band_out"], r_rim_in=HL["r_rim_in"])
+
+
 def park_sizing(m_total_kg=DESIGN_MASS_KG, wheel_r_mm=225.0, n_wheel=2):
     """주차 브레이크(PLA 드럼 + PLA 밴드) 사이징. 정지 유지 전용 -> 소산에너지 0.
 
@@ -1979,26 +2171,123 @@ def park_sizing(m_total_kg=DESIGN_MASS_KG, wheel_r_mm=225.0, n_wheel=2):
                 p_lining=F_fric / A_lin, F_fric=F_fric)
 
 
-def _park_brake(x, y_c, z, side):
-    """PLA 주차 드럼 + PLA 밴드 + 앵커. 축 = 휠 축(Y)."""
-    P = PARK
+def knuckle_hub(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF):
+    """[MECH-3] 전륜 허브: 베어링 배럴 + **러그 플랜지**(powertrain3d 와 공용 스펙)
+    + 파일럿 스피곳. 종전엔 '보어 뚫린 관' 하나뿐이라 휠이 물릴 데가 없었다."""
+    assert LUG["pilot_d"] >= 2 * SPINDLE_R + 2 * LUG_PILOT_WALL, (
+        "LUG_PILOT_D %.1f 가 스핀들 Ø%.1f + 살 2x%.1f 를 못 담는다"
+        % (LUG["pilot_d"], 2 * SPINDLE_R, LUG_PILOT_WALL))
+    H = hub_layout(side, track_mm)
+    zc, h = _ax(side, *H["barrel"])
+    g = bd.Pos(0, 0, zc) * bd.Cylinder(HUB_R, h)                      # 베어링 배럴
+    # 러그 플랜지: 로컬 +Z 가 '바깥'이 되도록 side 에 맞춰 세운다
+    fl = lug_flange(bore_r=0.0, nut=True)
+    if side > 0:                       # 로컬 +Z -> 차량 -Y : side=+1 이면 뒤집는다
+        fl = bd.Rot(0, 180, 0) * fl
+    g += bd.Pos(0, 0, -side * H["face"]) * fl
+    g += bd.Pos(0, 0, _ax(side, *H["pilot"])[0]) * \
+        bd.Cylinder(LUG["pilot_d"] / 2.0, LUG["t_boss"])              # 파일럿 스피곳
+    g -= bd.Cylinder(SPINDLE_R, 400)                                  # 스핀들 관통
+    g = bd.Pos(x_axle, H["y"], axle_z) * (bd.Rot(90, 0, 0) * g)
+    g.label = "PLA_knuckle_hub"
+    return g
+
+
+def _park_brake(x, y_c, z, side, track_mm=TRACK_REF):
+    """[MECH-3] 주차 드럼 + 밴드 + 앵커 브래킷 + **캠 레버/풀링크/리턴/디텐트**.
+
+    좌표: 로컬 XY = 차량 (x_rel, z_rel), 로컬 +Z 는 Rot(90,0,0) 으로 차량 -Y.
+    축방향 자리는 전부 hub_layout(dz) -> _ax(side, ...) 로 나온다(리터럴 금지).
+    y_c 인자는 하위호환용으로만 남는다 - 실제 축방향은 hub_layout 이 정한다.
+    """
+    P, C = PARK, PARK_CAM
+    H = hub_layout(side, track_mm)
+    G = park_cam_geom()
+    at = lambda d0, d1: _ax(side, d0, d1)
+    place = lambda g: bd.Pos(x, H["y"], z) * (bd.Rot(90, 0, 0) * g)
     ro, ri = P["drum_od"] / 2.0, P["drum_od"] / 2.0 - P["drum_t"]
-    shell = bd.Cylinder(ro, P["drum_w"]) - bd.Cylinder(ri, P["drum_w"] + 2)
-    web = bd.Pos(0, 0, -P["drum_w"] / 2 + P["web_t"] / 2) * \
-        (bd.Cylinder(ri, P["web_t"]) - bd.Cylinder(HUB_R - 6, P["web_t"] + 2))
-    drum = bd.Pos(x, y_c, z) * (bd.Rot(90, 0, 0) * (shell + web))
+    out = []
+
+    # --- 드럼(회전부): 셸 + 웹. 웹은 러그 플랜지 안쪽면에 볼트로 물린다 ---
+    zc, h = at(*H["shell"])
+    drum = bd.Pos(0, 0, zc) * (bd.Cylinder(ro, h) - bd.Cylinder(ri, h + 2))
+    zc, h = at(*H["web"])
+    web = bd.Pos(0, 0, zc) * (bd.Cylinder(ri, h) - bd.Cylinder(HUB_R, h + 2))
+    for px, py in lug_xy(r=(HUB_R + ri) / 2.0, n=4, phase=0.0):   # 웹->허브 볼트공
+        web -= bd.Pos(px, py, zc) * bd.Cylinder(3.4, h + 2)
+    drum = drum + web
     drum.label = "PLA_park_drum"
+    out.append(place(drum))
 
-    bi = ro + 0.5
-    bo = bi + P["band_t"]
-    ring = bd.Cylinder(bo, P["band_w"]) - bd.Cylinder(bi, P["band_w"] + 2)
-    ring = ring - bd.Pos(bo / 2, bo / 2, 0) * bd.Box(bo, bo, P["band_w"] + 2)
-    band = bd.Pos(x, y_c, z) * (bd.Rot(90, 0, 0) * ring)
+    M = park_mech()
+    w_lv = M["w_lever"]
+
+    # --- 밴드(고정부): 랩 sector + 양끝 귀(핀 러그) ---
+    bi, bo = ro + 0.5, ro + 0.5 + P["band_t"]
+    zc, h = at(*H["band"])
+    ring = bd.Cylinder(bo, h) - bd.Cylinder(bi, h + 2)
+    ring -= _wedge_xy(G["a_t_deg"], G["a_f_deg"], bo * 1.2, h + 2)     # 상단 틈
+    band = bd.Pos(0, 0, zc) * ring
+    for ear, ang in ((G["ear_t"], G["a_t_deg"]), (G["ear_f"], G["a_f_deg"])):
+        eb = _bar2d((bi * math.cos(math.radians(ang)), bi * math.sin(math.radians(ang))),
+                    ear, 22.0, h)
+        band += bd.Pos(0, 0, zc) * eb
+        band -= bd.Pos(ear[0], ear[1], zc) * bd.Cylinder(C["pin_d"] / 2 + 0.2, h + 2)
     band.label = "PLA_park_band"
+    out.append(place(band))
 
-    anc = bd.Pos(x - 18, y_c, z + bo + 12) * bd.Box(40, P["band_w"] + 12, 24)
+    # --- 앵커 브래킷(고정부): 밴드 귀 바깥 환형 부채꼴. 업라이트 바깥면(dz=-63)에
+    #     면접촉으로 앉아 볼트로 물린다. 내경은 밴드 귀(ear_r) 밖으로 물러선다. ---
+    r0 = C["ear_r"] + 4.0
+    r1 = max(G["r_piv"], G["r_cab"]) + 14.0
+    zc, h = at(H["lim_body"], H["lim_body"] + C["plate_t"])
+    anc = bd.Pos(0, 0, zc) * (_wedge_xy(-14.0, G["a_f_deg"] + 10.0, r1, h)
+                              - bd.Cylinder(r0, h + 2))
+    for p, r in ((G["ear_f"], C["pin_d"]), (G["piv"], M["d_bush_piv"] / 2 + 5.0)):
+        anc += bd.Pos(p[0], p[1], zc) * bd.Cylinder(r, h)
+        anc -= bd.Pos(p[0], p[1], zc) * bd.Cylinder(C["pin_d"] / 2 + 0.2, h + 2)
+    # 디텐트(래칫 자리): 피벗 둘레 톱니 섹터. **유지 하중은 여기가 아니라 콕핏
+    # 레버의 래칫이 받는다** - 캠 행정이 3.3deg 뿐이라 코너 래칫은 분해능이 없다.
+    # 여기 톱니는 케이블 조정(초기 물림) 위치를 잠그는 자리다.
+    for i in range(C["n_tooth"]):
+        a = math.radians(-24.0 + 48.0 * i / max(C["n_tooth"] - 1, 1))
+        px = G["piv"][0] + C["ratchet_r"] * math.cos(a)
+        py = G["piv"][1] + C["ratchet_r"] * math.sin(a)
+        if math.hypot(px, py) < r0 + C["tooth_h"]:
+            continue
+        anc -= bd.Pos(px, py, zc) * bd.Cylinder(C["tooth_h"] / 2, h + 2)
     anc.label = "PLA_park_anchor"
-    return [drum, band, anc]
+    out.append(place(anc))
+
+    # --- 캠 레버(가동부) + 풀링크(압축 스트럿) ---
+    d0 = H["lim_body"] + C["plate_t"] + C["lever_gap"]
+    zc, h = at(d0, d0 + C["t_lever"])
+    lev = bd.Pos(0, 0, zc) * (_bar2d(G["pin"], G["piv"], w_lv, h)
+                              + _bar2d(G["piv"], G["cab"], w_lv, h))
+    for p in (G["pin"], G["piv"], G["cab"]):
+        lev -= bd.Pos(p[0], p[1], zc) * bd.Cylinder(C["pin_d"] / 2 + 0.2, h + 2)
+    lev.label = "PLA_park_cam"
+    out.append(place(lev))
+
+    link = bd.Pos(0, 0, zc) * _bar2d(G["ear_t"], G["pin"], 22.0, h * 0.5)
+    link.label = "PLA_park_link"
+    out.append(place(link))
+
+    # --- TPU 리턴 스프링 블록: 캠을 해제방향으로 되민다(앵커판 <-> 레버 사이) ---
+    rp = (G["cab"][0] - C["arm_c"][0] * 0.5, G["cab"][1] - C["arm_c"][1] * 0.5)
+    ret = bd.Pos(rp[0], rp[1], zc) * bd.Cylinder(M["ret_od"] / 2, C["ret_h"])
+    ret.label = "TPU_park_return"
+    out.append(place(ret))
+
+    # --- 케이블 스톱(아우터 하우징 정지 + 조정 너트 자리) : 앵커 판재 위 ---
+    ang = math.radians(-8.0)
+    rr = (r0 + r1) / 2.0
+    zc, h = at(H["lim_body"], H["lim_body"] + C["plate_t"] * 1.8)
+    ca = bd.Pos(rr * math.cos(ang), rr * math.sin(ang), zc) * \
+        (bd.Cylinder(9.0, h) - bd.Cylinder(3.2, h + 2))
+    ca.label = "PLA_park_cable_stop"
+    out.append(place(ca))
+    return out
 
 
 def lca_pivots(side=1, x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF):
@@ -2057,12 +2346,10 @@ def front_corner(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_RE
     # --- 스핀들(PLA, 허브축 Y) + 허브 (COTS 6008 볼베어링 2개가 이 시트에 앉는다) ---
     parts += _rod((x_axle, y - side * 45, axle_z), (x_axle, y + side * 55, axle_z),
                   SPINDLE_R, "PLA_spindle")
-    hub = bd.Pos(x_axle, y, axle_z) * (bd.Rot(90, 0, 0) *
-          (bd.Cylinder(HUB_R, HUB_W) - bd.Cylinder(SPINDLE_R, HUB_W + 4)))
-    hub.label = "PLA_knuckle_hub"; parts.append(hub)
+    parts.append(knuckle_hub(side, x_axle, track_mm, axle_z))
 
-    # --- 주차 브레이크(PLA 드럼 + 밴드). 마찰 로터/캘리퍼/브래킷은 삭제됐다 ---
-    parts += _park_brake(x_axle, y - side * 30, axle_z, side)
+    # --- 주차 브레이크(PLA 드럼 + 밴드 + 캠 기구). 마찰 로터/캘리퍼는 삭제됐다 ---
+    parts += _park_brake(x_axle, y, axle_z, side, track_mm)
 
     # --- 조향암(PLA 직사각봉) + 타이로드(PLA 원봉) ---
     # 인보드 볼(구)은 랙이 이미 갖고 있으므로 여기선 만들지 않는다(이중모델링 금지).
@@ -2470,6 +2757,96 @@ def splice_report(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_R
     return fails
 
 
+def mech3_report():
+    """[MECH-3] 전륜 허브 러그 정합 + 주차 밴드 액추에이션 체인. 반환: 실패 목록."""
+    fails = []
+    H, M, G, C = hub_layout(), park_mech(), park_cam_geom(), PARK_CAM
+    print("-" * 78)
+    print("  [MECH-3] 전륜 허브 축방향 배치 (dz = 휠 평면 기준, 바깥 +)")
+    print("-" * 78)
+    print("  파일럿 Ø%.0f(powertrain3d 단일선언) vs 스핀들 Ø%.1f + 살 2x%.1f = %.1f "
+          "-> %s" % (LUG["pilot_d"], 2 * SPINDLE_R, LUG_PILOT_WALL,
+                     2 * SPINDLE_R + 2 * LUG_PILOT_WALL,
+                     "OK" if LUG["pilot_d"] >= 2 * SPINDLE_R + 2 * LUG_PILOT_WALL
+                     else "[!] 부족"))
+    for k, nm in (("pilot", "파일럿 스피곳"), ("flange", "러그 플랜지 R%.0f" % LUG["r_flange"]),
+                  ("barrel", "베어링 배럴 R%.0f (6008 x2 배면조합)" % HUB_R),
+                  ("web", "드럼 웹"), ("shell", "드럼 셸 Ø%.0f" % PARK["drum_od"]),
+                  ("band", "밴드 (폭 %.0f)" % H["band_w"])):
+        print("    %-34s dz %7.1f .. %7.1f" % (nm, H[k][0], H[k][1]))
+    for nm, v, lim in (("배럴 안쪽끝 vs 업라이트 보스면(-38)", H["clr_boss"], 0.5),
+                       ("드럼 셸 안쪽끝 vs 업라이트 몸통면(-63)", H["clr_body"], 0.5),
+                       ("드럼 웹 바깥면 vs 휠 스포크(+-%.0f)" % SPOKE_HALF_W,
+                        H["clr_spoke"], 0.5)):
+        ok = v >= lim
+        print("    %-40s 여유 %6.1f mm %s" % (nm, v, "OK" if ok else "[!]"))
+        if not ok:
+            fails.append("허브 축방향 여유 %s = %.1f mm" % (nm, v))
+    print("    반경 창: 밴드 외경 %.1f  <  기구 %.1f~%.1f  <  림 내경 %.0f"
+          % (H["r_band_out"], G["r_piv"] - M["w_lever"] / 2,
+             G["r_cab"] + M["w_lever"] / 2, H["r_rim_in"]))
+    for nm, v in (("기구 최소반경 - 밴드 외경",
+                   G["r_piv"] - M["w_lever"] / 2 - H["r_band_out"]),
+                  ("림 내경 - 기구 최대반경",
+                   H["r_rim_in"] - (G["r_cab"] + M["w_lever"] / 2))):
+        ok = v >= 2.0
+        print("      %-34s %6.1f mm %s" % (nm, v, "OK" if ok else "[!]"))
+        if not ok:
+            fails.append("주차기구 반경 여유 %s = %.1f mm" % (nm, v))
+
+    print("-" * 78)
+    print("  [MECH-3] 주차 밴드 액추에이션 체인 (케이블 -> 캠 -> 밴드 -> 드럼 토크)")
+    print("-" * 78)
+    print("  (1) 유지요구  T_hold = m g sin(atan(%.2f)) r_wheel / %d = %.1f N.m/휠"
+          % (PARK["grade"], 2, M["T_hold"]))
+    print("  (2) 캡스턴    T1/T2 = e^(mu theta) = e^(%.2f x %.3f) = %.2f"
+          % (TPU_MU_BAND, math.radians(PARK["wrap_deg"]), M["ratio_cap"]))
+    print("                T_hold = T1 (1 - 1/ratio) r_drum -> T1 = %.0f N, T2 = %.0f N"
+          % (M["T1"], M["T2"]))
+    print("  (3) 캠 레버   밴드 끝(%.0fdeg) -> 접선 풀링크 %.0fmm -> 캠 핀"
+          % (G["a_t_deg"], C["link_len"]))
+    print("                a_band = %.0f / a_cable = %.1f -> 레버비 %.2f"
+          % (M["a_band"], M["a_cable"], M["lever_ratio"]))
+    print("                F_cable = T1 a_band / a_cable = %.0f N (코너당)"
+          % M["F_cable"])
+    print("  (4) 이퀄라이저 F_lever = %d x F_cable = %.0f N (콕핏 레버/페달 입력측)"
+          % (M["n_corner"], M["F_lever"]))
+    print("  (5) 스트로크  해제 반경간극 %.1fmm -> 밴드끝 이동 theta c = %.2fmm"
+          % (C["stroke_clear"], M["d_end"]))
+    print("                -> 캠 회전 %.2fdeg -> 케이블 행정 %.2f mm (코너당)"
+          % (M["rot_deg"], M["s_cable"]))
+    print("  [정직] 패키징(밴드 외경 %.1f <-> 림 내경 %.0f)이 레버비를 %.2f 로 묶는다."
+          % (H["r_band_out"], H["r_rim_in"], M["lever_ratio"]))
+    print("         부족한 배력은 콕핏 페달/레버비가 담당한다(cockpit3d 가 이 F_lever")
+    print("         를 그대로 받아 페달비를 푼다 - 값을 다시 유도하지 않는다).")
+    print("         캠 행정이 %.1fdeg 뿐이라 **유지 래칫을 코너에 둘 수 없다**"
+          % M["rot_deg"])
+    print("         (톱니 1개당 회전이 행정보다 크다). 코너 톱니 %d개는 케이블 초기"
+          % C["n_tooth"])
+    print("         물림을 잠그는 '조정 디텐트'이고, 유지 래칫은 콕핏 레버가 갖는다.")
+    print("  부재 (주차 = 지속하중 -> 지속 허용치로만 판정)")
+    print("    %-30s%10s%10s%8s" % ("항목", "수요MPa", "허용MPa", "지속SF"))
+    rows = (("캠 레버 뿌리 굽힘 %.0fx%.0f" % (M["w_lever"], M["t_lever"]),
+             M["sig_lever"], PLA_SUS_BEND, M["SF_lever"]),
+            ("피벗 보어 지압(강부싱 Ø%.0f)" % M["d_bush_piv"], M["p_piv"],
+             PLA_SUS_COMP, M["SF_piv"]),
+            ("링크 핀 보어 지압(Ø%.0f)" % M["d_bush_pin"], M["p_pin"],
+             PLA_SUS_COMP, M["SF_pin_bore"]),
+            ("밴드 귀 뿌리 인장 %.0fx%.0f" % (M["band_w"], M["band_t"]),
+             M["p_ear"], PLA_SUS_BEND, M["SF_ear"]),
+            ("피벗 핀 전단 (강 8.8 M%.0f)" % C["pin_d"], M["tau_pin"],
+             PIN_STEEL_TAU, M["SF_pin"]))
+    for nm, dem, allw, sf in rows:
+        print("    %-30s%10.2f%10.2f%8.2f%s"
+              % (nm, dem, allw, sf, "" if sf >= SF_MIN else "  [!]"))
+        if sf < SF_MIN:
+            fails.append("주차기구 %s SF %.2f" % (nm, sf))
+    print("    TPU 리턴 블록 Ø%.0f x %.0f : F_ret = %.0f N = 작용력의 %.0f%% "
+          "(해제 복원 전용, 작용을 방해하지 않을 만큼만)"
+          % (M["ret_od"], C["ret_h"], M["F_ret"], 100 * C["ret_frac"]))
+    return fails
+
+
 def sizing_report():
     """전 PLA/TPU 재사이징의 공식-수치-SF 를 한 번에 출력. 반환: 실패 목록."""
     fails = []
@@ -2593,6 +2970,8 @@ def sizing_report():
             fails.append("주차브레이크 %s 지속 SF %.2f" % (nm, sf_s))
     print("    라이닝 평균 면압 %.3f MPa (정지 유지 전용 -> 소산에너지 0, Tg 무관)"
           % pb["p_lining"])
+
+    fails += mech3_report()
 
     # ---- 라벨 감사 + COTS 예외 ----
     labs, bad, mats = label_audit()

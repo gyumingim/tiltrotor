@@ -45,6 +45,9 @@ PT_ROT_DEG = 0.0
 # 랙 배치(전축 기준): x 855, z 287. 상수 재선언 금지 — 조향 하드포인트 진실원천에서
 # 받는다(서스펜션의 타이로드 인보드 볼도 같은 값으로 찍힌다 -> 링크 폐합).
 STEER_DX, STEER_DZ = STEER_GEOM["rack_dx"], STEER_GEOM["rack_dz"]
+# [MECH-3] 운전석. +X 전방/+Z 상방 우수좌표계에서 운전자의 오른쪽은 -Y 이므로
+# y>0 좌석 = 좌핸들. 콕핏(칼럼/페달/벨트앵커)이 이 쪽에 붙는다.
+DRIVER_SIDE = +1
 
 
 def _frame_refs(wheelbase_m=WHEELBASE_M):
@@ -277,6 +280,12 @@ def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=WHEELBASE_M, carve=True
     st = bd.Pos(ax_f + STEER_DX, 0, AXLE_Z + STEER_DZ) * steering_rack()
     st.label = "steering"
     subs.append(st)
+
+    # [MECH-3] 콕핏: 조향 칼럼 + 스티어링 휠 + 페달 + 시트벨트 앵커.
+    # cockpit3d 는 이미 **차량 좌표**로 만든다(H점을 시트 솔리드 실측에서 유도하고,
+    # 칼럼 하단은 랙 피니언 입력을 느슨결합으로 읽는다) -> 여기서는 위치를 주지 않는다.
+    from ev.cockpit3d import build_cockpit
+    subs.append(build_cockpit(ax_f, AXLE_Z, side=DRIVER_SIDE))
 
     comp = bd.Compound(children=subs); comp.label = "vehicle"
     return comp

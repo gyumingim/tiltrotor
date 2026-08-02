@@ -56,6 +56,154 @@ def _ceil_q(x, q=1.0):
     return math.ceil(x / q - 1e-9) * q
 
 
+# ===================== [MECH-3] 휠-허브 러그 체결 (단일 진실원천) ==================
+# 종전 wheel() 의 허브는 '보어 뚫린 관' 하나였다 - 휠이 축에 **꽂혀만 있고** 토크를
+# 전달할 형상이 없었다(전륜은 보어 Ø32 인데 스핀들이 Ø44 라 애초에 안 들어간다).
+# 여기서 러그 체결면을 하나 정의하고 구동측(반축)과 전륜(너클)이 **같은 스펙**을 쓴다.
+#
+# 좌우 공용 단일 SKU 원칙: wheel() 은 4개 바퀴에 그대로 쓰인다(좌/우, 전/후 모두).
+# 따라서 러그 인터페이스는 **축대칭**이어야 한다 - 휠쪽은 관통공만 두고(어느 면이
+# 바깥이 되어도 같다), 육각 너트 포켓은 전부 허브쪽 플랜지가 갖는다.
+LUG_N = 4                # 러그 볼트 수 (요구사양)
+LUG_BOLT_D = 8.0         # M8 (COTS 8.8) - 요구사양
+LUG_CLR = 8.4            # 통과공 Ø
+LUG_EDGE_K = 1.5         # 연단거리 하한 = 이 계수 x 볼트경 (판재 관용값)
+LUG_NUT_AF = 13.0        # M8 육각너트 대변 af (DIN934)
+LUG_NUT_H = 6.8          # M8 육각너트 높이
+LUG_NUT_FIT = 0.4        # 너트 포켓 사방 간극 (FDM 삽입 끼움)
+LUG_WASHER_OD = 24.0     # 대형 와셔 OD (DIN9021 M8) - PLA 면압 완화용, 표준 와셔 금지
+LUG_TORQUE_NM = 2.5      # 러그 조임토크 [N.m] - 아래 접촉면압이 정한 값(강 볼트 기준 아님)
+LUG_K_TORQUE = 0.20      # 토크계수 K (건조 도금) : T = K d F_preload
+LUG_MU_PLA = 0.30        # PLA-PLA 건조 마찰계수 (문헌 0.3~0.5 의 하한)
+LUG_PILOT_D = 50.0       # 파일럿 스피곳 Ø [mm] - **패키징 상수**. 전륜 스핀들
+#   (suspension3d.SPINDLE_R 는 하중이 푸는 값)이 이 안에 살 두께 3mm 를 남기고
+#   들어가야 한다. suspension3d 가 import 시점에 assert 로 감시한다(값 재선언 금지).
+LUG_PILOT_FIT = 0.30     # 파일럿 <-> 휠 보어 사방 간극 (슬라이딩 정합)
+LUG_PILOT_WALL = 3.0     # 파일럿 스피곳 최소 살두께 (assert 기준)
+LUG_T_MIN = 14.0         # 러그 보스 최소 두께 [mm] - 강도가 아니라 **공정 하한**:
+#   소켓렌치 진입 + FDM 층방향 굽힘 여유. 이 값이 지배하면 리포트가 그렇게 찍는다.
+LUG_WEB_T = 8.0          # 허브 디스크 웹 두께(보스 사이) [mm] - 보스만 두껍게 간다
+LUG_GRID = 5.0           # PCD 제작 눈금 [mm]
+SPOKE_HALF_W = 20.0      # 스포크 축방향 반폭 [mm] - 종전 width*0.5/2 = 37.5 였다.
+#   주차 드럼/밴드(전륜)가 휠 안쪽 축방향 -23mm 부터 들어오므로 스포크가 그 자리를
+#   비켜야 한다. suspension3d.hub_layout() 이 이 값을 읽어 여유를 assert 한다.
+LUG_STEEL_TAU = 384.0    # 8.8 볼트 전단 허용 (0.6 x 640 MPa, 문헌 라벨)
+
+
+def lug_solve(T_Nm, sigma_bear, tau_shear, n=LUG_N, d=LUG_BOLT_D, sf=SPLIT_SF,
+              pilot_d=LUG_PILOT_D):
+    """휠 러그 체결을 **푼다**(손으로 적은 치수 없음). 반환 dict 가 유일 진실원천.
+
+    하중: 휠 토크는 주행 중에만 걸리는 **과도** 하중이다 -> derive() 의 과도 허용치
+    (sigma_bear / tau_shear)를 그대로 쓰고 이 함수는 재선언하지 않는다.
+    전륜에는 구동토크가 없지만 **주차 밴드 토크**가 같은 러그를 지난다. 두 값 중
+    큰 쪽(= 구동 T_wheel)으로 한 벌만 설계해 좌우/전후 공용으로 쓴다.
+
+    공식 (전부 SF>=sf 를 만족하는 최소값을 푼다)
+      (0) 파일럿 Ø 는 패키징이 준다(LUG_PILOT_D). 볼트 구멍은 그 밖으로 나가야 한다.
+      (1) PCD : 구멍 연단거리 e 를 파일럿 보어와 플랜지 외곽 양쪽에서 확보
+              PCD = 2(pilot_d/2 + e + d/2),  LUG_GRID 눈금 올림
+      (2) 볼트 1개 접선력  F = 2000 T /(n PCD)      [N]
+      (3) PLA 구멍 지압    p = F/(d t) <= sigma/sf          -> t (보스 두께)
+      (4) PLA 뜯김(전단아웃) tau = F/(2 e t) <= tau/sf      -> e
+          (1)(3)(4) 는 서로 물려 있어 e 를 갱신하며 3회 반복한다.
+      (5) 강 볼트 전단     tau_b = F/(pi d^2/4) <= 384/sf
+      (6) 마찰 분담(참고)  F_p = T_torque/(K d),  T_fric = n mu F_p PCD/2
+          와셔 접촉면압 p_w = F_p/A_washer 는 **지속** 하중이다(볼트는 늘 조여 있다).
+          그래서 마찰은 '용량'에 넣지 않는다 - PLA 는 상온에서도 크리프해 프리로드가
+          시간에 따라 풀린다. 러그 전단/지압 경로 단독으로 SF>=sf 를 만족시키고,
+          마찰은 계산해서 '비계상 여유'로만 출력한다(정직).
+    """
+    T = T_Nm * 1000.0
+    e = LUG_EDGE_K * d
+    pcd = t = F = 0.0
+    for _ in range(3):
+        pcd = _ceil_q(2.0 * (pilot_d / 2.0 + e + d / 2.0), LUG_GRID)
+        F = 2.0 * T / (n * pcd)
+        t = _ceil_q(max(F * sf / (d * sigma_bear), LUG_T_MIN), 1.0)
+        e_new = max(LUG_EDGE_K * d, F * sf / (2.0 * t * tau_shear))
+        if abs(e_new - e) < 1e-9:
+            e = e_new
+            break
+        e = _ceil_q(e_new, 0.5)
+    r_pcd = pcd / 2.0
+    p_bear = F / (d * t)
+    tau_out = F / (2.0 * e * t)
+    tau_bolt = F / (math.pi * d ** 2 / 4.0)
+    # 허브측 플랜지: 너트 포켓이 살을 파먹으므로 지압 유효두께는 '포켓 아래'뿐이다
+    t_bear_req = _ceil_q(F * sf / (d * sigma_bear), 1.0)
+    t_fl = _ceil_q(max(t_bear_req, 8.0) + LUG_NUT_H + LUG_NUT_FIT, 1.0)
+    # 마찰(비계상)
+    F_p = LUG_TORQUE_NM * 1000.0 / (LUG_K_TORQUE * d)
+    a_w = math.pi * (LUG_WASHER_OD ** 2 - LUG_CLR ** 2) / 4.0
+    T_fric = n * LUG_MU_PLA * F_p * r_pcd / 1000.0
+    T_cap = n * (d * t * sigma_bear) * r_pcd / 1000.0     # 지압 한계 러그 용량
+    return dict(n=n, d=d, clr=LUG_CLR, pcd=pcd, r_pcd=r_pcd, e_edge=e,
+                t_boss=t, t_web=min(LUG_WEB_T, t), d_boss=d + 2.0 * e,
+                r_flange=_ceil_q(r_pcd + e + d / 2.0, 1.0),
+                pilot_d=pilot_d, bore_r=pilot_d / 2.0 + LUG_PILOT_FIT,
+                t_fl=t_fl, t_bear_req=t_bear_req, T_Nm=T_Nm, F_bolt=F,
+                p_bear=p_bear, SF_bear=sigma_bear / p_bear,
+                tau_out=tau_out, SF_out=tau_shear / tau_out,
+                tau_bolt=tau_bolt, SF_bolt=LUG_STEEL_TAU / tau_bolt,
+                T_cap=T_cap, SF_cap=T_cap / T_Nm,
+                F_preload=F_p, p_washer=F_p / a_w, A_washer=a_w, T_fric=T_fric,
+                sigma_bear=sigma_bear, tau_shear=tau_shear, sf_req=sf,
+                nut_af=LUG_NUT_AF, nut_h=LUG_NUT_H, nut_fit=LUG_NUT_FIT,
+                torque_Nm=LUG_TORQUE_NM, washer_od=LUG_WASHER_OD, mu=LUG_MU_PLA)
+
+
+def _lug_des(motor_torque=20.0, wheel_dia=450.0):
+    return D.derive(motor_torque, wheel_dia=wheel_dia, n_stages=2, duty="continuous",
+                    reducer="spur")
+
+
+_D0 = _lug_des()
+# 모듈 전역 러그 스펙. 휠은 4개가 같은 부품이므로 스펙도 하나뿐이다.
+LUG = lug_solve(_D0["T_wheel"], _D0["sigma_bend"], _D0["tau_shear"])
+
+
+def lug_angles(n=None, phase=None):
+    """러그 볼트 각도 [rad]. 위상은 스포크 '사이'로 둔다(스포크 뿌리 관통 금지)."""
+    n = LUG["n"] if n is None else n
+    ph = (math.pi / n) if phase is None else phase
+    return [2.0 * math.pi * i / n + ph for i in range(n)]
+
+
+def lug_xy(r=None, n=None, phase=None):
+    r = LUG["r_pcd"] if r is None else r
+    return [(r * math.cos(a), r * math.sin(a)) for a in lug_angles(n, phase)]
+
+
+def lug_cuts(t_fl, nut=True, deep=None):
+    """러그 관통공(+선택적 육각 너트 포켓) 절삭툴. 로컬 +Z = 바깥(휠쪽),
+    체결면 z=0, 플랜지는 z=-t_fl..0 에 있다고 본다. 너트 포켓은 z=-t_fl 면에서 판다."""
+    dep = t_fl * 4.0 if deep is None else deep
+    hp = LUG["nut_h"] + LUG["nut_fit"]
+    out = []
+    for px, py in lug_xy():
+        out.append(bd.Pos(px, py, 0) * bd.Cylinder(LUG["clr"] / 2.0, dep))
+        if nut:
+            out.append(bd.Pos(px, py, 0) *
+                       _hex_prism(LUG["nut_af"] + LUG["nut_fit"], hp,
+                                  -t_fl + hp / 2.0))
+    return out
+
+
+def lug_flange(bore_r=0.0, t_fl=None, nut=True, extra=None):
+    """허브측 러그 플랜지(원판 + 너트 포켓). 로컬 +Z = 바깥, 체결면 z=0.
+    구동측(drive_hub)과 전륜측(suspension3d.knuckle_hub)이 이 하나를 공유한다."""
+    t = LUG["t_fl"] if t_fl is None else t_fl
+    g = bd.Pos(0, 0, -t / 2.0) * bd.Cylinder(LUG["r_flange"], t)
+    if extra is not None:
+        g = g + extra
+    if bore_r > 0:
+        g -= bd.Cylinder(bore_r, t * 6.0)
+    for c in lug_cuts(t, nut=nut):
+        g -= c
+    return g
+
+
 def motor(dia=None, length=None, bore=None):
     """[호환 래퍼] 실물 목업은 gearbox_spur3d.motor_mockup() 이 단일소스다.
     구시그니처(dia/length/bore)는 무시된다 - 실모터는 □130 각플랜지라 dia 가 없다."""
@@ -177,6 +325,35 @@ def halfshaft_segment(hs, hex_lo=False, hex_hi=True, label="PLA_halfshaft_seg"):
     return g
 
 
+SLEEVE_WALL = 5.0        # 육각 소켓 슬리브 최소 살두께 [mm]
+SOCKET_BACK = 6.0        # 소켓 바닥(막힌 쪽) 살두께 [mm]
+
+
+def drive_hub(hs, label="PLA_drive_hub"):
+    """[MECH-3] 구동측 휠 허브. 로컬 +Z = 바깥, 러그 체결면 z = 0.
+
+    반축 바깥끝 육각 스터브를 소켓으로 받아(halfshaft 와 같은 육각 규격 - 규격을
+    두 번 선언하지 않는다) 러그 플랜지로 바퀴에 넘긴다. 축방향 구속은 커플러와
+    같은 방식(십자 M6)이고, 반경방향 정합은 파일럿 스피곳이 한다.
+
+      z <  0 : 육각 소켓 슬리브 (반축 스터브가 들어온다)
+      z = 0  : 러그 체결면(휠 보스가 여기 닿는다) + 육각 너트 포켓
+      z >  0 : 파일럿 스피곳 Ø LUG_PILOT_D (휠 보어에 들어간다)
+    """
+    L = LUG
+    od = _ceil_q(hs["across_corner"] + HEX_FIT + 2 * SLEEVE_WALL, 1.0)
+    sl = hs["L_eng"] + SOCKET_BACK
+    g = bd.Pos(0, 0, -sl / 2.0) * bd.Cylinder(od / 2.0, sl)                 # 슬리브
+    g += bd.Pos(0, 0, L["t_boss"] / 2.0) * bd.Cylinder(L["pilot_d"] / 2.0,
+                                                       L["t_boss"])         # 스피곳
+    g = lug_flange(bore_r=0.0, nut=True, extra=g)                           # 플랜지 융합
+    g -= _hex_prism(hs["af"] + HEX_FIT, hs["L_eng"], -hs["L_eng"] / 2.0)    # 육각 소켓
+    g -= bd.Pos(0, 0, -hs["L_eng"] / 2.0) * \
+        (bd.Rot(90, 0, 0) * bd.Cylinder(XBOLT_CLR / 2, od * 2))             # 십자볼트
+    g.label = label
+    return g
+
+
 def halfshaft_coupler(hs, label="PLA_halfshaft_coupler"):
     """육각 소켓 커플러 슬리브(로컬 +Z = 축, 중심 z=0)."""
     g = bd.Cylinder(hs["od"] / 2, hs["sleeve_len"])
@@ -287,14 +464,31 @@ def wheel(dia=450.0, width=WHEEL_WIDTH, bore=55.0, n_spoke=6, split=True):
             sec.label = "RIM_alloy_seg"
             parts.append(sec)
 
-    hub = bd.Cylinder(46, w_rim) - bd.Cylinder(bore / 2, width)
+    # ---- 허브(러그 체결판) ----
+    # [MECH-3] 종전 '보어 뚫린 Ø92 x 108 관'을 폐기한다. 그 관은 축에 꽂혀 있을 뿐
+    # 토크를 전달할 형상이 하나도 없었고, 전륜에서는 보어(Ø32)가 스핀들(Ø44)보다
+    # 작아 물리적으로 끼워지지도 않았다. 대신 러그 플랜지 디스크로 바꾼다:
+    #   * 보어 = 파일럿 스피곳 Ø50 + 간극 (반경방향 정합 = 파일럿이 잡는다)
+    #   * 러그 보스 4개(Ø d_boss x t_boss) = 토크 전달 (지압/전단아웃으로 사이징)
+    #   * 웹은 얇게(t_web) -> 종전 관 대비 오히려 가볍다(lug_report 가 수치 출력)
+    # 보스는 z=0 대칭이라 **어느 면이 바깥이 되어도 같다** = 좌우/전후 공용 1 SKU.
+    # 인자 bore 는 구시그니처 호환용으로만 남는다(파일럿이 보어를 정한다).
+    L = LUG
+    hub = bd.Cylinder(L["r_flange"], L["t_web"])
+    for px, py in lug_xy():
+        hub += bd.Pos(px, py, 0) * bd.Cylinder(L["d_boss"] / 2.0, L["t_boss"])
+    hub -= bd.Cylinder(L["bore_r"], L["t_boss"] * 3)
+    for px, py in lug_xy():
+        hub -= bd.Pos(px, py, 0) * bd.Cylinder(L["clr"] / 2.0, L["t_boss"] * 3)
     hub.label = "PLA_hub"
     parts.append(hub)
+    r_hub = L["r_flange"]
     for i in range(n_spoke):                            # 스포크(허니컴 느낌 격벽)
         ang = math.radians(360 * i / n_spoke)
-        r_mid = (r_ri + 46) / 2
+        r_mid = (r_ri + r_hub) / 2
         sp = bd.Pos(r_mid * math.cos(ang), r_mid * math.sin(ang), 0) * \
-            (bd.Rot(0, 0, math.degrees(ang)) * bd.Box(r_ri - 46, 16, width * 0.5))
+            (bd.Rot(0, 0, math.degrees(ang)) * bd.Box(r_ri - r_hub, 16,
+                                                      2 * SPOKE_HALF_W))
         sp.label = "PLA_spoke"
         parts.append(sp)
     g = bd.Compound(children=parts); g.label = "wheel"
@@ -359,13 +553,18 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
     # --- 반축 + 허브 베어링. 좌측 반축은 중공 퀼 안을 관통해 좌륜으로 나간다 ---
     # [W2D] 반축 스팬은 베드 Z(256)를 넘는다 -> halfshaft_split() 이 푼 n분할 +
     # 육각 소켓 커플러. 세그먼트는 뒤집어 쓰는 **같은 부품**이다.
-    hs = halfshaft_split(des["T_wheel"], d_ax, half - diff_half,
+    # [MECH-3] 반축은 이제 휠 중심이 아니라 **러그 체결면**(휠 보스 안쪽면)에서 끝난다
+    # -> 스팬에서 LUG t_boss/2 를 뺀다. 그 자리에 drive_hub 가 앉아 육각을 받는다.
+    z_face = half - LUG["t_boss"] / 2.0
+    hs = halfshaft_split(des["T_wheel"], d_ax, z_face - diff_half,
                          des["tau_shear"], des["sigma_bend"])
     for s in (+1, -1):
         # 좌/우 세그먼트는 같은 부품이다(뒤집어 쓴다) -> 라벨을 나누지 않는다.
-        # parts_export 가 부피 클러스터로 묶어 STL 1개 x qty 로 낸다.
+        # [MECH-3] 이제 **모든 세그먼트가 양끝 육각**이다: 바깥끝은 drive_hub 소켓,
+        # 안쪽끝은 차동 사이드기어 헥스 결합(MECH-1)이 받는다. 전 세그먼트가 (T,T)로
+        # 동일하므로 SKU 는 여전히 1종이다(종전 (F,T)/(T,F) 도 1종이었다).
         for k in range(hs["n_seg"]):
-            seg = halfshaft_segment(hs, hex_lo=(k > 0), hex_hi=(k < hs["n_seg"] - 1),
+            seg = halfshaft_segment(hs, hex_lo=True, hex_hi=True,
                                     label="PLA_halfshaft_seg")
             z_a = s * (diff_half + k * hs["seg_len"])
             loc = bd.Pos(0, 0, z_a) if s > 0 else bd.Pos(0, 0, z_a) * bd.Rot(0, 180, 0)
@@ -379,6 +578,14 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
                                               bd.Cylinder(bg[0] / 2, bg[2] * 1.2))
         bc.label = f"STEEL_bearing_{bg[3]}"
         parts.append(bc)
+        # --- [MECH-3] 구동 허브(육각 소켓 -> 러그 플랜지 -> 파일럿) ---
+        dh = drive_hub(hs)
+        loc = bd.Pos(0, 0, s * z_face)
+        if s < 0:                       # 로컬 +Z(바깥) 를 차량 바깥으로 뒤집는다
+            loc = loc * bd.Rot(0, 180, 0)
+        dh2 = loc * dh
+        dh2.label = "PLA_drive_hub"
+        parts.append(dh2)
 
     # --- 바퀴 2 (반축 끝) ---
     for s in (+1, -1):
@@ -411,12 +618,17 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
             ("M%.0f 볼트/너트 x%d + Ø%.0f 도웰 x%d"
              % (RIM_BOLT_D, 4 * 2 * wheel_split_counts(wheel_dia, 6)["rim"]["n"],
                 GB.DOWEL_D, 4 * wheel_split_counts(wheel_dia, 6)["rim"]["n"]),
-             "림 섹터 랩 조인트 (휠 4개) [W2D]")],
+             "림 섹터 랩 조인트 (휠 4개) [W2D]"),
+            ("M%.0f x%d 볼트/육각너트 8.8 + Ø%.0f 대형와셔 x%d"
+             % (LUG["d"], 4 * LUG["n"], LUG["washer_od"], 4 * LUG["n"]),
+             "휠 러그 (바퀴 4개 x %d, PCD %.0f, 조임 %.1fN.m) [MECH-3]"
+             % (LUG["n"], LUG["pcd"], LUG["torque_Nm"]))],
         gear_split_objs=gi["gear_split_objs"],
         brake_flange=dict(gi["brake"], coupling_len=round(L, 1)),
         diff_half=round(diff_half, 2), axle_dia=d_ax, track_mm=track_mm,
         n_planet=n_planet,                      # 레거시 키(스퍼에선 의미 없음)
         halfshaft=hs, wheel_split=wheel_split_counts(wheel_dia, 6),
+        lug=LUG, lug_face_dz=LUG["t_boss"] / 2.0,
     )
     return comp, info
 
@@ -453,6 +665,59 @@ def _leaves(node, out=None, loc=None):
     else:
         out.append((getattr(node, "label", "?"), L * node))
     return out
+
+
+def lug_report(des=None, sf=SPLIT_SF):
+    """[MECH-3] 휠-허브 러그 체결: 공식 -> 수치 -> SF. 반환 = 실패 목록."""
+    des = _lug_des() if des is None else des
+    L = LUG
+    fails = []
+    print("-" * 78)
+    print("  2b) [MECH-3] 휠-허브 러그 체결 (구동측 반축 / 전륜 너클 **공용 1스펙**)")
+    print("-" * 78)
+    print("     설계토크 T = %.2f N.m (derive T_wheel, 지배 %s). 전륜엔 구동토크가"
+          % (L["T_Nm"], des["torque_governed_by"]))
+    print("     없지만 주차 밴드 토크가 같은 러그를 지나므로 큰 쪽 한 벌로 공용한다.")
+    print("     파일럿 Ø%.0f(패키징) -> PCD = 2(Ø/2 + e + d/2) = %.0f mm, %dxM%.0f"
+          % (L["pilot_d"], L["pcd"], L["n"], L["d"]))
+    print("       [정직] 요구서의 'PCD~60' 은 성립 불가다 - 전륜 스핀들 Ø44 가 강제한")
+    print("       파일럿 Ø%.0f 밖에 연단거리 %.1f(=%.1fd) 를 두면 하한이 %.0f 이다."
+          % (L["pilot_d"], L["e_edge"], L["e_edge"] / L["d"], L["pcd"]))
+    print("     볼트 1개 접선력 F = 2000T/(n PCD) = %.0f N" % L["F_bolt"])
+    rows = (("PLA 보스 구멍 지압  p = F/(d t)", L["p_bear"], L["sigma_bear"],
+             L["SF_bear"], "t = %.0f mm (공정하한 %.0f 지배)"
+             % (L["t_boss"], LUG_T_MIN) if L["t_boss"] >= LUG_T_MIN else ""),
+            ("PLA 뜯김  tau = F/(2 e t)", L["tau_out"], L["tau_shear"], L["SF_out"],
+             "e = %.1f mm" % L["e_edge"]),
+            ("강볼트 전단 tau = F/(pi d^2/4)", L["tau_bolt"], LUG_STEEL_TAU,
+             L["SF_bolt"], "8.8 (COTS)"))
+    print("     %-34s %8s %8s %7s  %s" % ("항목", "수요MPa", "허용MPa", "SF", "비고"))
+    for nm, dem, allw, s, note in rows:
+        print("     %-34s %8.2f %8.1f %7.2f  %s" % (nm, dem, allw, s, note))
+        if s < sf:
+            fails.append("러그 %s SF %.2f" % (nm, s))
+    print("     러그 토크용량(지압 한계) T_cap = n(d t sigma)(PCD/2) = %.1f N.m "
+          "-> SF %.2f" % (L["T_cap"], L["SF_cap"]))
+    print("     [비계상 마찰] M%.0f 조임 %.1fN.m -> F_p = T/(K d) = %.0f N, "
+          % (L["d"], L["torque_Nm"], L["F_preload"]))
+    print("       Ø%.0f 대형와셔 접촉 %.2f MPa, 마찰토크 n mu F_p r = %.1f N.m "
+          "(= %.0f%% of T)" % (L["washer_od"], L["p_washer"], L["T_fric"],
+                               100.0 * L["T_fric"] / L["T_Nm"]))
+    print("       -> **용량에 넣지 않는다**. 볼트 프리로드는 상시 하중이고 PLA 는")
+    print("       상온에서 크리프한다(시간이 지나면 풀린다). 러그 전단/지압 경로")
+    print("       단독으로 SF %.1f 를 만족시키고 마찰은 여유로만 남긴다." % sf)
+    print("     형상: 보스 Ø%.0f x %.0f(z=0 대칭) / 웹 %.0f / 플랜지 R%.0f x %.0f"
+          % (L["d_boss"], L["t_boss"], L["t_web"], L["r_flange"], L["t_fl"]))
+    print("       허브측 플랜지는 육각 너트 포켓(af %.0f+%.1f x %.1f)을 갖고 휠은"
+          % (L["nut_af"], L["nut_fit"], L["nut_h"]))
+    print("       관통공만 갖는다 -> 휠은 **축대칭 = 좌우/전후 공용 1 SKU**.")
+    # 질량 대비(종전 관형 허브 Ø92 x 108 - 보어 Ø40)
+    v_old = math.pi * (46.0 ** 2 - 20.0 ** 2) * (WHEEL_WIDTH * RIM_W_FRAC)
+    hub_now = next((s for l, s in _leaves(wheel(450.0)) if l == "PLA_hub"), None)
+    v_new = hub_now.volume if hub_now is not None else float("nan")
+    print("     [질량] 허브 부피 %.0f -> %.0f mm3 (x4바퀴 %.2f -> %.2f kg, PLA 1.24)"
+          % (v_old, v_new, 4 * v_old * 1.24e-6, 4 * v_new * 1.24e-6))
+    return fails
 
 
 def split_report(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0):
@@ -554,6 +819,9 @@ def split_report(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0):
     if p_lap * SPLIT_SF > des["sigma_bend"]:
         fails.append("림 이음 볼트공 지압 SF %.2f" % (des["sigma_bend"] / p_lap))
 
+    # ---- 2b) [MECH-3] 휠-허브 러그 ----
+    fails += lug_report(des)
+
     # ---- 3) 베드핏 실측 ----
     print("-" * 78)
     print("  3) 베드핏 실측 (Z회전 탐색, gearbox_spur3d.bed_fit)")
@@ -562,7 +830,8 @@ def split_report(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0):
     comp, _info = build_powertrain(motor_torque=motor_torque, wheel_dia=wheel_dia,
                                    track_mm=track_mm)
     leaves = _leaves(comp)
-    own = ("PLA_halfshaft", "RIM_alloy", "TIRE", "PLA_spoke", "PLA_hub")
+    own = ("PLA_halfshaft", "RIM_alloy", "TIRE", "PLA_spoke", "PLA_hub",
+           "PLA_drive_hub")
     seen = set()
     for lbl, sol in leaves:
         if not any(lbl.startswith(k) for k in own) or lbl in seen:
