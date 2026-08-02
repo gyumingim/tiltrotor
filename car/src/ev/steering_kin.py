@@ -186,6 +186,58 @@ def bump_steer(side=1, bumps=(-50, -25, 25, 50)):
     return rows, dchk
 
 
+# ===================== 비율 정합 (MECH-2) =====================
+def ratio_check(rack_at_lock=None, lock_deg=LOCK):
+    """랙행정 <-> 피니언회전 <-> 조향각 체인 정합 어서션.
+
+    subsystems3d 가 치형을 '만들고' 여기가 그것을 '푼다'. 두 곳이 같은 비율을
+    보는지(그리고 그 비율이 스토퍼/록각과 모순되지 않는지)를 숫자로 못박는다.
+      [R1] 이송/회전 = pi m z 가 **실제 생성된 치형 피치**와 일치 (공식 <-> 기하)
+      [R2] 치형 구간이 피니언 스윕(±rack_travel)을 전부 덮는가 (물림 유지)
+      [R3] 실사용 록각에 필요한 랙변위 <= 스토퍼 행정
+      [R4] 락투락 회전수 = 2*travel/(pi m z) (재유도 금지 - rack_design 값과 동일)
+    rack_at_lock 를 주면 [R3] 과 조향비(휠 deg / 바퀴 deg)를 함께 낸다.
+    """
+    from ev.subsystems3d import rack_design, rack_layout, _space_centers
+    d, L = rack_design(), rack_layout()
+    rows, fails = [], []
+    # [R1] 생성된 이빨공간 중심 간격 = 이론 피치
+    cs = _space_centers(L)
+    dp = [cs[i + 1] - cs[i] for i in range(len(cs) - 1)]
+    p_geo = sum(dp) / len(dp)
+    rows.append(("R1 치형피치(기하) vs pi*m", f"{p_geo:.6f} / {math.pi*d['m']:.6f} mm"))
+    if abs(p_geo - math.pi * d["m"]) > 1e-9:
+        fails.append(f"[R1] 생성 치형 피치 {p_geo:.6f} != pi m {math.pi*d['m']:.6f}")
+    tpr = p_geo * d["z"]
+    rows.append(("   -> 랙 이송/피니언 1회전", f"{tpr:.4f} mm (= z x pitch)"))
+    if abs(tpr - d["travel_per_rev"]) > 1e-9:
+        fails.append(f"[R1] 이송/회전 불일치 {tpr:.4f} vs {d['travel_per_rev']:.4f}")
+    # [R2] 치형 구간이 스윕을 덮는가
+    need = (L["pinion_y"] - d["travel"], L["pinion_y"] + d["travel"])
+    marg = (need[0] - L["teeth"][0], L["teeth"][1] - need[1])
+    rows.append(("R2 치형구간 여유(안/바깥)", f"{marg[0]:+.2f} / {marg[1]:+.2f} mm"))
+    if min(marg) < 0:
+        fails.append(f"[R2] 치형 구간이 스윕을 덜 덮는다 {marg}")
+    # [R4] 락투락
+    l2l = 2.0 * d["travel"] / tpr
+    rows.append(("R4 락투락 회전수", f"{l2l:.4f} rev ({360*l2l:.1f} deg)"))
+    if abs(l2l - d["turns_l2l"]) > 1e-9:
+        fails.append(f"[R4] 락투락 불일치 {l2l:.4f} vs {d['turns_l2l']:.4f}")
+    ratio = None
+    if rack_at_lock is not None:
+        turns = rack_at_lock / tpr
+        ratio = 360.0 * turns / lock_deg
+        rows.append((f"R3 inner {lock_deg:.0f}deg 소요 랙변위",
+                     f"{rack_at_lock:.1f} mm <= 스토퍼 {d['travel']:.0f}"))
+        rows.append(("   -> 휠 회전 / 조향비",
+                     f"{360*turns:.0f} deg / {ratio:.1f}:1"))
+        if rack_at_lock > d["travel"] + 1e-9:
+            fails.append(f"[R3] 록각에 랙 {rack_at_lock:.1f}mm 필요 > 스토퍼 "
+                         f"{d['travel']:.0f}mm")
+    return dict(rows=rows, fails=fails, pitch=p_geo, travel_per_rev=tpr,
+                turns_l2l=l2l, ratio=ratio, m=d["m"], z=d["z"])
+
+
 def report():
     print("=" * 68)
     print("조향 기구학 검증 (하드포인트 = suspension3d.STEER_GEOM 단일 진실원천)")
@@ -331,6 +383,16 @@ def report():
                 f"{STEER_GEOM['rack_travel']:.0f}mm -> 록각 미달.")
         if R_center != float('inf') and R_center <= R_STATED_M:
             print(f"회전반경 목표 달성: 중심선 R {R_center:.2f} m <= 명시 {R_STATED_M} m.")
+
+    # ---- [5] 랙&피니언 비율 정합 (MECH-2) ----
+    print("\n[5] 랙&피니언 비율 정합 (subsystems3d.rack_design 치형 <-> 이 솔버)")
+    rc = ratio_check(rack_at_lock=rack_at_lock)
+    print(f"  모듈 m{rc['m']:.2f} x {rc['z']}T (= 피치원 Ø{rc['m']*rc['z']:.2f})")
+    for k, v in rc["rows"]:
+        print(f"  {k:28s} {v}")
+    fails += rc["fails"]
+    if not rc["fails"]:
+        print("  -> 랙행정 <-> 피니언회전 <-> 조향각 체인 정합 [OK]")
 
     if findings:
         print("\n설계 소견(정직):")
