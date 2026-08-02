@@ -1963,7 +1963,7 @@ def strap_closure_report(axle_z=AXLE_Z_REF, x_axle=X_AXLE_REF,
     # 회전/이동부와의 최소거리(간섭 0 이어도 여유를 숫자로 남긴다)
     print("-" * 78)
     for key in ("PLA_LCA", "PLA_UCA", "PLA_tie_rod", "TIRE", "RIM",
-                "STEEL_rack_mount", "METAL_rack_housing", "PLA_floorpan"):
+                "STEEL_rack_mount", "rack_housing", "PLA_floorpan"):
         grp = [s for l, s in others if key in l]
         if not grp:
             continue
