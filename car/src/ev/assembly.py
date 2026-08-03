@@ -16,11 +16,13 @@ import numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build123d as bd
+from build123d.topology import downcast as _downcast
 from ev.frame3d import (build_frame, SADDLE, Z_TOP, Z_BOT, SEAT_MOUNT, SEAT_Z_TOP,
                         SPINE_HALF_W, AXLE_Z_REF, GROUND_CLEAR_MIN, _segments,
                         PROFILES, CROSS_PROFILE, CROSS_HALF_Y)
 from ev.powertrain3d import build_powertrain, wheel
-from ev.subsystems3d import steering_rack, battery_pack, pack_cradle
+from ev.subsystems3d import (steering_rack, battery_pack, pack_cradle,
+                             cradle_design)
 from ev.suspension3d import front_corner, STEER_GEOM, steer_hardpoints
 from ev.bodyshell3d import build_body
 
@@ -30,7 +32,13 @@ TRACK_MM = 1250.0                         # 트랙 [mm] (바퀴 중심 y=+-625)
 AXLE_Z = WHEEL_DIA / 2                    # 축 높이 = 바퀴 반경
 assert abs(AXLE_Z - AXLE_Z_REF) < 1e-9, "frame3d.AXLE_Z_REF 와 assembly.AXLE_Z 불일치"
 AXLE_CLEAR = 150.0                        # frame3d._segments 와 동일(전축 크로스 오프셋)
-BAT_DZ = 110.0                            # 팩 중심 높이 = AXLE_Z + 110 -> 하면 z275
+# 팩 중심 높이(축 기준). **리터럴 금지** — 크래들 트레이 상면이 팩 하면과 접하고
+# 트레이 하면이 척추 상면(Z_TOP)에 앉는다는 조건이 높이를 유일하게 정한다:
+#   BAT_DZ = Z_TOP - spine_top_dz,  spine_top_dz = -(H_pack/2 + t_tray)  [subsystems3d]
+# (구버전 110.0 은 팩 H=120·트레이 10 시절의 상수였다. B7 로 팩이 H=85 가 되면서
+#  그대로 두면 트레이와 팩 하면 사이가 17.5mm 떠서 하중경로가 끊긴다.)
+N_PACKS = 1                               # 탑재 팩 수(vehicle.battery(n_packs) 와 같은 규약)
+BAT_DZ = Z_TOP - cradle_design(N_PACKS)["spine_top_dz"]
 
 # ---- 후축 파워트레인 자세 (W2-INT 통합 결정, 2026-07-31) ----------------------
 # 파워트레인 로컬: 드라이브축 = 로컬 Z, 차동 중심 = 원점. 감속기 3축은 XY 평면에서
@@ -177,9 +185,10 @@ def _penetrations(wheelbase_m=WHEELBASE_M):
                           _span_box(xb - cx / 2 - 3, xb + cx / 2 + 3,
                                     min(y_in, y_out) - 4, max(y_in, y_out) + 4,
                                     z_spine_bot - 3, z_spine_bot + cz + 4)))
-    z_pack_bot = AXLE_Z + BAT_DZ - 60
-    boxes.append(("배터리/크래들 창", _span_box(-238, 238, -75, 75,
-                                            z_spine_top - 17, z_pack_bot + 28)))
+    # [B7] 배터리/크래들 창은 리터럴(x±238, y±75, z248~303)이었다 - 구형 팩(444x110x120,
+    # BAT_DZ=110) 전용 치수라 COTS 팩(285x185x85)으로 바꾸는 순간 크래들 트레이가
+    # 중앙 터널을 관통했다. 이제 build_vehicle 이 **배터리 실측 bbox** 에서 유도한다
+    # (_leaf_clearance_boxes) -> 팩/팩수를 바꿔도 창이 따라온다.
     return boxes
 
 
@@ -251,11 +260,13 @@ def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=WHEELBASE_M, carve=True
     front = _front_axle(ax_f, wheelbase_m=wheelbase_m)
     subs.append(front)
 
-    # 배터리: 척추 '상면'에 안착(z275). 종전 z195~315는 척추(185~265) 내부에 박혀
-    # 있어(간섭 1.84e6 mm^3) 하중경로·냉각·정비가 모두 불가능했다. +80mm 상승 대가는
-    # 팩 30kg CG 상승 80mm(전체 CG +7mm 수준) — 관통 해소가 우선.
-    bat_parts = list(battery_pack().children) + pack_cradle(
-        spine_top_dz=(AXLE_Z + Z_TOP) - (AXLE_Z + BAT_DZ), spine_half_w=SPINE_HALF_W)
+    # 배터리(B7): R2 COTS 완제품 팩 + PLA 크래들. 척추 '상면'에 안착.
+    # 종전 z195~315는 척추(185~265) 내부에 박혀 있어(간섭 1.84e6 mm^3) 하중경로·냉각·
+    # 정비가 모두 불가능했다 -> 척추 위로 올렸다. 높이는 BAT_DZ 가 유도한다(상단 주석).
+    # n_packs 는 vehicle.battery(n_packs) 와 같은 규약(기본 1). 복수 팩은 X 로 나란히.
+    bat_parts = list(battery_pack(N_PACKS).children) + pack_cradle(
+        N_PACKS, spine_top_dz=(AXLE_Z + Z_TOP) - (AXLE_Z + BAT_DZ),
+        spine_half_w=SPINE_HALF_W)
     bat = bd.Pos(0, 0, AXLE_Z + BAT_DZ) * bd.Compound(children=bat_parts)
     bat.label = "battery"
     subs.append(bat)
@@ -271,6 +282,9 @@ def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=WHEELBASE_M, carve=True
                                        name="휠하우스")
         extra += _leaf_clearance_boxes(frame, body, include=("PLA_saddle",),
                                        name="새들/타이 통과")
+        # [B7] 배터리/크래들 창: 팩·크래들·스트랩 실측 bbox 에서 유도(리터럴 폐기).
+        # 중앙 터널(y±85, z205~295)을 크래들 트레이·스트랩이 지나간다.
+        extra += _leaf_clearance_boxes(bat, body, name="배터리/크래들 창")
         body = carve_body(body, wheelbase_m, extra=extra)
     body.label = "body"
     subs.append(body)
@@ -320,16 +334,97 @@ def _is_intended(l1, l2):
     return False
 
 
+def _moved_ref(shape, loc):
+    """loc 을 적용한 **참조 이동본** — TShape 를 공유한다(BRep 복사 0).
+
+    왜 `loc * shape` 를 쓰지 않는가(성능 근본원인):
+      build123d 의 `Location.__mul__` 은 `Shape.moved()` 로 떨어지고, 그 안은
+        shape_copy = copy.deepcopy(self)            # -> Shape.__deepcopy__
+        shape_copy.wrapped = self.wrapped.Moved(loc.wrapped)
+      인데 `Shape.__deepcopy__` 가 **BRepBuilderAPI_Copy(self.wrapped)** 로 형상을
+      통째로 복제한다. 즉 위치만 바꾸려고 매번 풀 BRep 복사를 하고, 그 복사본은
+      바로 다음 줄에서 버려진다(Moved 결과로 덮어씀). 차량 리프는 419개이고 이 함수는
+      테스트 키마다·서브어셈블리 조합마다 재호출된다 -> 수천 회 풀복사.
+      실측(2026-08-03): 구경로 전 리프 1회 = 20분 초과 + RSS 52GB(중단), 신경로 0.02초.
+      test_geom3d 가 통째로 멈춰 보이던 원인이 바로 이것이다(어서션 실패가 아니었다).
+
+    OCC 레벨의 `TopoDS_Shape::Moved(TopLoc_Location)` 는 TShape 포인터를 그대로 두고
+    Location 만 합성한다(복사 0). 기하학적 결과는 `moved()` 와 **완전히 동일**하다
+    (같은 식: result.Location = loc * self.Location). 여기서 만드는 래퍼는 원본 Shape
+    의 __dict__ 를 얕게 복사하고 _wrapped 만 이동본으로 갈아끼운다 - `__deepcopy__` 가
+    쓰는 `cls.__new__(cls)` 와 같은 관례다.
+
+    **읽기 전용 경로에서만 써라**(bbox / 거리 / 간섭 boolean / 부피). 반환 Shape 를
+    in-place 로 고치면 원본 TShape 가 같이 바뀐다. boolean 연산(`a & b`)은 새 TShape
+    를 만들어 돌려주므로 안전하다.
+
+    등가성은 leaves_ref_check() 가 매 실행 게이트에서 수치로 증명한다.
+    """
+    cls = shape.__class__
+    out = cls.__new__(cls)
+    out.__dict__.update(shape.__dict__)
+    out._wrapped = _downcast(shape.wrapped.Moved(loc.wrapped))
+    return out
+
+
+def _leaves_raw(node, acc, loc=None):
+    """(label, 원본 리프, 누적 Location) — **아무것도 이동/복사하지 않는다**.
+    _leaves_global 의 트리 주행 자체가 옳은지(리프 수·라벨) 확인하는 기준선이자,
+    등가성 검사가 표본만 구경로로 만들 수 있게 해주는 진입점."""
+    L = bd.Location() if loc is None else loc
+    if getattr(node, "children", None):
+        L2 = L * node.location
+        for ch in node.children:
+            _leaves_raw(ch, acc, L2)
+    else:
+        acc.append((getattr(node, "label", "?"), node, L))
+    return acc
+
+
 def _leaves_global(node, acc, loc=None):
-    """(label, 전역좌표 솔리드) 리스트."""
+    """(label, 전역좌표 솔리드) 리스트. 이동은 TShape 공유(_moved_ref) — 복사 0."""
     L = bd.Location() if loc is None else loc
     if getattr(node, "children", None):
         L2 = L * node.location
         for ch in node.children:
             _leaves_global(ch, acc, L2)
     else:
-        acc.append((getattr(node, "label", "?"), L * node))
+        acc.append((getattr(node, "label", "?"), _moved_ref(node, L)))
     return acc
+
+
+def leaves_ref_check(node, n_sample=5, verbose=True):
+    """_moved_ref 경로가 구경로(`loc * shape`, 풀복사)와 **같은 물건**임을 증명한다.
+
+    (1) 리프 수·라벨 순서 완전일치, (2) 표본 n개의 bbox 6성분 차 = 0.0,
+    (3) 표본 부피 차 = 0.0. 사진 판단 없음.
+    구경로는 **표본에만** 적용한다 - 전 리프에 걸면 이 검사가 바로 그 폭발이 된다."""
+    fast = _leaves_global(node, [])
+    raw = _leaves_raw(node, [])
+    fails = []
+    if len(fast) != len(raw):
+        fails.append(f"리프 수 {len(fast)} != {len(raw)}")
+    if [l for l, _ in fast] != [l for l, _, _ in raw]:
+        fails.append("라벨 순서 불일치")
+    n = min(n_sample, len(fast))
+    step = max(1, len(fast) // max(n, 1))
+    worst_bb = worst_v = 0.0
+    for i in [j * step for j in range(n)]:
+        ref_shape = raw[i][2] * raw[i][1]                    # 구경로(풀복사)
+        a, b = fast[i][1].bounding_box(), ref_shape.bounding_box()
+        d = max(max(abs(getattr(a.min, k) - getattr(b.min, k)),
+                    abs(getattr(a.max, k) - getattr(b.max, k))) for k in "XYZ")
+        v_ref = ref_shape.volume
+        dv = abs(fast[i][1].volume - v_ref)
+        worst_bb, worst_v = max(worst_bb, d), max(worst_v, dv)
+        # bbox 는 완전일치를 요구한다(같은 TShape + 같은 Location 이면 비트단위 동일).
+        # 부피만 상대 1e-9 를 허용한다 - BRepGProp 적분 누적순서까지 묶을 이유는 없다.
+        if d != 0.0 or dv > 1e-9 * max(abs(v_ref), 1.0):
+            fails.append(f"{fast[i][0]} bbox차 {d:.3e} / 부피차 {dv:.3e}")
+    if verbose:
+        print(f"  [_moved_ref 등가성] 리프 {len(fast)}개 라벨·순서 일치, 표본 {n}개 "
+              f"bbox 최대차 {worst_bb:.1e}mm / 부피 최대차 {worst_v:.1e}mm3")
+    return fails
 
 
 def _dist(a, b):
@@ -385,14 +480,16 @@ def verify_mounts(comp=None):
          pick("steering", "mount_ear_R"), pick("steering", "STEEL_rack_mount_R")),
         ("2 랙마운트: 브래킷 -> 전축 크로스(AL4080)",
          pick("steering", "STEEL_rack_mount"), pick("chassis", "AL4080")),
-        ("3 배터리: 스트랩 -> 팩 리드 림",
-         pick("battery", "STEEL_pack_strap"), pick("battery", "PLA_lid_rim")),
+        # B7: 팩은 COTS 완제품 박스다 -> 접촉 상대가 리드림/케이스트레이에서
+        # 팩 상면(BATT_pack_case)·앵커 러그(BATT_anchor_lug)로 바뀌었다.
+        ("3 배터리: 스트랩 -> 팩 상면(COTS 케이스)",
+         pick("battery", "STEEL_pack_strap"), pick("battery", "BATT_pack_case")),
         ("3 배터리: 스트랩 -> 척추(AL8080)",
          pick("battery", "STEEL_pack_strap"), pick("chassis", "AL8080")),
         ("3 배터리: 크래들 트레이 -> 척추 상면",
          pick("battery", "PLA_pack_cradle"), pick("chassis", "AL8080")),
-        ("3 배터리: 크래들 트레이 -> 팩 트레이",
-         pick("battery", "PLA_pack_cradle"), pick("battery", "PLA_pack_tray")),
+        ("3 배터리: 크래들 트레이 -> 팩 앵커 러그",
+         pick("battery", "PLA_pack_cradle"), pick("battery", "BATT_anchor_lug")),
         ("4 시트: 시트 베이스 -> 종레일",
          pick("body", "SEAT_base"), pick("chassis", "PLA_seat_rail")),
         ("4 시트: 종레일 -> 횡빔",
@@ -550,6 +647,20 @@ def vehicle_interference_report(comp=None, verbose=True, pad=0.0):
     """반환 (총간섭 mm3, [(subA, subB, labelA, labelB, vol)], 검사쌍수)."""
     comp = build_vehicle() if comp is None else comp
     L = {c.label: _leaves_global(c, []) for c in comp.children}
+    # [성능] 리프 bbox 를 리프당 **한 번만** 잰다. 종전엔 프리필터가 쌍마다 양쪽
+    # bounding_box() 를 다시 계산해서(캐시 없음) 419리프 x 교차조합 = 수만 회
+    # BRepBndLib 를 돌렸다. 프리필터는 값 비교만 하면 되므로 미리 재 둔다.
+    BB = {}
+    for lv in L.values():
+        for _lbl, s in lv:
+            b = s.bounding_box()
+            BB[id(s)] = ((b.min.X, b.min.Y, b.min.Z), (b.max.X, b.max.Y, b.max.Z))
+
+    def _hit(s1, s2):
+        lo1, hi1 = BB[id(s1)]
+        lo2, hi2 = BB[id(s2)]
+        return all(lo1[k] - pad <= hi2[k] and lo2[k] - pad <= hi1[k] for k in range(3))
+
     names = list(L)
     hits, tot, checked, intended = [], 0.0, 0, 0.0
     for i in range(len(names)):
@@ -558,7 +669,7 @@ def vehicle_interference_report(comp=None, verbose=True, pad=0.0):
             agg = {}
             for l1, s1 in L[a]:
                 for l2, s2 in L[b]:
-                    if not _bbox_hit(s1, s2, pad):
+                    if not _hit(s1, s2):
                         continue
                     checked += 1
                     v = _ivol(s1, s2)

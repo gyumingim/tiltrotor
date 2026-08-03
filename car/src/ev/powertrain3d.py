@@ -516,7 +516,7 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
     parts = []
 
     # --- 차동(베벨 맞물림). sides(X) -> Z축으로 회전 = 반축이 드라이브축 ---
-    from ev.differential3d import build_differential
+    from ev.differential3d import build_differential, solve_layout as diff_layout
     diff = bd.Rot(0, 90, 0) * build_differential(m=des["m_diff"], z_side=des["Z_side"],
                                                  z_spider=des["Z_spider"],
                                                  n_spider=des["n_spider"])
@@ -524,6 +524,10 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
     parts.append(diff)
     # 축방향 반폭은 '실측'한다(추정 금지 — 구버전 상수 90mm 가 케이지 관통을 만들었다).
     diff_half = diff.bounding_box().max.Z + 6.0
+    # [MECH-1 인계(b)] 반축이 **사이드기어 육각 소켓 안에서** 시작한다. 소켓 개구단은
+    # differential3d.solve_layout 이 푼 값을 그대로 받는다(형상 없이 수치만 - 싸다).
+    dl = diff_layout(des["m_diff"], des["Z_side"], des["Z_spider"], des["n_spider"])
+    z_hex0 = dl["z_shaft_start"]        # = z_socket_top - L_eng (물림길이 확보)
 
     # --- 반축 지름(먼저 정해야 출력 퀼 보어를 뚫는다) ---
     half = track_mm / 2
@@ -556,8 +560,11 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
     # [MECH-3] 반축은 이제 휠 중심이 아니라 **러그 체결면**(휠 보스 안쪽면)에서 끝난다
     # -> 스팬에서 LUG t_boss/2 를 뺀다. 그 자리에 drive_hub 가 앉아 육각을 받는다.
     z_face = half - LUG["t_boss"] / 2.0
-    hs = halfshaft_split(des["T_wheel"], d_ax, z_face - diff_half,
+    # 스팬은 **소켓 안쪽 물림 시작점 ~ 러그 체결면**이다(종전은 diff bbox 바깥에서 셌다).
+    hs = halfshaft_split(des["T_wheel"], d_ax, z_face - z_hex0,
                          des["tau_shear"], des["sigma_bend"])
+    assert hs["L_eng"] <= dl["hex"]["L_eng"] + 1e-9, \
+        "반축 물림길이가 소켓 유도값보다 길다 - 소켓이 못 받는다"
     for s in (+1, -1):
         # 좌/우 세그먼트는 같은 부품이다(뒤집어 쓴다) -> 라벨을 나누지 않는다.
         # [MECH-3] 이제 **모든 세그먼트가 양끝 육각**이다: 바깥끝은 drive_hub 소켓,
@@ -566,11 +573,11 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
         for k in range(hs["n_seg"]):
             seg = halfshaft_segment(hs, hex_lo=True, hex_hi=True,
                                     label="PLA_halfshaft_seg")
-            z_a = s * (diff_half + k * hs["seg_len"])
+            z_a = s * (z_hex0 + k * hs["seg_len"])
             loc = bd.Pos(0, 0, z_a) if s > 0 else bd.Pos(0, 0, z_a) * bd.Rot(0, 180, 0)
             parts.append(loc * seg)
         for k in range(1, hs["n_seg"]):      # 이음마다 커플러 1개
-            cp = bd.Pos(0, 0, s * (diff_half + k * hs["seg_len"])) * halfshaft_coupler(hs)
+            cp = bd.Pos(0, 0, s * (z_hex0 + k * hs["seg_len"])) * halfshaft_coupler(hs)
             cp.label = "PLA_halfshaft_coupler"
             parts.append(cp)
         bg = GB.bearing_for(d_ax)
@@ -626,6 +633,9 @@ def build_powertrain(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0, n_plan
         gear_split_objs=gi["gear_split_objs"],
         brake_flange=dict(gi["brake"], coupling_len=round(L, 1)),
         diff_half=round(diff_half, 2), axle_dia=d_ax, track_mm=track_mm,
+        # [MECH-1 인계(b)] 반축 안쪽 끝 = 사이드기어 육각 소켓 **안**
+        halfshaft_z0=round(z_hex0, 2), socket_top=round(dl["z_socket_top"], 2),
+        socket_engage=round(dl["z_socket_top"] - z_hex0, 2),
         n_planet=n_planet,                      # 레거시 키(스퍼에선 의미 없음)
         halfshaft=hs, wheel_split=wheel_split_counts(wheel_dia, 6),
         lug=LUG, lug_face_dz=LUG["t_boss"] / 2.0,
@@ -726,12 +736,14 @@ def split_report(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0):
     des = D.derive(motor_torque, wheel_dia=wheel_dia, n_stages=2, duty="continuous",
                    reducer="spur")
     d_ax = GB.journal_for(next(s["dia"] for s in des["shafts"] if "액슬" in s["name"]))
-    from ev.differential3d import build_differential
-    diff = bd.Rot(0, 90, 0) * build_differential(
-        m=des["m_diff"], z_side=des["Z_side"], z_spider=des["Z_spider"],
-        n_spider=des["n_spider"])
-    diff_half = diff.bounding_box().max.Z + 6.0
-    span = track_mm / 2 - diff_half
+    # [MECH-1 인계(b)] 스팬은 build_powertrain 과 **같은 정의**여야 한다: 사이드기어
+    # 육각 소켓 안쪽 물림 시작점 ~ 러그 체결면. (구버전은 여기서 track/2 - diff_half 를
+    # 따로 계산해 build_powertrain 의 z_face 기준과 어긋나 있었다 - 같은 반축의 분할수를
+    # 두 곳이 다르게 볼 수 있는 상태였다.) 형상 없이 solve_layout 수치만 쓴다.
+    from ev.differential3d import solve_layout as diff_layout
+    dl = diff_layout(des["m_diff"], des["Z_side"], des["Z_spider"], des["n_spider"])
+    z_hex0 = dl["z_shaft_start"]
+    span = track_mm / 2 - LUG["t_boss"] / 2.0 - z_hex0
     hs = halfshaft_split(des["T_wheel"], d_ax, span, des["tau_shear"], des["sigma_bend"])
     line = "=" * 78
     print(line)
@@ -750,6 +762,11 @@ def split_report(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0):
           "(본체 %.1f + 칼라 %.0f + 육각 %.0f)"
           % (span, GB.BED[2], BED_MARGIN, hs["n_seg"], hs["seg_len"],
              hs["seg_len"] - hs["collar_t"] - hs["L_eng"], hs["collar_t"], hs["L_eng"]))
+    print("     [MECH-1] 안쪽 끝은 사이드기어 육각 소켓 **안**에서 시작한다: 소켓 개구단 "
+          "z %.1f, 스터브 시작 z %.1f" % (dl["z_socket_top"], z_hex0))
+    print("         -> 물림 %.0f mm = L_eng (소켓이 허용하는 물림 %.0f mm). 종전처럼 "
+          "차동 bbox 바깥에서 시작하면 민축이 허공에 떠 토크 전달 0 이다."
+          % (dl["z_socket_top"] - z_hex0, dl["hex"]["L_eng"]))
     print("     (a) 육각 스터브 비틀림: Wt = pi af^3/16 x (1 - %.0f/af) [내접원+볼트 "
           "순단면, 보수]" % hs["d_x"])
     print("         af = %.0f mm (대각 %.1f) -> Wt %.0f mm3, tau = %.2f MPa, SF %.2f%s"

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import build123d as bd
 from ev.assembly import (build_vehicle, AXLE_Z, WHEEL_DIA, WHEELBASE_M, TRACK_MM,
                          PT_ROT_DEG, powertrain_pose, vehicle_interference_report,
-                         _leaves_global, DRIVER_SIDE as CK_SIDE)
+                         _leaves_global, leaves_ref_check, DRIVER_SIDE as CK_SIDE)
 from ev import frame3d as F
 from ev.powertrain3d import build_powertrain
 from ev.gears3d import spur_mesh_check
@@ -310,11 +310,31 @@ def test_powertrain_placement():
             f"{key} 중심 (x {cx:.1f}, z {cz:.1f}) = 후륜 축선 ({-AX:.0f}, {AXLE_Z:.0f}) "
             f"[theta={PT_ROT_DEG:.0f}deg 불변항]")
     # (c) 좌반축이 출력 중공 퀼을 관통해 좌륜까지 나가는가(헌법 요구 유지)
+    # [MECH-3 정합] 반축은 휠 '중심'이 아니라 **러그 체결면**에서 끝난다 - 그 앞은
+    # drive_hub 가 받는다. 기대값을 테스트가 재선언하지 않는다(PT_INFO 유도).
+    # (구버전은 TRACK/2-5 를 재선언해 두었다. 이 어서션은 스위트가 _leaves_global 에서
+    #  멈춰 있어 한 번도 평가된 적이 없었고, MECH-3 이후 스테일이었다.)
+    y_end = TRACK_MM / 2 - PT_INFO["lug_face_dz"]
     bb = _leaf_bbox("powertrain_rear", "PLA_halfshaft")
     lo, hi = bb
-    chk(lo[1] <= -(TRACK_MM / 2 - 5) and hi[1] >= (TRACK_MM / 2 - 5),
-        f"반축 Y[{lo[1]:.0f},{hi[1]:.0f}] 가 좌우 휠(+-{TRACK_MM/2:.0f})까지 도달 "
+    chk(lo[1] <= -(y_end - 1) and hi[1] >= (y_end - 1),
+        f"반축 Y[{lo[1]:.0f},{hi[1]:.0f}] 가 좌우 러그 체결면(+-{y_end:.0f})까지 도달 "
         f"(좌반축 퀼 관통 유지)")
+    hb = _leaf_bbox("powertrain_rear", "PLA_drive_hub")
+    chk(hb is not None and hb[0][1] <= -(y_end - 1) and hb[1][1] >= (TRACK_MM / 2 - 1),
+        f"구동 허브 Y[{hb[0][1]:.0f},{hb[1][1]:.0f}] 가 러그면(+-{y_end:.0f})~휠 중심"
+        f"(+-{TRACK_MM/2:.0f})을 잇는다 (반축->휠 토크경로 폐합)")
+    # [MECH-1] 반축 안쪽 끝이 사이드기어 육각 소켓 **안**에 있는가 (허공 민축 금지).
+    # 실측: 반축 세그먼트 리프들의 |y| 최소값이 소켓 개구단보다 안쪽이어야 한다.
+    seg_y = [min(abs(s.bounding_box().min.Y), abs(s.bounding_box().max.Y))
+             for lbl, s in _leaves_global(SUBS["powertrain_rear"], [])
+             if "PLA_halfshaft_seg" in lbl]
+    y_in = min(seg_y) if seg_y else 1e9
+    chk(y_in <= PT_INFO["socket_top"] - PT_INFO["halfshaft"]["L_eng"] + 1e-3,
+        f"반축 안쪽 끝 실측 |y|={y_in:.1f} <= 소켓 개구단 {PT_INFO['socket_top']:.1f} "
+        f"- L_eng {PT_INFO['halfshaft']['L_eng']:.0f} -> 육각 물림 "
+        f"{PT_INFO['socket_engage']:.0f}mm 확보 (구버전은 |y|={PT_INFO['diff_half']:.1f} "
+        f"= 차동 bbox 밖 = 물림 0)")
     chk(PT_INFO["quill_id"] > PT_INFO["axle_dia"],
         f"출력 퀼 보어 Ø{PT_INFO['quill_id']:.0f} > 반축 Ø{PT_INFO['axle_dia']:.0f}")
 
@@ -455,6 +475,16 @@ def test_cockpit_extents():
         chk(len(got) == 2, f"{lbl} 2개 (좌/우) - 러그 대응 보스 존재")
 
 
+# ---------- 5z. 전역좌표 리프 수집의 등가성 (성능 최적화가 기하를 바꾸지 않았는가) ----
+def test_leaves_ref_equivalence():
+    """_leaves_global 은 리프를 풀복사(BRepBuilderAPI_Copy)하지 않고 TShape 를 공유해
+    옮긴다. 이 스위트가 리프 bbox 로 모든 것을 판정하므로, 그 최적화가 기하를 1비트도
+    바꾸지 않았다는 것을 매 실행 증명한다(구경로 `loc * shape` 와 직접 대조)."""
+    fails = leaves_ref_check(VEH, n_sample=5)
+    chk(not fails, "리프 전역좌표 수집 신경로(TShape 공유) ≡ 구경로(풀복사): "
+                   f"라벨·순서·bbox·부피 완전일치 {('/ ' + '; '.join(fails)) if fails else ''}")
+
+
 # ---------- 6. 핵심 쌍 비간섭 (앞바퀴 vs 뒷바퀴, X 미겹침) ----------
 def test_key_pair_no_overlap():
     bf = _bbox(SUBS["front_axle"])
@@ -471,7 +501,7 @@ if __name__ == "__main__":
                test_motor_interface, test_powertrain_placement,
                test_frame_rear_clears_powertrain, test_ground_clearance,
                test_subassembly_extents, test_cockpit_extents,
-               test_key_pair_no_overlap,
+               test_leaves_ref_equivalence, test_key_pair_no_overlap,
                test_vehicle_interference_zero]:
         fn()
     print("\n" + ("=" * 50))

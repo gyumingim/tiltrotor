@@ -60,14 +60,14 @@ MOTOR_IF = dict(shaft_d=GB.MOTOR_SHAFT_D, key_w=GB.MOTOR_KEY_W, key_l=GB.MOTOR_K
 #   quill_id = axle_bore_d + 4.0  (좌측 반축이 출력축을 관통한다)
 QUILL_CLEARANCE = 4.0
 
-# 차동 캐리어/십자핀 비례식. 출처: differential3d.build_differential
-#   pin = Cylinder(m*0.7, 1.8*Re),  carrier 내경 Rc = Re + m*3
-CROSSPIN_D_PER_M = 1.4          # = 2 * 0.7
-CROSSPIN_L_PER_RE = 1.8
-CARRIER_BORE_MARGIN_PER_M = 3.0
-
-# 차동 사이드기어(허브) 베어링. 출처: AUTONOMOUS_QUEUE.md 사용자 확정결정 4
-DIFF_HUB_BEARING = ("6814", 70.0, 90.0, 10.0)   # (호칭, 보어, OD, 폭)
+# 차동 캐리어/십자핀/베어링. **비례식 복기 금지** (req~single-source~1):
+# 구버전은 CROSSPIN_D_PER_M=1.4 / CROSSPIN_L_PER_RE=1.8 / CARRIER_BORE_MARGIN_PER_M=3.0
+# 을 여기 적어 두었는데, 이는 프러스텀 근사 시절(D5) 형상에서 역산한 비율이었다.
+# MECH-1 이 십자핀을 **굽힘으로 푸는** 해로 바꾸면서(Ø9.1 -> Ø19) 그 비율은 전부
+# 거짓이 되었다. 이제 differential3d.solve_layout() 이 유일한 진실원천이고, 이 파일은
+# 그 반환값만 읽는다(형상 boolean 없이 수치만 푸는 함수라 문서 생성 비용도 무시 가능).
+DIFF = D3.solve_layout()
+DIFF_HUB_BEARING = DIFF["bearing"]              # (호칭, 보어, OD, 폭) = 헌법 결정4
 
 # 기계식 백업 캘리퍼 패드(자전거/카트용 표준 근사). 출처: 설계 제안 [미검증]
 BACKUP_PAD_W, BACKUP_PAD_H = 30.0, 18.0
@@ -338,9 +338,15 @@ def build(motor_torque=20.0, motor_rpm=3000.0, top_kmh=40.0, wheel_dia=450.0,
           f"{g['b']:.1f} | {g['da']:.1f} | {sg:.2f} / {des['sigma_diff']:.2f} MPa{flag} |")
     P()
     P(f"- 이폭 b = {BEVEL_WIDTH_FRAC:.2f}·Re (differential3d.bevel_gear 기본값과 동일)")
-    P(f"- 십자핀 Ø{CROSSPIN_D_PER_M*m_df:.1f} mm, 길이 {CROSSPIN_L_PER_RE*gs['Re']:.0f} mm · "
-      f"캐리어 내경 Ø{2*(gs['Re']+CARRIER_BORE_MARGIN_PER_M*m_df):.0f} mm "
-      f"(differential3d.build_differential 비례식)")
+    P(f"- 십자핀 Ø{DIFF['d_pin']:.0f} mm, 길이 {DIFF['pin_len']:.1f} mm · "
+      f"캐리어 캐비티 내경 Ø{2*DIFF['r_cav']:.1f} mm / 외경 Ø{2*DIFF['r_out']:.1f} mm "
+      f"(differential3d.solve_layout — 비례식이 아니라 유도해)")
+    P(f"  - 핀 지름은 굽힘으로 푼다: Ft {DIFF['pin']['Ft']:.0f} N × 팔 "
+      f"{DIFF['pin']['r_load']:.1f} mm → M {DIFF['pin']['M']/1000:.1f} N·m, "
+      f"σ ≤ 허용 → Ø{DIFF['pin']['d_raw']:.1f} → 규격화 Ø{DIFF['d_pin']:.0f}")
+    P(f"  - 사이드기어 반축 육각 소켓 대변 {DIFF['hex']['af']:.0f} mm × 물림 "
+      f"{DIFF['hex']['L_eng']:.0f} mm (출처 {DIFF['hex']['source']}), 소켓 개구단 "
+      f"z {DIFF['z_socket_top']:.1f} mm → 반축은 z {DIFF['z_shaft_start']:.1f} 에서 시작")
     P(f"- **백래시 {des['backlash_diff']:.2f} mm**(FDM 최대 — 조립성 우선), 루트필렛 ≥ "
       f"{ROOT_FILLET_PER_M*m_df:.2f} mm, 스파이더 스러스트 와셔 삽입")
     P(f"- 사이드기어(허브) 베어링 **{DIFF_HUB_BEARING[0]}** "

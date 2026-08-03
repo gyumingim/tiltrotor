@@ -100,3 +100,11 @@ HARNESS 전 규칙 적용(프리플라이트·비판자아 메타감사·메타�
 - [발견 2026-08-02] D7 배터리 형상 스테일: subsystems3d.battery_pack(kWh=3.5, v_sys=72, 24S)가 R2 개정(COTS 48V 14S 30Ah 1.55kWh) 미반영 — 선언-구현 간극. COTS 행 "CELL_lfp x24"도 잔재. → B7 배정.
 - [EXO-1 완료 2026-08-02] PLA 트러스 착지(커밋). **결정카드: 트러스 순증 +26.9kg**(1500N 승하차 등급 기준 42.4kg) — 등급 민감도: 1500N=55.3 / 1200N=46.7 / 1000N=40.6 / 700N=32.1kg. 150kg 목표와 상충 → 사용자 결정 필요(등급 완화 or 질량 수용). onepager 결정카드에 노출할 것.
 - [조사] test_geom3d 11번째(test_powertrain_placement) 20분+ 정지 — MECH-1 진행 중인 differential3d 실치형(무거운 불리언)이 working tree에 있어 powertrain 빌드가 폭증했을 가능성. MECH-1 게이트에 빌드시간 계측 포함시킬 것.
+- **[해결 2026-08-03] 원인은 불리언이 아니라 `assembly._leaves_global` 이었다.** build123d 의 `loc * shape`(=Shape.moved)가 `copy.deepcopy` -> **BRepBuilderAPI_Copy 풀복사**를 하고 그 복사본을 바로 버린다. 차량 리프 419개 × (테스트 키마다·서브어셈블리 조합마다 재호출) = 수천 회 풀 BRep 복사. 실측: 구경로 전 리프 1회 = **20분 초과 + RSS 52GB에서 중단**, 신경로(OCC `TopoDS_Shape::Moved` = TShape 공유, 복사 0) = **0.02초**. 등가성은 `leaves_ref_check()`(라벨·순서 + 표본 5리프 bbox/부피 차 0.0)로 test_geom3d 안에서 매 실행 증명.
+- **[2026-08-03 계측] test_geom3d 전체 완주 261.1s (4.4분), 100 PASS / 1 FAIL.** 종전 "20분+ 정지/OOM" 해소. 2차 병목이던 `vehicle_interference_report` 의 bbox 프리필터도 리프당 1회 캐시로 교체(쌍마다 `bounding_box()` 재계산 = O(n^2) BRepBndLib 였다).
+- **[신규 적발 2026-08-03 — 스위트가 처음 끝까지 돌아서 드러난 선행 결함] 차량 레벨 간섭 31,605mm3 / 4건**(전부 MECH-2·MECH-3 산물, 반축·차동과 무관):
+  - front_axle × cockpit: `PLA_tower_foot` × `PLA_pedal_box` = **30,076mm3** (최대)
+  - front_axle × cockpit: `PLA_tower_leg_C` × `PLA_column_intermediate` = 1,462mm3
+  - front_axle × steering: `PLA_tie_rod` × `PLA_rod_end_cup_R/L` = 33mm3 ×2 (볼조인트 삽입일 가능성 — INTENDED_PAIRS 는 `METAL_rod_end` 만 등재, 라벨이 `PLA_rod_end_cup` 으로 바뀌면서 예외가 끊겼는지 확인 필요)
+  → 소유 모듈(suspension3d / subsystems3d / cockpit)에 배정할 것. 본 세션 범위 밖이라 미수정.
+- **[MECH-1 인계 3건 해소 2026-08-03]** (a) spec_sheet 차동 비례상수 3개 폐기 → `D3.solve_layout()` 직수입(핀 Ø19·길이 216.9·캐비티 R100.5), (b) 반축 시작점을 사이드기어 육각 소켓 **안**(z 65.8, 물림 36mm=L_eng)으로 — 종전 z=±diff_half 는 민축이 허공, split_report 스팬 정의도 build_powertrain 과 일치시킴, (c) 소켓 개구단은 `side_top_z()` 하나가 정한다(side_gear/solve_layout 공용).
