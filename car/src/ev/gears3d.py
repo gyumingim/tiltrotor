@@ -436,6 +436,59 @@ def spur_mesh_check(m, zp, zg, width, backlash=0.0, herringbone=True, beta_deg=2
                 tip_root_clear_mm=round(a - ra_p - rf_g, 4))
 
 
+# ============ 외접치 '이빨공간' 커터 - MECH-1 직선베벨(Tredgold)용 추가 헬퍼 ============
+# 왜 필요한가: gear_face 는 z 개 이빨을 한 폴리라인으로 뽑는다 -> (1) z 가 정수여야 하고
+#   (2) 평면 압출 전제다. 직선베벨의 Tredgold 등가스퍼는 **등가잇수 z_v = z/cos(delta)
+#   가 실수**(24T side -> 43.267)이고, 이빨 1개를 back cone 접평면에서 만들어 콘 정점으로
+#   스케일 로프트한 뒤 **실제 잇수 z 만큼 축 둘레로 극배열**해야 한다.
+#   -> '공간 1개' 커터 페이스가 필요하다. 치형 수식은 gear_face 와 **같은 _tooth_geom /
+#      root_fillet_geom** 을 쓴다(백래시·전위·루트필렛 전부 동일 경로. 재유도 없음).
+# 왜 tooth(양각)가 아니라 space(음각)인가: 블랭크에서 빼면 이끝면이 블랭크의 이끝콘
+#   그대로 남는다(양각 로프트는 이끝을 현으로 근사한다). ring_gear 가 쓰는 방식과 같다.
+
+def gear_space_face(m, z, shift=0.0, backlash=0.0, root=True,
+                    root_fillet_per_m=_FIL_DEFAULT, samples=8, fillet_pts=9,
+                    over_tip=None):
+    """외접 인볼류트치의 **이빨 사이 공간 1개** 폐면 (각도 0 중심). z 는 실수 허용.
+
+    양 플랭크는 gear_face 와 정확히 같은 인볼류트다:
+        a(r) = ta/2 - half + inv(r) - inv(rp)      (ta=2pi/z, half=치두께 반각)
+    바닥은 뿌리원 랜드(현), 그 양쪽 재진입 코너에 root_fillet_geom 의 접선 원호가
+    들어간다(= gear_face 가 넣는 그 원호. 커터의 볼록코너 -> 솔리드의 오목코너).
+    바깥은 이끝 r_a 를 넘어 over_tip(기본 1.0*m) 만큼 인볼류트를 연장해 관통을 보장한다.
+
+    backlash : **이 기어 자신의** 피치원 치두께 감소량[mm] (공간이 그만큼 넓어진다).
+               한 메시의 총 원주백래시 j 를 원하면 양쪽에 j/2 씩 - spur_pair 와 같은 규약.
+    반환 : bd.Face (XY 평면, 공간 중심 = +X 방향).
+    """
+    g = _tooth_geom(m, z, shift, backlash, root)
+    rb, ra, rp, ta = g["rb"], g["ra"], g["rp"], g["ta"]
+    half, ang_p = g["half"], g["ang_p"]
+    c = _fil_coef(root_fillet_per_m)
+    fil = (root_fillet_geom(m, z, shift, backlash, coef=c, root=root, n_pts=fillet_pts)
+           if c else None)
+    r_far = ra + (over_tip if over_tip is not None else 1.0 * m)
+    t_far = math.sqrt(max((r_far / rb) ** 2 - 1.0, 1e-6))
+    t_lo = g["t_0"]
+    if fil is not None and fil["r_tangent"] > g["r0"] + 1e-9:
+        t_lo = math.sqrt(max((fil["r_tangent"] / rb) ** 2 - 1.0, 0.0))
+
+    plus = []                                   # (x, y) 공간 '+' 플랭크: 바닥 -> 바깥
+    if fil is not None:
+        plus += [(r * math.cos(a), r * math.sin(a)) for r, a in fil["pts"]]
+    elif g["deep"]:                             # 필렛 없음 = 구거동(샤프 루트 코너)
+        s0 = g["s0"]
+        plus.append((g["r_root"] * math.cos(s0), g["r_root"] * math.sin(s0)))
+    for i in range(samples + 1):
+        t = t_lo + (t_far - t_lo) * i / samples
+        x, y = _involute(rb, t)
+        r = math.hypot(x, y)
+        a = ta / 2 - half + (math.atan2(y, x) - ang_p)
+        plus.append((r * math.cos(a), r * math.sin(a)))
+    minus = [(x, -y) for x, y in reversed(plus)]
+    return bd.make_face(bd.Polyline(*_dedupe(minus + plus), close=True))
+
+
 def ring_root_fillet_geom(m, z, backlash=0.15, shift=0.0, coef=_FIL_DEFAULT, n_pts=9,
                           _rb=None, _r_hi=None, _s0=None, _r_far=None):
     """내접 링 이빨뿌리(공간의 r_hi 코너) 필렛 실적용치. ring_space_face 와 같은 계산.
