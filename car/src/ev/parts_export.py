@@ -129,6 +129,19 @@ def is_cots(label):
     return any(label.startswith(p) for p in COTS_PREFIX)
 
 
+def _inter_shaft_note():
+    """조향 칼럼 중간축 COTS 행 설명 — 치수/SF 는 cockpit3d 가 유일하게 푼다."""
+    try:
+        from ev.cockpit3d import column_sizing
+        cs = column_sizing()
+        return (f"칼럼 중간축 Ø{cs['d_int']:.0f} 중실 (전단 SF {cs['SF_int']:.2f}) — "
+                f"PLA Ø34 는 같은 T 에서 SF {cs['SF_int_pla_old']:.2f} 미달이고, "
+                f"SF2 를 채우는 PLA Ø{cs['od_int_pla']:.0f} 는 쇼크타워 다리C 회랑에 "
+                f"안 들어간다 (MECH-3b)")
+    except Exception as e:                                   # pragma: no cover
+        return f"칼럼 중간축 중실 환봉 [치수 미확정: {e.__class__.__name__}]"
+
+
 def material_of(label):
     return "TPU" if any(k in label for k in TPU_KEYS) else "PLA"
 
@@ -315,6 +328,7 @@ def collect(des, log):
              ("컨트롤러 Kelly KLS7218N", "48V 180A 전류제한/회생 (COTS_SELECTION R2)", "전장"),
              ("BEARING 6004 x2", "피니언축 20x42x12 (MECH-2 사이징)", "조향"),
              ("STEEL DD U조인트", "칼럼 하단 더블D — PLA D컷 물림 부족으로 강재 (MECH-3)", "조향"),
+             ("STEEL 중간축 환봉", _inter_shaft_note(), "조향"),
              ("STEEL 랙 브래킷 x2", "랙 하우징 이어 -> AL4080 T슬롯", "조향"),
              ("STEEL 볼스터드 x2", "로드엔드 볼 Ø14 (PLA 컵 대응)", "조향")]
 

@@ -34,7 +34,9 @@ import build123d as bd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ev.suspension3d import (STEER_GEOM, park_mech, PLA_BEND, PLA_SHEAR, PLA_COMP,
                              PLA_SUS_BEND, PLA_SUS_COMP, PLA_E, SF_MIN,
-                             TPU_ESEC, PIN_STEEL_TAU, X_AXLE_REF, AXLE_Z_REF)
+                             TPU_ESEC, PIN_STEEL_TAU, X_AXLE_REF, AXLE_Z_REF,
+                             strap_geom, FOOT_STRAP, tower_nodes, shock_tower,
+                             X_CROSS_REF, CROSS_TOP_Z_REF)
 from ev.gearbox_spur3d import BED, bed_fit
 from ev.powertrain3d import BED_MARGIN, _hex_prism, HEX_FIT, _ceil_q
 
@@ -79,6 +81,12 @@ SW = dict(rim_od=300.0, rim_t=15.0, rim_w=26.0, n_spoke=3, hub_r=35.0, hub_w=40.
           spoke_t=14.0, n_rim=4, lap_deg=12.0)
 COL = dict(wall=6.0, inter_len=220.0, mount_y=170.0, mount_sec=(80.0, 80.0, 8.0),
            mount_t=14.0, tilt_max=30.0, joint_diff_max=3.0, bearing_w=18.0)
+# 중간축(하단 U조인트 <-> 상단 U조인트)은 **COTS 강 중실축**이다. 왜 PLA 가 아닌가는
+# column_sizing() 이 수치로 푼다: 같은 남용토크를 받는데 PLA 로 SF2 를 채우려면 메인
+# 칼럼과 같은 Ø50 이 필요하고, 그 자리는 쇼크타워 다리C 가 지나가는 좁은 회랑이라
+# 들어가지 않는다(회랑 폭은 column_clearance_report 가 매 실행 실측 출력).
+INTER_D_LADDER = (10.0, 12.0, 14.0, 16.0, 19.0, 20.0, 22.0, 25.0)   # COTS 환봉 계단
+CLEAR_HARD = 5.0        # 칼럼 <-> 주변 하드 구조 요구 최소 이격 [mm]
 # 스티어링 휠 허브 중심(차량 좌표). x/z 는 아래 두 요구가 정한 값이고 report 가
 # 매 실행 **실측 거리**로 감시한다: (1) 다리 포락과 CLEAR_LEG 이상, (2) 어깨 도달
 # 거리가 ANTH["arm_ok"] 안. y 는 운전석 중심선(시트 실측)에서 온다.
@@ -352,7 +360,23 @@ def column_sizing():
     chord = 2.0 * math.sqrt(max((dd / 2) ** 2 - (dd / 2 - fl) ** 2, 1e-9))
     r_eff = (dd / 2 + (dd / 2 - fl)) / 2.0
     L_pla = Tm / (chord * r_eff * (PLA_COMP / SF_MIN))
+    # ---- 중간축(하단 U조인트 <-> 상단 U조인트) ----------------------------------
+    # 이 축은 메인 칼럼과 **직렬**이라 같은 남용토크 T 를 받는다. 종전 코드는 굵기를
+    # od/2-8 (= Ø34/22) 로 '적당히' 정하고 아무도 검산하지 않았다 - 실제로는
+    #   Wt = pi(34^4-22^4)/(16x34) = 6364 mm3 -> tau 11.78 MPa > PLA_SHEAR 9.4
+    #   => SF 0.80 (미달). PLA 로 SF2 를 채우려면 메인과 같은 Ø50 이 필요하다.
+    # 그런데 그 자리는 쇼크타워 다리C 회랑이라 Ø50 이 물리적으로 안 들어간다.
+    # -> COTS 강 중실축으로 간다(하단 U조인트가 이미 COTS 강인 것과 같은 예외).
+    #    tau = 16T/(pi d^3) <= PIN_STEEL_TAU/SF_MIN  ->  d >= (16 T SF/(pi tau_a))^(1/3)
+    d_req = (16.0 * Tm * SF_MIN / (math.pi * PIN_STEEL_TAU)) ** (1.0 / 3.0)
+    d_int = next((d for d in INTER_D_LADDER if d >= d_req), INTER_D_LADDER[-1])
+    tau_int = 16.0 * Tm / (math.pi * d_int ** 3)
+    od_pla = od                                   # PLA 로 갔다면 필요한 외경(= 메인)
+    Wt_34 = math.pi * (34.0 ** 4 - 22.0 ** 4) / (16.0 * 34.0)   # 종전 형상
     return dict(T_col=T, od=od, id=idd, wall=t, Wt=Wt, tau=Tm / Wt,
+                d_int=d_int, d_int_req=d_req, tau_int=tau_int,
+                SF_int=PIN_STEEL_TAU / tau_int,
+                SF_int_pla_old=PLA_SHEAR / (Tm / Wt_34), od_int_pla=od_pla,
                 SF_col=PLA_SHEAR / (Tm / Wt), af=af,
                 tau_hex=Tm / (math.pi * af ** 3 / 16.0),
                 SF_hex=PLA_SHEAR / (Tm / (math.pi * af ** 3 / 16.0)),
@@ -373,6 +397,36 @@ def pedal_geom(y=None, arm=None):
     piv = (PED["piv_x"], yy, PED["piv_z"])
     pad = (piv[0] - L * math.sin(a), yy, piv[2] + L * math.cos(a))
     return dict(piv=piv, pad=pad, arm=L)
+
+
+STRAP_FIT = 0.4         # 스트랩 리세스 사방 간극 [mm] (FDM 조립 여유)
+
+
+def strap_recess(x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF):
+    """페달박스 전면 웹에 파는 **쇼크타워 발 U스트랩 자리** [(x0,x1,y0,y1), ...].
+
+    왜 필요한가(실측 30,076mm3 관통의 물리): 전축 크로스멤버 **후면(x=880)** 은 두
+    부품이 동시에 노리는 면이다 - 페달박스 전면 웹(T슬롯 체결)과 쇼크타워 발
+    U스트랩의 후면 웹(크로스를 감싸 하중을 하판까지 내리는 지지선). 둘 다 그 면에
+    닿아야 하므로 '누가 양보하느냐'가 아니라 **적층 순서**의 문제다:
+        크로스 후면 | 타워 스트랩 웹(fl_t) | 페달박스 전면 웹
+    스트랩이 지나가는 Y 밴드에서만 박스를 스트랩 두께만큼 파주면 박스는 스트랩 위에
+    앉고, 그 밖의 밴드에서는 크로스에 직접 앉는다. 볼트는 셋을 한 번에 관통한다.
+    좌표는 전부 suspension3d 실측에서 온다(리터럴 금지) - 스트랩이 움직이면 자리도
+    따라 움직인다. 밴드는 좌우 타워 모두를 낸다(운전석 반대편 변형 대비).
+    """
+    sg = strap_geom(x_cross=X_CROSS_REF + (x_axle - X_AXLE_REF),
+                    cross_top_z=CROSS_TOP_Z_REF + (axle_z - AXLE_Z_REF))
+    x0 = sg["x_web_r"] - FOOT_STRAP["fl_t"] / 2.0 - STRAP_FIT     # 스트랩 웹 후면
+    x1 = PED["box_x"][1] + 1.0                                    # 박스 전면 밖까지
+    hw = sg["strap_w"] / 2.0 + STRAP_FIT
+    out = []
+    for s in (+1, -1):
+        n = tower_nodes(side=s, x_axle=x_axle, axle_z=axle_z)
+        for f in n["feet"][:2]:                  # 발A/발B 만 크로스에 물린다
+            yc = float(f[1])
+            out.append((x0, x1, yc - hw, yc + hw))
+    return out
 
 
 def pedal_sizing():
@@ -407,6 +461,16 @@ def pedal_sizing():
     Mz = PEDAL_F_MAX * (PED["cross_x_back"] - pedal_geom()["pad"][0])
     span = PED["box_z"][1] - PED["box_z"][0] - 20.0
     F_bolt = Mz / span / max(PED["n_bolt"] / 2.0, 1.0) + PEDAL_F_MAX / PED["n_bolt"]
+    # 전면 웹 두께는 **T슬롯 볼트 보어 지압이 푼다**(종전 box_t 14 고정은 무검증이었고
+    # 실제로 SF 1.89 로 이미 미달이었다). 게다가 타워 스트랩 밴드에서는 fl_t 만큼
+    # 파이므로(strap_recess) 남는 살로 SF_MIN 을 채워야 한다:
+    #     t_net >= SF_MIN F_bolt/(d_bolt sigma_c),  t_web = t_net + fl_t + 간극
+    t_net_req = SF_MIN * F_bolt / (PED["bolt_d"] * PLA_COMP)
+    t_web = max(PED["box_t"],
+                _ceil_q(t_net_req + FOOT_STRAP["fl_t"] + STRAP_FIT, 1.0))
+    t_web_rec = t_web - FOOT_STRAP["fl_t"] - STRAP_FIT
+    p_web = F_bolt / (PED["bolt_d"] * t_web)
+    p_web_rec = F_bolt / (PED["bolt_d"] * t_web_rec)
     # 스로틀: 리턴 스프링(TPU) + COTS 센서
     F_ret = PED["thr_ret_F"]
     A_r = F_ret / (TPU_ESEC * PED["thr_ret_eps"])
@@ -421,6 +485,8 @@ def pedal_sizing():
                 SF_piv_pin=PIN_STEEL_TAU / tau_piv, d_bush=d_bush, p_bush=p_bush,
                 SF_piv_bore=PLA_COMP / p_bush, p_bore_raw=p_bore,
                 M_box=Mz, F_bolt=F_bolt, bolt_span=span, arm_b=arm_b,
+                t_web=t_web, t_web_rec=t_web_rec, p_web=p_web, p_web_rec=p_web_rec,
+                SF_web=PLA_COMP / p_web, SF_web_rec=PLA_COMP / p_web_rec,
                 thr_F_ret=F_ret, thr_ret_od=thr_ret_od, thr_t=t_t, thr_w=w_t,
                 thr_sig=6.0 * Mt / (t_t * w_t ** 2),
                 thr_SF=PLA_BEND / (6.0 * Mt / (t_t * w_t ** 2)))
@@ -515,12 +581,14 @@ def build_cockpit(x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF, side=1):
     #      같은 물리 부품을 두 파일이 만들지 않는다(이중모델링 금지) - 여기선
     #      그 조인트 중심 P0 에서 중간축만 시작한다. 재질/규격 판정(강 DD U조인트)은
     #      column_report 가 수치로 출력한다.
-    # ---- 중간축(PLA 튜브, 양끝 육각) ----
+    # ---- 중간축(COTS 강 중실축) ----
+    # 굵기는 column_sizing 이 강 전단으로 푼다. PLA 튜브가 아닌 이유 2가지를 리포트가
+    # 수치로 출력한다: (1) 종전 Ø34/22 PLA 는 SF 0.80 미달, (2) SF2 를 채우는 PLA Ø50
+    # 은 쇼크타워 다리C 회랑에 안 들어간다(column_clearance_report 실측).
     p_int0 = _add(G["P0"], _mul(G["u1"], 30.0))
     p_int1 = _sub(G["P1"], _mul(G["u1"], 30.0))
-    r_io = cs["od"] / 2 - 8.0
-    parts.append(_tube(p_int0, p_int1, r_io, r_io - COL["wall"],
-                       "PLA_column_intermediate"))
+    parts.append(_rod(p_int0, p_int1, cs["d_int"] / 2.0,
+                      "STEEL_column_intermediate_COTS"))
 
     # ---- 상단 조인트 ----
     uj2 = _place_axis(G["P1"], G["a2"]) * bd.Box(34, 34, 46)
@@ -594,8 +662,8 @@ def build_cockpit(x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF, side=1):
     y0, y1 = ys[0] - PED["y_margin"], ys[1] + PED["y_margin"]
     box = bd.Pos((bx0 + bx1) / 2, (y0 + y1) / 2, bz0 + PED["box_t"] / 2) * \
         bd.Box(bx1 - bx0, y1 - y0, PED["box_t"])                 # 하판
-    box += bd.Pos(bx1 - PED["box_t"] / 2, (y0 + y1) / 2, (bz0 + bz1) / 2) * \
-        bd.Box(PED["box_t"], y1 - y0, bz1 - bz0)                 # 전면 웹(크로스 체결)
+    box += bd.Pos(bx1 - ps["t_web"] / 2, (y0 + y1) / 2, (bz0 + bz1) / 2) * \
+        bd.Box(ps["t_web"], y1 - y0, bz1 - bz0)                  # 전면 웹(크로스 체결)
     for s in (0, 1):                                             # 측판 2
         yy = y0 + s * (y1 - y0)
         box += bd.Pos((bx0 + bx1) / 2, yy, (bz0 + bz1) / 2 - 6) * \
@@ -606,6 +674,9 @@ def build_cockpit(x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF, side=1):
         for zz in (zc - ps["bolt_span"] / 2, zc + ps["bolt_span"] / 2):
             box -= bd.Pos(bx1, yy, zz) * \
                 (bd.Rot(0, 90, 0) * bd.Cylinder(PED["bolt_d"] / 2 + 0.4, 60))
+    for r0, r1, ry0, ry1 in strap_recess(x_axle, axle_z):        # 타워 발 스트랩 자리
+        box -= bd.Pos((r0 + r1) / 2, (ry0 + ry1) / 2, (bz0 + bz1) / 2) * \
+            bd.Box(r1 - r0, ry1 - ry0, bz1 - bz0 + 4.0)
     box.label = "PLA_pedal_box"
     parts.append(box)
 
@@ -757,7 +828,7 @@ def ergo_report(comp=None, side=1):
           % (ANTH["thigh_r"], ANTH["shank_r"], CLEAR_LEG))
     for lbl in ("PLA_sw_rim_seg", "PLA_sw_spoke", "PLA_sw_hub", "PLA_column_tube",
                 "PLA_column_clamp", "PLA_column_arm", "PLA_column_post",
-                "PLA_column_sleeve", "PLA_column_intermediate",
+                "PLA_column_sleeve", "STEEL_column_intermediate_COTS",
                 "STEEL_uj_upper_COTS"):
         if lbl not in kids:
             continue
@@ -767,6 +838,70 @@ def ergo_report(comp=None, side=1):
         if not ok:
             fails.append("%s 다리 이격 %.1f mm" % (lbl, dm))
     return fails
+
+
+def column_clearance_report(comp=None, x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF,
+                            side=1, margin=CLEAR_HARD):
+    """칼럼(회전 부재) <-> 쇼크타워 하드 구조 **실측 이격**. 이 검사가 없어서 다리C 가
+    칼럼 중간축을 1,462mm3 관통한 채 통과했다(차량 레벨 스위트가 완주하고서야 드러남).
+
+    다리C 는 랙 피니언 축을 10.3mm 옆으로 스치며 지나간다 - 즉 칼럼이 어느 방향으로
+    꺾어도(등속 조건 하 beta<=30deg) 못 피한다. 회랑을 연 것은 suspension3d.LEGC_NODE
+    (다리C 절점 인보드+전방) + 새들 발 Y 이고, 그 결과를 여기서 매 실행 수치로 지킨다.
+    """
+    fails = []
+    comp = build_cockpit(x_axle, axle_z, side) if comp is None else comp
+    tw = []
+    for s in (+1, -1):
+        for lbl, sh in _leaves(shock_tower(side=s, x_axle=x_axle, axle_z=axle_z)):
+            tw.append((("R" if s > 0 else "L") + " " + lbl, sh))
+    cols = [(c.label, c) for c in comp.children
+            if (c.label or "").startswith(("PLA_column", "STEEL_column",
+                                           "STEEL_uj_upper"))]
+    print("-" * 78)
+    print("  [MECH-3b] 칼럼 <-> 쇼크타워 실측 이격 (요구 >= %.0f mm)" % margin)
+    print("-" * 78)
+    worst = {}
+    for cl, cs_ in cols:
+        for tl, ts in tw:
+            if not _bbox_near(cs_, ts, margin + 2.0):
+                continue
+            d = _dist(cs_, ts)
+            if cl not in worst or d < worst[cl][0]:
+                worst[cl] = (d, tl)
+    if not worst:
+        print("    (bbox 근접 쌍 없음 - 전 부재가 %.0fmm 밖)" % (margin + 2.0))
+    for cl in sorted(worst, key=lambda k: worst[k][0]):
+        d, tl = worst[cl]
+        ok = d >= margin
+        print("    %-32s %7.2f mm  (최근접 %s) %s"
+              % (cl, d, tl, "OK" if ok else "[!] 이격 부족/간섭"))
+        if not ok:
+            fails.append("%s <-> %s 이격 %.2f mm" % (cl, tl, d))
+    return fails
+
+
+def _leaves(node, out=None, loc=None):
+    """(label, 전역좌표 솔리드). Compound 자식은 부모 로컬좌표이므로 위치를 합성한다."""
+    out = [] if out is None else out
+    L = bd.Location() if loc is None else loc
+    if getattr(node, "children", None):
+        L2 = L * node.location
+        for ch in node.children:
+            _leaves(ch, out, L2)
+    else:
+        out.append((getattr(node, "label", "?"), L * node))
+    return out
+
+
+def _bbox_near(a, b, pad):
+    ba, bb = a.bounding_box(), b.bounding_box()
+    for lo, hi, lo2, hi2 in ((ba.min.X, ba.max.X, bb.min.X, bb.max.X),
+                             (ba.min.Y, ba.max.Y, bb.min.Y, bb.max.Y),
+                             (ba.min.Z, ba.max.Z, bb.min.Z, bb.max.Z)):
+        if lo - pad > hi2 or lo2 - pad > hi:
+            return False
+    return True
 
 
 def column_report():
@@ -818,14 +953,26 @@ def column_report():
               % (nm, dem, allw, sf, "" if sf >= SF_MIN else "  [!]"))
         if sf < SF_MIN:
             fails.append("칼럼 %s SF %.2f" % (nm, sf))
+    print("  중간축: **COTS 강 중실 Ø%.0f** (강도식 최소 Ø%.1f -> 환봉 계단 올림), "
+          "전단 %.1f MPa / 허용 %.0f -> SF %.2f"
+          % (cs["d_int"], cs["d_int_req"], cs["tau_int"], PIN_STEEL_TAU,
+             cs["SF_int"]))
+    print("    왜 PLA 가 아닌가(둘 다 수치): (1) 종전 PLA Ø34/22 는 같은 T 에서 "
+          "SF %.2f 로 **미달**이었고(무검증 통과)," % cs["SF_int_pla_old"])
+    print("        (2) PLA 로 SF%.0f 를 채우려면 메인과 같은 Ø%.0f 가 필요한데 그 자리는"
+          % (SF_MIN, cs["od_int_pla"]))
+    print("        쇼크타워 다리C 회랑이라 안 들어간다(column_clearance_report 실측).")
+    if cs["SF_int"] < SF_MIN:
+        fails.append("중간축 SF %.2f" % cs["SF_int"])
     print("  [정직] 하단 'D컷'은 **강재 COTS U조인트**가 받는다. PLA 소켓으로 받으면:")
     print("    Ø%.0f 축 D컷(깊이 %.1f) 현 %.1f mm, 유효반경 %.1f mm ->"
           % (pin["d"], pin["flat"], cs["dcut_chord"], cs["dcut_reff"]))
     print("    필요 물림길이 L = T/(현 x r x (17/2)) = **%.0f mm** (실제 %.0f mm)"
           % (cs["dcut_L_pla"], cs["dcut_engage"]))
-    print("    -> %0.1f배 부족. 그래서 칼럼 하단만 COTS 강 DD U조인트를 쓰고,"
+    print("    -> %0.1f배 부족. 그래서 칼럼 하단은 COTS 강 DD U조인트 + 강 중간축이고,"
           % (cs["dcut_L_pla"] / max(cs["dcut_engage"], 1e-9)))
-    print("       PLA 중간축은 그 요크에 **육각**(면 6개 분담)으로 물린다.")
+    print("       PLA 는 상단 조인트 위(메인 칼럼 튜브)부터만 쓴다 - 상단 요크와는")
+    print("       **육각**(면 6개 분담)으로 물린다.")
     return fails
 
 
@@ -877,6 +1024,18 @@ def pedal_report():
           % (ps["M_box"] / 1000, ps["bolt_span"], ps["F_bolt"], PED["bolt_d"],
              PED["n_bolt"], PIN_STEEL_TAU * math.pi * PED["bolt_d"] ** 2 / 4,
              PIN_STEEL_TAU * math.pi * PED["bolt_d"] ** 2 / 4 / ps["F_bolt"]))
+    rec = strap_recess()
+    print("    크로스 후면(x=%.0f) 공유: 타워 발 U스트랩 웹이 먼저 앉는다 -> 박스 전면"
+          % PED["cross_x_back"])
+    print("      웹에 %.1fmm 리세스 %d밴드 (Y %s) -> 적층 '크로스|스트랩|박스', 간섭 0."
+          % (FOOT_STRAP["fl_t"], len(rec),
+             " ".join("%.0f~%.0f" % (r[2], r[3]) for r in rec if r[3] > 0)))
+    print("      볼트 보어 지압: 온전 웹 %.0fmm %.1f MPa (SF %.2f) / 리세스 웹 %.0fmm "
+          "%.1f MPa (SF %.2f, 허용 %.0f)"
+          % (ps["t_web"], ps["p_web"], ps["SF_web"], ps["t_web_rec"],
+             ps["p_web_rec"], ps["SF_web_rec"], PLA_COMP))
+    if ps["SF_web_rec"] < SF_MIN:
+        fails.append("페달박스 리세스 웹 볼트 지압 SF %.2f" % ps["SF_web_rec"])
     print("  스로틀: COTS 홀센서/포텐셔미터 %0.0fx%0.0fx%0.0f 자리 + TPU 리턴 Ø%.0f "
           "(복원력 %.0f N)" % (*PED["sensor"], ps["thr_ret_od"], ps["thr_F_ret"]))
     print("  브레이크 페달 -> 케이블 클레비스 r%.0f -> 이퀄라이저 -> 좌우 코너 캠."
@@ -954,6 +1113,7 @@ def report():
     print("  [MECH-3] 콕핏 - 운전을 물리적으로 가능하게 (공식 / 수치 / SF)")
     print("=" * 78)
     fails += column_report()
+    fails += column_clearance_report(comp)
     fails += pedal_report()
     fails += ergo_report(comp)
     fails += belt_report()

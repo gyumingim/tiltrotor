@@ -103,6 +103,7 @@ BUSH_CLR = 0.30            # 부시-랙바 미끄럼 간극(반경)
 COLLAR_H = 6.0             # 스토퍼 칼라 반경돌출
 COLLAR_W = 12.0            # 스토퍼 칼라 폭
 CUP_WALL = 5.0             # 볼컵 살두께
+MOUTH_CLR = 1.0            # 볼컵 입(원뿔) <-> 타이로드 생크 반경 간극 [mm]
 ELBOW_DEPTH = 18.0         # 볼컵 엘보 Y깊이 (오프셋 굽힘 단면 - 리포트가 검산)
 YOKE_R = 12.0              # 요크 보어 반경
 YOKE_DEPTH = 20.0          # 요크 보어 깊이(슬리퍼+스프링+캡 직렬)
@@ -611,8 +612,19 @@ def rack_rod_end(side=+1):
                        (el_z0 + el_z1) / 2.0) * \
         bd.Box(L["shank_r"], ELBOW_DEPTH, el_z1 - el_z0)                 # 엘보
     cup = cup - bd.Pos(*ball_c) * bd.Sphere(g["ball_r"] + 0.2)           # 볼 자리
+    # 입(로드 통과) 원뿔. 목 반경은 **타이로드 생크가 실제로 통과할 수 있게** 푼다:
+    # 볼 구면을 벗어나는 지점(d = ball_r + 0.2)에서 이미 shank_r + 간극 이상이어야 한다.
+    # 종전 r1 = 0.55 ball_r 고정은 그 조건을 안 봤고, 실측으로 타이로드가 컵 목을
+    # 33mm3 씩(좌우) 파고들었다 - 볼조인트 삽입이 아니라 '목이 좁아서' 생긴 실간섭이라
+    # INTENDED_PAIRS 예외로 덮으면 안 되는 항목이다.
+    #   r(d) = r1 + (r2-r1) d/h,  d0 = ball_r+0.2  ->  r1 >= (r_req - r2 d0/h)/(1 - d0/h)
+    m_h, m_r2 = 2 * Rs + 12.0, Rs - 2.0
+    d0 = g["ball_r"] + 0.2
+    r_req = L["shank_r"] + MOUTH_CLR
+    r1 = max(g["ball_r"] * 0.55,
+             (r_req - m_r2 * d0 / m_h) / (1.0 - d0 / m_h))
     mouth = bd.Plane(origin=ball_c, z_dir=tuple(float(v) for v in u)) * \
-        bd.Pos(0, 0, Rs + 6.0) * bd.Cone(g["ball_r"] * 0.55, Rs - 2.0, 2 * Rs + 12.0)
+        bd.Pos(0, 0, Rs + 6.0) * bd.Cone(r1, m_r2, m_h)
     cup = cup - mouth                                                    # 입(로드 통과)
     cap_t = 5.0
     capcut = bd.Pos(0, y_ball - side * (Rs - cap_t / 2), 0) * \

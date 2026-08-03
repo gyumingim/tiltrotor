@@ -69,17 +69,24 @@ X=0 평면(십자 평면)에서 2분할한 볼트 조립. 이 분할면을 고�
 검증(사진 금지, 전부 부피/거리):
   PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe car/src/ev/differential3d.py --report
 
-===================== 4. 인계 (이 파일 밖의 필수 후속) =====================
-(a) **spec_sheet.py 의 차동 비례식 3상수가 낡았다.** 구형상(프러스텀 근사)에서 뽑은
-    값이라 이제 사실이 아니다. solve_layout() 이 단일진실원천이므로 아래로 교체할 것:
-        CROSSPIN_D_PER_M  1.4  -> D3.solve_layout()["d_pin"]      (Ø9.1 -> Ø19)
-        CROSSPIN_L_PER_RE 1.8  -> D3.solve_layout()["pin_len"]    (169 -> 216.9)
-        CARRIER_BORE_MARGIN_PER_M 3.0 -> D3.solve_layout()["r_cav"] (R113.2 -> R100.5)
+===================== 4. 인계 (전건 해소 2026-08-03) =====================
+(a) [DONE] **spec_sheet.py 의 차동 비례식 3상수 폐기.** 구형상(프러스텀 근사)에서
+    역산한 비율이라 MECH-1 이후 전부 거짓이었다. spec_sheet 는 이제 상수를 선언하지
+    않고 `DIFF = D3.solve_layout()` 을 읽는다:
+        CROSSPIN_D_PER_M  1.4  -> solve_layout()["d_pin"]    Ø9.1  -> Ø19
+        CROSSPIN_L_PER_RE 1.8  -> solve_layout()["pin_len"]  169   -> 216.9
+        CARRIER_BORE_MARGIN_PER_M 3.0 -> ["r_cav"]           R113.2-> R100.5
+    DIFF_HUB_BEARING 도 재선언을 버리고 solve_layout()["bearing"] 을 받는다.
     (BEVEL_WIDTH_FRAC 은 signature 로 읽으므로 그대로 유효하다.)
-(b) **powertrain3d 반축 안쪽 끝을 육각 스터브로**: build_powertrain 은 k=0 세그먼트를
-    hex_lo=False(민축)로 만들고 z=±diff_half 에서 시작한다 -> 사이드기어 육각 소켓에
-    토크가 전달되지 않는다. hex_lo=(k==0 이어도 True), 시작점을 허브 소켓 안쪽으로.
-    (소켓 규격은 이 파일이 halfshaft_split 에서 그대로 import 하므로 치수는 이미 정합.)
+(b) [DONE] **powertrain3d 반축 안쪽 끝이 소켓 안에서 시작한다.** 구버전은 z=±diff_half
+    (차동 bbox 바깥 +6)에서 시작해 육각 스터브가 허공에 떠 있었다. 이제 시작점은
+    solve_layout()["z_shaft_start"] = z_socket_top - L_eng 이고, 소켓 개구단
+    z_socket_top 은 side_top_z() 하나가 정한다(side_gear 와 solve_layout 이 같은
+    함수를 부른다 - 두 곳 계산 금지). 결과: 물림 36mm(=L_eng), 스팬 510.2 -> 552.2.
+    n_seg 는 3 으로 불변이다 - **2 -> 3 은 이 수정이 아니라 MECH-1 자체가 만들었다**
+    (차동이 작아져 diff_half 127.2 -> 107.8, 스팬 490.8 -> 510.2 이 250 벽을 넘었다).
+    split_report 도 같은 스팬 정의를 쓴다(종전엔 track/2 - diff_half 로 build_powertrain
+    의 z_face 기준과 다른 값을 보고 있었다 - 같은 반축을 두 곳이 다르게 볼 수 있었다).
 """
 from __future__ import annotations
 import math
@@ -206,6 +213,19 @@ def _hex_prism(af, h, z_c=0.0):
                                           h / 2, both=True)
 
 
+def side_top_z(cp, z_hub_front, z_carrier_face, L_eng, r_hub=None):
+    """사이드기어 허브 바깥끝 = **육각 소켓 개구단** 축좌표. 단일진실원천.
+
+    세 하한의 최대값이다: (1) 캐리어 외면 +2 (허브가 캐리어 밖으로 나와야 반축을 받는다),
+    (2) 웨브 앞면 + L_eng (물림길이를 실제로 확보), (3) 배면 + 허브베어링 폭 + 8
+    (6814 가 앉을 저널 길이). side_gear 와 solve_layout 이 **같은 이 함수**를 부른다 -
+    powertrain3d 가 반축 시작점을 여기서 받아가므로 두 곳에서 계산하면 바로 어긋난다."""
+    r_hub = HUB_BEARING[1] / 2.0 if r_hub is None else r_hub
+    _, gi = side_blank_profile(cp, r_hub, z_hub_front, z_hub_front + 1.0)
+    return max((z_carrier_face or 0.0) + 2.0, gi["z_fc_hub"] + L_eng,
+               gi["z_back"] + HUB_BEARING[3] + 8.0)
+
+
 def side_gear(cp, backlash=0.0, hexs=None, z_hub_front=None, z_carrier_face=None,
               label="PLA_side"):
     """사이드기어 1개. 로컬 +Z = 축(피치 정점 = 원점, 배면·허브가 +Z). 반환 (solid, info).
@@ -216,9 +236,7 @@ def side_gear(cp, backlash=0.0, hexs=None, z_hub_front=None, z_carrier_face=None
     hx = hexs or hex_socket_spec()
     r_hub = HUB_BEARING[1] / 2.0
     zf = HUB_NOSE_CLEAR if z_hub_front is None else z_hub_front
-    _, gi = side_blank_profile(cp, r_hub, zf, zf + 1.0)
-    z_top = max((z_carrier_face or 0.0) + 2.0, gi["z_fc_hub"] + hx["L_eng"],
-                gi["z_back"] + HUB_BEARING[3] + 8.0)
+    z_top = side_top_z(cp, zf, z_carrier_face, hx["L_eng"], r_hub)
     prof, gi = side_blank_profile(cp, r_hub, zf, z_top)
     g = _revolve(prof) - bevel_cutters(cp, backlash=backlash, phase_deg=0.0)
     g -= _hex_prism(hx["af"] + hx["fit"], (z_top - zf) * 3.0, (z_top + zf) / 2.0)
@@ -456,10 +474,16 @@ def solve_layout(m=None, z_side=None, z_spider=None, n_spider=None, backlash=Non
     _, probe = side_blank_profile(cp_s, HUB_BEARING[1] / 2, z_hub_front,
                                   z_hub_front + 1)
     x_out = probe["z_back"] + TW_T + WALL_T
+    # 육각 소켓 개구단(허브 바깥끝)과 **반축이 물리기 시작하는 축좌표**.
+    # powertrain3d.build_powertrain 이 반축 세그먼트를 여기서 시작시킨다 - 종전처럼
+    # 차동 bbox 바깥(diff_half)에서 시작하면 육각이 소켓 밖에 떠서 토크가 안 걸린다.
+    z_socket_top = side_top_z(cp_s, z_hub_front, x_out, hx["L_eng"])
     return dict(des=des, m=m, z_side=z_side, z_spider=z_spider, n_spider=n_spider,
                 backlash=j, width_frac=width_frac, cone_side=cp_s, cone_spider=cp_p,
                 hex=hx, r_sph=r_sph, r_cav=r_cav, r_out=r_out, r_pin_end=r_pin_end,
                 pin=pin, d_pin=d_pin, pin_len=2 * r_pin_end, z_hub_front=z_hub_front,
+                z_socket_top=z_socket_top,
+                z_shaft_start=z_socket_top - hx["L_eng"],
                 x_out=x_out, z_back=probe["z_back"],
                 cage=(GB_CAGE_N, GB_CAGE_PCD, GB_CAGE_BOLT_D),
                 bearing=HUB_BEARING, hub_d=HUB_BEARING[1])

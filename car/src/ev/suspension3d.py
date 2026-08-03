@@ -221,6 +221,20 @@ TOWER_SEC_W = 28.0              # 쇼크타워 다리 B/C 각관 폭 [mm] (타�
 #            결합응력(축력+편심굽힘)으로 유도한다 - 다만 폭이 커지면 타이로드 여유가
 #            줄어드므로 lega_dogleg_report() 가 매 실행 수치로 감시한다.
 LEGA_KINK_Z = 296.0             # 킥크 높이(타이로드 상단 295 바로 위). e = 15.9mm
+# ---- [MECH-3b] 다리C 상단 절점: 조향 칼럼 회랑 회피 (판재 로컬 오프셋) --------------
+# 문제(실측 2026-08-03): 다리C(척추 새들 -> 타워) 축선이 **랙 피니언 축을 10.3mm 옆으로
+# 스치며 지나간다**. 칼럼 하단 U조인트 중심(z=322.9)에서 35.7mm 위가 바로 그 최근접점
+# 이라, 칼럼을 어느 방향으로 꺾어도(카르단 등속 β1=β2 유지 시 β<=30deg) 35.7*tan β
+# 밖으로 못 나간다 - 방향 스윕 실측 결과 β=45deg 에서도 축선간 34.5mm 로 Ø34 튜브가
+# 안 들어간다. 즉 **칼럼 라우팅만으로는 풀 수 없는 패키징 충돌**이다(수치 증명 완료).
+# 해법: 다리C 상단 절점을 판재 평면에서 '인보드+전방'으로 옮겨 회랑을 비운다.
+#   (a_out, a_aft) = 판재 로컬 (아웃보드, 후방) 성분. C 는 종전 (-50, 0) = 순인보드.
+#   스윕(6x4x3 = xs/foot_y/절점, 칼럼 축선-다리C 솔리드 실측거리 기준) 채택값:
+#       (-56, -30) + 새들 발 Y 35->20 -> 축선-다리C 15.7mm (종전 1.6mm)
+#   -56 은 '다리 각관(28)이 판재(140) 밖으로 안 나가는' 한계(70-14). 절점 오프셋이
+#   50 -> 63.5 로 커지므로 판재 국부굽힘 팔도 같이 커진다 -> PLATE_T 재유도로 흡수
+#   (derive_sections (6c) 가 max 절점오프셋을 쓴다. 손으로 안 적는다).
+LEGC_NODE = (-56.0, -30.0)
 CROSS_SEC = (PROFILES[CROSS_PROFILE]["w"], PROFILES[CROSS_PROFILE]["h"])   # 40 x 80
 TOWER_PLATE_W = 140.0           # 상단 마운트 판재 평면치수 (w = d) [mm]
 PLATE_HOLE_D = 32.0             # 판재 스트럿 관통구 Ø (순폭 = TOWER_PLATE_W - 이 값)
@@ -794,9 +808,14 @@ def splice_plan(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF
         us, lap = _fit_cuts(H, BED_LIM, SPLICE_LAP_REQ, n_min=n_min)
         if us is None:
             continue
+        # 볼트 수는 **푼다**(종전 n_per_row=1 고정). 축부재라 텅 두께비 f 는 하한
+        # 0.5 에 붙는데, 그러면 볼트공 지압(지속 5MPa)이 유일한 지배모드가 되고
+        # 1개로는 F_span 이 조금만 늘어도 SF 가 2 밑으로 떨어진다 - 실제로 새들 발
+        # Y 이동(MECH-3b)으로 F_span 이 커지자 SF 1.97 로 내려갔다. 개수를 풀면
+        # 같은 랩 안에서 2개로 흡수된다(splice_report 가 실수량을 출력한다).
         chk = [splice_check("Y타이 이음%d" % (i + 1), M_tr=0.0, V_tr=0.0,
                             N_tr=yr["F_span"], b=yt["w"], t=yt["t"], lap=lap,
-                            d_bolt=TIE_BOLT_D, n_row=1, n_per_row=1)
+                            d_bolt=TIE_BOLT_D, n_row=1)
                for i in range(len(us))]
         if all(c["sf"] >= SF_MIN for c in chk):
             break
@@ -1261,9 +1280,13 @@ def tower_nodes(side=1, x_axle=X_AXLE_REF, track_mm=TRACK_REF, axle_z=AXLE_Z_REF
     #  x = 932 + 118(y-98)/422 를 z 302~330 구간에서 뚫는다 - assembly.verify_mounts
     #  실측 200~295mm3. 절점을 후방으로 바꾸면 여유 14.3mm 로 열린다. 트러스 축력은
     #  '발 위치'만으로 정해지므로 이 재배정은 하중을 바꾸지 않고 배관만 바꾼다.)
-    tops = [p0 + node_off * e_out, p0 + node_off * e_aft, p0 - node_off * e_out]
+    # 다리C 는 조향 칼럼 회랑 회피로 '인보드+전방' 성분을 갖는다(LEGC_NODE 주석 참조).
+    tops = [p0 + node_off * e_out, p0 + node_off * e_aft,
+            p0 + LEGC_NODE[0] * e_out + LEGC_NODE[1] * e_aft]
+    offs = [node_off, node_off, math.hypot(*LEGC_NODE)]
     return dict(p0=p0, feet=feet, tops=tops, u=u, L=L, p_low=p_low, p_up=p_up,
-                e1=e1, e2=e2, plate_t=plate_t, plate_w=plate_w, node_off=node_off)
+                e1=e1, e2=e2, plate_t=plate_t, plate_w=plate_w, node_off=node_off,
+                node_offs=offs, node_off_max=max(offs))
 
 
 def leg_forces(side=1, m_total_kg=DESIGN_MASS_KG, dyn=DYN, **kw):
@@ -1311,9 +1334,11 @@ def tower_report(side=1, m_total_kg=DESIGN_MASS_KG, dyn=DYN, sec=None, **kw):
                                         else float("inf"))))
     A0, I0, Z0 = _sec_props(sec)
     # 상단 판재: 다리 절점 오프셋의 국부 굽힘. 스트럿 관통구를 뺀 순폭이 지배.
+    # 절점 오프셋은 다리마다 다르다(다리C 는 칼럼 회랑 회피로 더 멀다) -> **최댓값**이
+    # 판재를 지배한다. 여기서 max 를 다시 계산하지 않고 tower_nodes 가 준 값을 쓴다.
     w_net = n["plate_w"] - PLATE_HOLE_D
     Zp = w_net * n["plate_t"] ** 2 / 6.0
-    sig_p = F_s * n["node_off"] / Zp
+    sig_p = F_s * n["node_off_max"] / Zp
     p_t, p_s = PLA_BEND / sig_p, PLA_SUS_BEND / (sig_p * SUS_LOAD)
     return dict(F_w=L["F_w"], F_s=F_s, MR=L["MR"], lever=L["lever"], cos=L["cos"],
                 legs=legs, A=A0, I=I0, plate_sigma=sig_p,
@@ -1503,7 +1528,7 @@ def derive_sections(iters=8):
                 break
             wall += 0.5
         # (6c) 상단 판재 : 절점 오프셋 국부굽힘 sigma = 6 F_s off/(w_net t^2)
-        C_p = 6.0 * L["F_s"] * n["node_off"] / (TOWER_PLATE_W - PLATE_HOLE_D)
+        C_p = 6.0 * L["F_s"] * n["node_off_max"] / (TOWER_PLATE_W - PLATE_HOLE_D)
         plate_t = _req_pow([(C_p, PLA_BEND), (C_p * SUS_LOAD, PLA_SUS_BEND)], 2)
         # (6d) 발판 상판 캔틸레버 : 지지선 밖 돌출이 등분포로 매달린다
         pad_new = 0.0
@@ -3032,7 +3057,8 @@ if __name__ == "__main__":
         if lg["SF"] < SF_MIN:
             fails.append(f"타워 다리{lg['name']} 지배({lg['gov']}) SF {lg['SF']:.2f}")
     print(f"  상단판재 {n['plate_w']:.0f}x{n['plate_t']:.0f}t (관통구 Ø{PLATE_HOLE_D:.0f} "
-          f"제외 순폭 {r['plate_w_net']:.0f}): 절점오프셋 {n['node_off']:.0f}mm "
+          f"제외 순폭 {r['plate_w_net']:.0f}): 절점오프셋 A/B {n['node_off']:.0f} · "
+          f"C {n['node_offs'][2]:.1f}(칼럼회랑 회피) -> 지배 {n['node_off_max']:.1f}mm "
           f"국부굽힘 {r['plate_sigma']:.2f}MPa 과도SF {r['plate_SF_tr']:.2f} "
           f"지속SF {r['plate_SF_sus']:.2f} -> 지배 {r['plate_gov']} {r['plate_SF']:.2f}")
     if r["plate_SF"] < SF_MIN:
