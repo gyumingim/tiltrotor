@@ -210,6 +210,8 @@
 | STEEL_bearing_6008 x2 | 보어40 OD68 W15 (중간축) | 감속기 |
 | STEEL_bearing_6012 x2 | 보어60 OD95 W18 (출력축) | 감속기 |
 | STEEL_brake_rotor_D203 x1 + 기계식 캘리퍼 x1 | Ø203 6볼트 BCD44 M5 (비상·주차 전용) | 감속기 |
+| M6 볼트/너트 8.8 x4 | 반축 육각 커플러 십자 리테이닝 (좌우 2이음) [W2D] | 감속기 |
+| M5 볼트/너트 x48 + Ø6 도웰 x24 | 림 섹터 랩 조인트 (휠 4개) [W2D] | 감속기 |
 | CELL_lfp x24 | 각형 LFP 3.2V 50Ah (24S ~3.84kWh) | 전장 |
 | COPPER 버스바/단자 | M6 볼트온 버스바 세트 + BMS 24S | 전장 |
 | 컨트롤러 Kelly KLS7218N | 48V 180A 전류제한/회생 (COTS_SELECTION R2) | 전장 |
@@ -228,10 +230,10 @@
 | METAL_rod_end_L x1 | 부피 5.6cc (형상 기준) | 형상 검출 |
 | METAL_rod_end_R x1 | 부피 5.6cc (형상 기준) | 형상 검출 |
 | METAL_u_joint x1 | 부피 12.6cc (형상 기준) | 형상 검출 |
-| SEAT_back x2 | 외주 폼 시트 (솔리드 19760cc 는 대역 — vehicle.FOAM_SEAT 0.10 로 계상, 프린트 대상 아님) | 시트(외주) |
-| SEAT_base x2 | 외주 폼 시트 (솔리드 20254cc 는 대역 — vehicle.FOAM_SEAT 0.10 로 계상, 프린트 대상 아님) | 시트(외주) |
-| SEAT_bolster x4 | 외주 폼 시트 (솔리드 3719cc 는 대역 — vehicle.FOAM_SEAT 0.10 로 계상, 프린트 대상 아님) | 시트(외주) |
-| SEAT_headrest x2 | 외주 폼 시트 (솔리드 1361cc 는 대역 — vehicle.FOAM_SEAT 0.10 로 계상, 프린트 대상 아님) | 시트(외주) |
+| SEAT_back_COTS x2 | 외주 폼 시트 (솔리드 19760cc 는 대역 — vehicle.FOAM_SEAT 0.10 로 계상, 프린트 대상 아님) | 시트(외주) |
+| SEAT_base_COTS x2 | 외주 폼 시트 (솔리드 20254cc 는 대역 — vehicle.FOAM_SEAT 0.10 로 계상, 프린트 대상 아님) | 시트(외주) |
+| SEAT_bolster_COTS x4 | 외주 폼 시트 (솔리드 3719cc 는 대역 — vehicle.FOAM_SEAT 0.10 로 계상, 프린트 대상 아님) | 시트(외주) |
+| SEAT_headrest_COTS x2 | 외주 폼 시트 (솔리드 1361cc 는 대역 — vehicle.FOAM_SEAT 0.10 로 계상, 프린트 대상 아님) | 시트(외주) |
 | STEEL_bearing_6008 x4 | 부피 35.6cc (형상 기준) | 형상 검출 |
 | STEEL_brake_rotor_D203 x1 | 부피 55.7cc (형상 기준) | 형상 검출 |
 | STEEL_rack_mount_L x1 | 부피 91.4cc (형상 기준) | 형상 검출 |

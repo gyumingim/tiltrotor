@@ -1,7 +1,7 @@
 # 요구사항 추적 매트릭스 (V&V) — DIY 전기 마이크로카 KIT-mu1 (car/)
 
 > **이 파일은 자동생성물이다. 손으로 고치지 마라** — `car/requirements.json` 이 기계 원본이고 이 문서는 그 렌더 결과다. 마크다운을 고치면 다음 재생성에서 덮어써지고, 그 차이가 곧 드리프트다.
-> 생성 `car/src/ev/validation.py` · 2026-08-01T09:51:41+09:00
+> 생성 `car/src/ev/validation.py` · 2026-08-03T13:59:13+09:00
 
 ## 0. 정직한 천장 — M&S 신뢰도 자체평가
 
@@ -31,15 +31,15 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 
 | 검사 | 명령 | 결과 | exit | 초 | PASS 줄 | 비고 |
 |---|---|---|---:|---:|---:|---|
-| `suite:test_ev` | `car/tests/test_ev.py` | **PASS** | 0 | 56.8 | 148 | - |
-| `suite:test_geom3d` | `car/tests/test_geom3d.py` | **PASS** | 0 | 3052.3 | 84 | 2026-07-31 22~23시 실행분은 메모리 부족으로 중단됐다: 3회 연속 OCP.Standard_OutOfMemory (Standard_MMgrRaw::Allocate(): malloc failed), 각각 67 / 74 / 67 개 PASS 뒤 사망. **어서… |
-| `report:driveline` | `car/src/ev/driveline_pla.py` | **PASS** | 0 | 3.6 | - | - |
-| `report:joints` | `car/src/ev/joints.py` | **PASS** | 0 | 3.4 | - | - |
-| `report:steering_kin` | `car/src/ev/steering_kin.py` | **PASS** | 0 | 3.4 | - | - |
-| `report:suspension_kin` | `car/src/ev/suspension_kin.py` | **PASS** | 0 | 3.4 | - | - |
+| `suite:test_ev` | `car/tests/test_ev.py` | **PASS** | 0 | 56.5 | 148 | - |
+| `suite:test_geom3d` | `car/tests/test_geom3d.py` | **PASS** | 0 | 257.7 | 102 | 2026-07-31 22~23시 실행분은 메모리 부족으로 중단됐다: 3회 연속 OCP.Standard_OutOfMemory (Standard_MMgrRaw::Allocate(): malloc failed), 각각 67 / 74 / 67 개 PASS 뒤 사망. **어서… |
+| `report:driveline` | `car/src/ev/driveline_pla.py` | **PASS** | 0 | 3.0 | - | - |
+| `report:joints` | `car/src/ev/joints.py` | **PASS** | 0 | 3.0 | - | - |
+| `report:steering_kin` | `car/src/ev/steering_kin.py` | **PASS** | 0 | 3.0 | - | - |
+| `report:suspension_kin` | `car/src/ev/suspension_kin.py` | **PASS** | 0 | 3.0 | - | - |
 | `report:differential_kin` | `car/src/ev/differential_kin.py` | **PASS** | 0 | 0.1 | - | - |
-| `report:vehicle` | `car/src/ev/vehicle.py` | **PASS** | 0 | 176.1 | - | - |
-| `report:suspension3d` | `car/src/ev/suspension3d.py` | **PASS** | 0 | 94.2 | - | 간헐 결함: bodyshell3d._nose() 의 build123d loft 가 재현성 없이 실패해(같은 입력에 성공/실패가 갈린다) strap_closure_report() 단계에서 죽고 종료코드 1 이 되는 경우가 있다. 사이징·라벨감사 수치는 그 앞에서 전부 … |
+| `report:vehicle` | `car/src/ev/vehicle.py` | **PASS** | 0 | 175.2 | - | - |
+| `report:suspension3d` | `car/src/ev/suspension3d.py` | **PASS** | 0 | 127.3 | - | 간헐 결함: bodyshell3d._nose() 의 build123d loft 가 재현성 없이 실패해(같은 입력에 성공/실패가 갈린다) strap_closure_report() 단계에서 죽고 종료코드 1 이 되는 경우가 있다. 사이징·라벨감사 수치는 그 앞에서 전부 … |
 
 ## 3. 요구사항 추적 매트릭스
 
@@ -47,11 +47,11 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 
 | ID | 요구사항 (shall) | 분류 | 방법 | 성공기준 | 결과(실측) | 상태 | 부모 |
 |---|---|---|---|---|---|---|---|
-| `req~design-mass~1` | 차량은 운전자를 포함한 총질량을 150 kg 이하로 shall. | Physical | A(해석) | 기하 바텀업 총질량(공차 + 운전자 70 kg) <= 150 kg | 공차 153kg + 운전자 70 = 총 223kg (출처: geometry) | **미결** | - |
+| `req~design-mass~1` | 차량은 운전자를 포함한 총질량을 150 kg 이하로 shall. | Physical | A(해석) | 기하 바텀업 총질량(공차 + 운전자 70 kg) <= 150 kg | 공차 150kg + 운전자 70 = 총 220kg (출처: geometry) | **미결** | - |
 | `req~traction-cap~1` | 구동계 설계 바퀴총토크는 모터경로 토크(모터토크 x KS x 감속비 x eta^n)와 트랙션 캡(mu x m x g x rear_frac x r) 중 작은 값으로 shall. | Performance | A(해석) | T_cap = 0.75 x 150 kg x 9.81 x 0.55 x 0.225 m = 136.57 N.m, T_out = min(T_motor 173.22, T_cap) = 136.57, torque_governed_by = 'traction_cap' | 트랙션캡 mu0.75 x 150kg x 9.81 x 후축0.55 x r0.225m = 바퀴총 136.6 N.m (물리천장 - KS 미적용) | **검증됨** | `req~design-mass~1` |
 | `req~top-speed~1` | 차량은 평지에서 최고속도 40 km/h 를 낼 수 있도록 총감속비를 정 shall. | Performance | A(해석) | wheel_rpm = 471.57 rpm, i_target = 6.3617, 실 감속비 i_act = 6.3979 (편차 +0.57%) | [성능] 최고속 40km/h . 0-40 3.0s . 등판 43% . 항속 18km (설계 70Wh/km, 이론순항 25) | **검증됨** | - |
 | `req~all-polymer~1` | 구조부품은 PLA 또는 TPU 로만 구성 shall. COTS 구매품(베어링·볼트·너트·모터·컨트롤러·배터리·브레이크 로터/캘리퍼)은 예외로 한다. | Constraint | I(검사) | 3D 리프 라벨 감사에서 STEEL_/METAL_ 접두 라벨이 COTS 예외 목록 밖에 0개 | STEEL_/METAL_ 라벨 0개 -> 0 (통과) | **검증됨** | - |
-| `req~braking-arch~2` | 주제동은 회생제동으로 하고, 기계식 백업·비상·주차 제동 계통을 별도로 갖 shall. | Safety | A(해석) | 회생 = 주제동 / 기계식 백업(출력축 디스크) + 기계식 주차(PLA 드럼-밴드) 2계통 존재, 주차 브레이크 지속 SF >= 2.0 | 주차 브레이크 (PLA 드럼 Ø180 + PLA 밴드 6x32, 랩 270deg) | **검증됨** | `req~all-polymer~1` |
+| `req~braking-arch~2` | 주제동은 회생제동으로 하고, 기계식 백업·비상·주차 제동 계통을 별도로 갖 shall. | Safety | A(해석) | 회생 = 주제동 / 기계식 백업(출력축 디스크) + 기계식 주차(PLA 드럼-밴드) 2계통 존재, 주차 브레이크 지속 SF >= 2.0 | 주차 브레이크 (PLA 드럼 Ø150 + PLA 밴드 9x24, 랩 300deg) | **검증됨** | `req~all-polymer~1` |
 | `req~backup-brake~1` | 감속기 출력축은 COTS 강재 디스크(직경 203 mm)와 기계식 캘리퍼를 장착할 수 있는 플랜지 인터페이스를 제공 shall. | Safety | I(검사) | 조립체에 PLA_brake_flange 와 STEEL_brake_rotor_D203 라벨이 실재하고, 로터 6볼트 BCD 44 mm 가 플랜지와 동심 | 백업 브레이크 Ø203 6볼트 BCD44 출력축 플랜지 존재 | **검증됨** | `req~braking-arch~2` |
 | `req~reducer-arch~2` | 감속기는 평행축 스퍼 2단 헤링본으로 하고 각 단 잇수는 17T/43T (총감속비 6.3979) 로 shall. | Functional | A(해석) | stages 2단, 각 단 (z_pinion, z_gear) = (17, 43), i_act = 6.39792, 3D 조립이 herringbone=True | 감속 바퀴 472rpm -> 목표 6.362 / 실비 6.3979:1 (43/17x43/17) | **검증됨** | `req~top-speed~1` |
 | `req~stage-module~3` | 감속 1단 모듈은 6.5 mm, 2단 모듈은 8.5 mm 로 shall. | Physical | A(해석) | stage1 m = 6.50 (a = 195.0 mm), stage2 m = 8.50 (a = 255.0 mm), 두 단 모두 sigma_max <= sigma_lim 19.55 MPa | [스퍼 2단] 피니언17T / 기어43T i=2.5294 / 모듈 m8.50(원시 8.244) / 이폭 b=34.0mm / 중심거리 a=255.0mm / 백래시 0.40mm | **검증됨** | `req~reducer-arch~2` |
@@ -69,13 +69,13 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 | `req~pla-thermal~1` | 하중경로상의 PLA 부품은 사용 중 표면온도를 PLA 유리전이온도(57 도) 미만으로 유지 shall. | Safety | A(해석) | 정상 사용 중 하중경로 PLA 부품 표면온도 < 57 도 | (문서·코드 검사) | **위험수용** | `req~pla-allowable~1` |
 | `req~motor-cots~1` | 감속기 입력 플랜지는 BLDC-D130BLD3000 의 실치수(파일럿 110 mm, 볼트 PCD 145 mm 4개, 축 22 mm, 키 6 mm)와 정합 shall. | Interface | I(검사) | (MOTOR_PILOT_D, MOTOR_BOLT_PCD, MOTOR_BOLT_N, MOTOR_SHAFT_D, MOTOR_KEY_W) == (110.0, 145.0, 4, 22.0, 6.0) | 모터 인터페이스 파일럿Ø110 PCD145 x4, 축Ø22 키6 | **검증됨** | `req~reducer-arch~2` |
 | `req~pinion-hub-adapter~1` | 1단 피니언은 모터 축에 직결하지 않고 강재 키드 허브어댑터를 거쳐 6 x M5 볼트로 체결 shall. | Physical | I(검사) | 감속기 조립체에 강재 키드 허브어댑터 라벨이 실재하고 PLA 피니언에 키홈이 없음 | 강재 키드 허브어댑터 존재 (PLA 키홈 지압 23>17MPa 회피) | **검증됨** | `req~motor-cots~1` |
-| `req~no-interference~1` | 조립체 내 임의 두 부품의 교차부피는 1 mm^3 이하로 shall (백래시로 의도설계된 간극과 압입 공차는 제외). | Physical | I(검사) | 차량 레벨 cross-subassembly 총 교차부피 <= 1 mm^3 | 차량 레벨 간섭 0 mm3 (bbox 후보 140쌍, 위반 0건) | **검증됨** | - |
+| `req~no-interference~1` | 조립체 내 임의 두 부품의 교차부피는 1 mm^3 이하로 shall (백래시로 의도설계된 간극과 압입 공차는 제외). | Physical | I(검사) | 차량 레벨 cross-subassembly 총 교차부피 <= 1 mm^3 | 차량 레벨 간섭 0 mm3 (bbox 후보 130쌍, 위반 0건) | **검증됨** | - |
 | `req~bed-fit~1` | 감속기·파워트레인의 모든 프린트 부품은 베드 256 x 256 x 256 mm 안에 들어 shall (빌드 Z 축 회전 허용). | Physical | I(검사) | PT_INFO['printed'] 전 부품의 bed_fit(solid, BED)['fits'] == True | 베드핏 256^3: 프린트 부품 21종 중 초과 0종 [] | **검증됨** | - |
 | `req~oversize-split~1` | 베드를 초과하는 모든 부품은 볼트 + 정합 도웰을 갖춘 분할설계를 제공 shall. | Physical | I(검사) | PRINT_PLAN 3절 OVERSIZE 목록의 부품 수 == 0 | (문서·코드 검사) | **검증됨** | `req~bed-fit~1` |
 | `req~sector-split~1` | 베드를 넘는 대기어는 이빨 사이 공간 중심에서 3섹터로 분할하고, 섹터당 도웰 2개와 볼트 3개로 재조립 shall. | Physical | I(검사) | 섹터 3개, 절단각 == (k + 0.5) x (360/z_gear), 랩 외반경 < 치근반경, 허브링 외경 <= 256 mm, 재조립 부피비 1.000 +- 1% | stage2 재조립 부피비 0.99627 (차이=체결구멍 0.37%, 기준 +-1%) | **검증됨** | `req~bed-fit~1` |
 | `req~ground-clearance~2` | 프레임·마운트·배터리·차체·조향·전축의 최저점은 지상고 120 mm 이상으로 shall. 파워트레인 최종단 대기어는 카트급 지상고(25~40 mm)로 별도 분류하고 스키드 가드를 권고한다. | Physical | I(검사) | chassis / battery / body / steering / front_axle 최저 z >= 120 mm. 파워트레인 최저 z 는 축높이 225 - 최종단 팁반경 191.2 = 33.9 mm 로 수치 명기. | [정직] 파워트레인 최저 z 33.9 = 축높이 225 - 최종단 팁반경 191.2 (PLA_gear_stage2_sector1) < 요구 120 -> 배치 불가, 감속기 기하(단수/모듈) 문제로 명시 | **위험수용** | - |
 | `req~frame-strength~1` | 프레임 척추의 최대 굽힘응력은 알루미늄 항복강도 대비 안전계수 2.0 이상을 확보 shall. 검증은 유한요소해와 Euler-Bernoulli 손계산의 오차 2% 이내 대조로 수행한다. | Performance | A(해석) | FEA vs Euler-Bernoulli 오차 <= 2%, 척추·T슬롯 단면 SF >= 2.0, 하중 입력이 현행 설계질량과 일치 | (문서·코드 검사) | **미결** | `req~design-mass~1` |
-| `req~joint-sf~1` | 볼트·브래킷 조인트의 지배 파괴모드 안전계수는 2.0 이상으로 shall. | Performance | A(해석) | J1~J6 전 조인트의 지배모드 SF >= 2.0 | J5 조향랙 브래킷 -> 전축크로스 후면 T슬롯 Y(슬롯 평행) 마찰 과도 4.36 4.36 0.00 [~]마찰지배 | **검증됨** | `req~design-mass~1` |
+| `req~joint-sf~1` | 볼트·브래킷 조인트의 지배 파괴모드 안전계수는 2.0 이상으로 shall. | Performance | A(해석) | J1~J6 전 조인트의 지배모드 SF >= 2.0 | J5 조향랙 브래킷 -> 전축크로스 후면 T슬롯 Y(슬롯 평행) 마찰 과도 14.50 14.50 0.00 [~]마찰지배 | **검증됨** | `req~design-mass~1` |
 | `req~bump-steer~1` | 랙을 고정한 상태에서 휠 트래블 +-50 mm 구간의 토각 변화(범프스티어)는 1.5 도 이하로 shall. | Performance | A(해석) | max /toe(bump)/ <= 1.5 도, 전 범프에서 타이로드 해 존재(링크 잠김 없음) | 최대 /토각변화/ = 0.740 deg @ ±50mm (OK <=1.5deg) | **검증됨** | - |
 | `req~steering-ackermann~2` | 실사용 조향역(내측 5 도 ~ 40 도)에서 애커먼 부합도는 30% 이상 100% 이하로 shall. | Performance | A(해석) | 실사용역 Ackermann 평균이 30~100% 밴드 안, 최대 애커먼 오차 명기 | 실사용역(inner 5..40) Ackermann 평균 = 79.9 % (중간각 80.1 %, 록에서 100.0 %) | **검증됨** | - |
 | `req~range~1` | 차량은 1회 충전으로 40 km 를 주행 shall. | Performance | A(해석) | range_km_actual >= 40 km | [성능] 최고속 40km/h . 0-40 3.0s . 등판 43% . 항속 18km (설계 70Wh/km, 이론순항 25) | **미결** | - |
