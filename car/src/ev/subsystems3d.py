@@ -8,9 +8,12 @@
       가이드 부시 2, 트래블 스토퍼 견부, 백래시 조정 요크) / 피니언 축일체(오버행
       2베어링, 상단 D컷 = 칼럼 인터페이스) / 타이로드 엔드(PLA 볼컵+캡+로크너트,
       볼은 COTS) / 부츠(TPU) / 마운트 이어 + 프레임 브래킷.
-배터리: 24S LFP 각형 모듈 - PLA 케이스+림 리드, 각형 셀 그리드(green) + 단자포스트
-      (COPPER) + 버스바(COPPER), 상단 BMS 박스. 외형 ~444x110x120mm.
-치수는 vehicle/steering/battery와 정합 가능.
+배터리(B7, 2026-08-02 재작성): **R2 확정 COTS 완제품 팩 + 우리가 만드는 PLA 크래들**.
+      팩(48V 14S 30Ah 1.55kWh 8.5kg, 285x185x85)은 봉인 구매품이라 목업 박스 + 단자 2
+      + 앵커 러그 4 만 그린다(셀·버스바·BMS 형상 삭제 - 우리가 만드는 게 아니다).
+      크래들(트레이+립+러그 보스, 스트랩)만 사이징한다: cradle_design() 이 지속 5MPa /
+      과도 17MPa 이원 케이스로 두께를 유도하고, n_packs 는 X 로 나란히 확장한다.
+치수는 vehicle/steering/battery와 정합 가능(질량·에너지 = vehicle.COTS_PACK 단일소스).
 
 ★ 사이징·배치는 전부 유도다(리터럴 금지):
   하중 = steering_loads()  <- driveline_pla 의 질량/마찰/안전율 상수 + STEER_GEOM 조향암
@@ -26,6 +29,7 @@ import build123d as bd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ev.suspension3d import STEER_GEOM, steer_hardpoints   # 조향 하드포인트 단일 진실원천
+from ev import suspension3d as SU                          # PLA 허용치(과도17/지속5)·SF 단일소스
 from ev.bodyshell3d import segment_panel                   # 베드핏 분할 헬퍼(단일 소스)
 from ev import driveline_pla as D                          # 재료·하중·기어식 단일 소스
 from ev import gears3d as G                                # 인볼류트 치형 생성기
@@ -358,41 +362,6 @@ def rack_mount_report(kingpin_Nm=None, F_tie=None):
     Mz = F_tie * arm                                 # 슬롯 길이방향 볼트 이격 50mm로 반력
     return dict(F_tie=F_tie, arm=arm, M_Nm=M / 1000, sigma=sig,
                 SF=STEEL_YIELD / sig, bolt=Mz / 50.0)
-
-
-def pack_cradle(pack=(444.0, 110.0, 120.0), spine_top_dz=-70.0, spine_half_w=40.0,
-                lid_top_dz=41.0, strap_x=140.0, tray=(460.0, 130.0, 10.0)):
-    """배터리 팩 크래들(팩 로컬 좌표: 원점=팩 중심). 팩을 척추 상면에 고정.
-
-      PLA_pack_cradle : 척추 상면(dz=spine_top_dz) <-> 팩 하면 사이 트레이 + 측면 립
-      STEEL_pack_strap: 팩 상면(리드 림)을 넘어 척추 측면 T슬롯으로 내려가는 스트랩 2
-
-    압축 하중은 트레이가(3g에서 0.03MPa, 무의미), 인발(리바운드 3g=883N)은 스트랩
-    4각 = 221N/각, 단면 30x3 -> 2.5MPa (SF 100). 즉 기하가 지배, 응력 무해."""
-    bx, by, bz = pack
-    parts = []
-    tw, td, tt = tray
-    z_bot = -bz / 2.0
-    tr = bd.Pos(0, 0, spine_top_dz + tt / 2) * bd.Box(tw, td, tt)
-    for s in (+1, -1):                                # 팩 측면 위치잡이 립
-        tr = tr + bd.Pos(0, s * (by / 2 + 4), z_bot + 13) * bd.Box(tw, 8, 26)
-    tr.label = "PLA_pack_cradle"
-    parts.append(tr)
-
-    z_link = spine_top_dz - 9.0                       # 링크 상면(트레이 하면 아래 4mm)
-    for sx in (+1, -1):
-        st = bd.Pos(sx * strap_x, 0, lid_top_dz + 2.0) * bd.Box(30, by + 30, 4)
-        for s in (+1, -1):
-            leg_z0, leg_z1 = z_link - 4.0, lid_top_dz + 4.0
-            st = st + bd.Pos(sx * strap_x, s * (by / 2 + 12.5),
-                             (leg_z0 + leg_z1) / 2) * bd.Box(30, 3, leg_z1 - leg_z0)
-            st = st + bd.Pos(sx * strap_x, s * (spine_half_w + 14), z_link - 4.0) * \
-                bd.Box(30, 28, 8)                     # 링크(레그 -> 척추 측면 발)
-            st = st + bd.Pos(sx * strap_x, s * (spine_half_w + 1.5), z_link - 27.0) * \
-                bd.Box(30, 3, 46)                     # 척추 측면 발판(슬롯 체결)
-        st.label = "STEEL_pack_strap"
-        parts.append(st)
-    return parts
 
 
 # ===================== 랙&피니언 형상 (MECH-2) =====================
@@ -731,114 +700,358 @@ def steering_rack(mounts=True):
     return bd.Compound(children=parts)
 
 
-def battery_pack(kWh=3.5, v_sys=72, cell_ah=50, segment=True):
-    """24S LFP 각형 모듈. 외형 ~444x110x120mm(스파인 정합).
+# ===================== 배터리 (B7: R2 COTS 완제품 팩 + PLA 크래들) =====================
+# [B7 2026-08-02] 구형상은 'kWh=3.5 / 72V / 24S LFP 각형셀 24개 + 버스바 23개 + PLA
+# 케이스·리드·BMS박스'였다. R2 헌법 개정(2026-07-31)으로 배터리는 **구매 완제품 48V
+# 30Ah 1.55kWh 팩**으로 확정됐는데 형상만 구세대에 남아 있었다(D7 선언-구현 간극).
+#
+# 정직성 규칙 — **우리가 만드는 것만 그린다.** 팩은 봉인된 구매품이라 셀·버스바·BMS
+# 를 형상으로 그리지 않는다. 그리면 (a) 만들지도 않을 것을 설계한 척하게 되고
+# (b) BOM/프린트 플랜이 셀·버스바를 제작 품목으로 오인한다. 남기는 것은 차량이
+# 물리적으로 물어야 하는 인터페이스뿐이다: 외형 박스 + 단자 2 + 앵커 러그 4.
+# 우리가 설계·제작하는 부품은 **크래들(PLA) + 스트랩**뿐이고, 사이징은 cradle_design().
+#
+# 전기 제원(48V/30Ah/1.55kWh/8.5kg)의 단일 진실원천은 vehicle.COTS_PACK 이다.
+# 여기서는 **재선언하지 않고 import** 하며, 외형 치수만 R2 리서치에서 가져온다.
+PACK_BOX = dict(L=285.0, W=185.0, H=85.0)     # 외형 [mm] — R2 §5.4 BATT_L/BATT_W/BATT_H
+PACK_SRC = ("research/COTS_SELECTION.md §2.5(B1 채택안)·§5.4 — 13S 30Ah 기성 팩 실측 "
+            "285x185x85 / 8.16kg (smartpropel.com/48v-30ah-lithium-battery) 를 14S 로 "
+            "보정한 값 [미검증: 발주 실측으로 확정할 것]")
+# 단자는 **끝면(+X)** 에서 나온다: 상면은 스트랩이 지나가는 자리다(상면 단자로 두면
+# 스트랩 밴드와 물리적으로 겹친다 - 실측으로 확인해 옮겼다). 배선은 팩 뒤로 뽑는다.
+PACK_TERM = dict(r=7.0, h=18.0, dy=45.0, dz=20.0,
+                 kind="M8 스터드 x2 (끝면 인출, 또는 XT90) [발주 지정]")
+PACK_LUG = dict(lx=24.0, ly=40.0, t=12.0, hole=6.6, dy=26.0)   # 앵커 러그(발주 사양)
+PACK_CLEAR = 8.0            # R2 §5.4 BATT_CLEAR: 팩<->크래들 립 각 방향 여유
+# n_packs>=2 팩 사이 X 간격: 마주보는 앵커 러그 2열(24+24)이 겹치지 않을 것 + 배선 12
+PACK_GAP = 2 * PACK_LUG["lx"] + 12.0                          # = 60mm
+PACK_BUMP_G = 3.0           # 과도(범프/리바운드) 배수 — joints.J6 이 인용하는 값
+PACK_LAT_G = 1.0            # 과도 횡 배수(코너링 mu 0.75 상한보다 보수적)
+PACK_TRAY_T_MIN = 6.0       # 프린트 하한 [mm] (벽3겹+히트인서트 보스가 사는 최소 살)
+PACK_RIB_T_MIN = 6.0
+PACK_RIB_H = 26.0           # 립 높이(팩 하단을 물어 횡/종 위치를 잡는다)
+PACK_SPINE_HALF_W = 40.0    # AL8080 척추 반폭(frame3d.SPINE_HALF_W 와 같은 값)
+STRAP_W, STRAP_T = 30.0, 3.0        # 강 스트랩 단면 [mm] (COTS 밴드 - 볼트/베어링과 동급 예외)
+STRAP_FOOT_H = 46.0         # 척추 측면 발판 높이(척추 80mm 안)
 
-    [2026-07-31] 케이스 트레이(444)와 리드 림(444)이 베드(256)를 초과했다 ->
-    segment_panel() 로 X 2분할 + 스텝 랩 15mm + 히트인서트. 분할 조각의 합집합은
-    원 형상과 같으므로(부피 검증) 팩 외형·셀 배치·스트랩 접촉은 그대로다."""
+
+def cradle_design(n_packs=1, spine_half_w=PACK_SPINE_HALF_W):
+    """배터리 크래들 사이징 — 전부 공식(리터럴 금지). 허용치는 suspension3d 단일소스.
+
+    R1 이원화: 과도(범프) = PLA_BEND 17.0MPa / 지속(상시) = PLA_SUS_BEND 5.0MPa.
+    **배터리는 차에 영구히 얹혀 있는 상시하중이다** -> 지속 5MPa 케이스가 반드시 걸린다.
+    요구 안전율 = suspension3d.SF_MIN(2.0), 지배 케이스 기준.
+
+      팩 하중  Wt = n x m_pack x g                    [N]   (m_pack = vehicle.COTS_PACK)
+      (1) 립(횡 위치잡이): 편측 립 하나가 횡하중 전부를 캔틸레버로 받는다
+          M = F_lat (h/2), Z = L_arr t^2/6  ->  t_rib >= sqrt(3 F_lat h SF /(L_arr sig))
+      (2) 트레이 오버행(지배 부재): 팩은 트레이 전면에 얹히고 트레이는 척추(반폭 c)
+          만 받친다 -> 폭 a = W_tray/2 - c 의 단위폭 캔틸레버 등분포 문제.
+          q = Wt k /(L_arr W),  sig = 3 q a^2 / t^2
+          ->  t >= a sqrt(3 q SF / sig_allow)   [지속 k=1/5MPa, 과도 k=3/17MPa 둘 다]
+      (3) 크리프 처짐 관측점: d = q a^4 /(8 E I), I = t^3/12 (지속하중, E = PLA_E)
+      (4) 스트랩 인발(리바운드): F_up = Wt k_bump, 발 4n개, 단면 STRAP_W x STRAP_T
+      (5) 트레이 면압: p = q 를 PLA_COMP(과도)/PLA_SUS_COMP(지속)와 대조
+    """
+    from ev.vehicle import COTS_PACK
+    L, W, H = PACK_BOX["L"], PACK_BOX["W"], PACK_BOX["H"]
+    m_kg = COTS_PACK["mass_kg"] * n_packs
+    Wt = m_kg * 9.81
+    L_arr = n_packs * L + (n_packs - 1) * PACK_GAP        # 팩 배열 전장(X)
+    # (1) 립
+    F_lat = Wt * PACK_LAT_G
+    sig_rib = SU.PLA_BEND / SU.SF_MIN
+    t_rib_req = math.sqrt(3.0 * F_lat * PACK_RIB_H / (L_arr * sig_rib))
+    t_rib = max(PACK_RIB_T_MIN, float(math.ceil(t_rib_req)))
+    # (2) 트레이
+    W_tray = W + 2.0 * (PACK_CLEAR + t_rib)
+    a = W_tray / 2.0 - spine_half_w                        # 오버행 [mm]
+    A_sup = L_arr * W                                      # 팩 바닥 지지면적
+    q_sus = Wt * SU.DYN_SUS / A_sup                        # 지속 등분포 [MPa]
+    q_tr = Wt * PACK_BUMP_G / A_sup                        # 과도 등분포 [MPa]
+    t_sus = a * math.sqrt(3.0 * q_sus * SU.SF_MIN / SU.PLA_SUS_BEND)
+    t_tr = a * math.sqrt(3.0 * q_tr * SU.SF_MIN / SU.PLA_BEND)
+    t_req = max(t_sus, t_tr)
+    t_tray = max(PACK_TRAY_T_MIN, float(math.ceil(t_req)))
+    sig_sus = 3.0 * q_sus * a ** 2 / t_tray ** 2
+    sig_tr = 3.0 * q_tr * a ** 2 / t_tray ** 2
+    SF_sus = SU.PLA_SUS_BEND / sig_sus
+    SF_tr = SU.PLA_BEND / sig_tr
+    # (3) 처짐(지속) — 크리프 관측점
+    I_unit = t_tray ** 3 / 12.0
+    defl = q_sus * a ** 4 / (8.0 * SU.PLA_E * I_unit)
+    # (4) 스트랩
+    n_leg = 4 * n_packs                                    # 팩당 스트랩 2 x 좌우발 2
+    F_up = Wt * PACK_BUMP_G
+    sig_strap = F_up / n_leg / (STRAP_W * STRAP_T)
+    SF_strap = STEEL_YIELD / sig_strap
+    # (5) 면압 + 러그 볼트
+    lug_bolt_N = F_up / (4.0 * n_packs)                    # 러그 4개/팩
+    return dict(
+        n_packs=n_packs, m_kg=m_kg, Wt=Wt, L=L, W=W, H=H, L_arr=L_arr,
+        spine_half_w=spine_half_w, W_tray=W_tray, a=a,
+        L_tray=L_arr + 2.0 * (PACK_LUG["lx"] + 8.0),
+        t_rib=t_rib, t_rib_req=t_rib_req, F_lat=F_lat, sig_rib_allow=sig_rib,
+        t_tray=t_tray, t_req=t_req, t_sus=t_sus, t_tr=t_tr,
+        q_sus=q_sus, q_tr=q_tr, sig_sus=sig_sus, sig_tr=sig_tr,
+        SF_sus=SF_sus, SF_tr=SF_tr, governed_by=("지속 5MPa" if t_sus >= t_tr else "과도 17MPa"),
+        defl=defl, n_leg=n_leg, F_up=F_up, sig_strap=sig_strap, SF_strap=SF_strap,
+        lug_bolt_N=lug_bolt_N,
+        SF_comp_sus=SU.PLA_SUS_COMP / q_sus, SF_comp_tr=SU.PLA_COMP / q_tr,
+        spine_top_dz=-(H / 2.0 + t_tray),                  # 팩중심 기준 척추 상면 dz
+        ok=(SF_sus >= SU.SF_MIN and SF_tr >= SU.SF_MIN and SF_strap >= SU.SF_MIN),
+    )
+
+
+def _strap_x(xc, L, forbidden, span=0.42, reach=0.46, step=2.0):
+    """스트랩 X 위치 2개(팩 하나당). 기본은 팩 중심 ±span·L(끝단 가까이 = 피칭에 유리).
+
+    금지대(= 척추 측면을 이미 쓰고 있는 시트 클램프 X 밴드)와 겹치면 팩 발자국
+    안에서 가장 가까운 자유 위치로 옮긴다. **프레임 좌표를 리터럴로 복사하지 않고
+    frame3d.SEAT_MOUNT 에서 받는다** - 시트 마운트가 움직이면 스트랩이 따라간다."""
+    out = []
+    for s in (+1, -1):
+        x0 = xc + s * span * L
+        lo, hi = xc - reach * L, xc + reach * L
+        best = None
+        for k in range(0, int(reach * L / step) + 1):
+            for cand in ((x0 - k * step), (x0 + k * step)):
+                if lo <= cand <= hi and all(not (b0 <= cand <= b1) for b0, b1 in forbidden):
+                    best = cand
+                    break
+            if best is not None:
+                break
+        if best is None:
+            raise ValueError("스트랩 자리 없음: 팩 %.0f 주변이 전부 금지대다" % xc)
+        out.append(best)
+    return out
+
+
+def strap_forbidden_x(clr=4.0):
+    """스트랩이 피해야 할 X 밴드 = 척추 측면을 선점한 시트 클램프(frame3d 단일소스)."""
+    from ev.frame3d import SEAT_MOUNT
+    cx = SEAT_MOUNT["clamp"][0]
+    half = cx / 2.0 + STRAP_W / 2.0 + clr
+    return [(xb - half, xb + half) for xb in SEAT_MOUNT["beam_x"]]
+
+
+def pack_layout(n_packs=1, spine_half_w=PACK_SPINE_HALF_W):
+    """팩 배열 배치(로컬 원점 = 배열 중심, z=팩 중심 높이). 좌표 리터럴의 유일한 출처."""
+    d = cradle_design(n_packs, spine_half_w)
+    L = d["L"]
+    xs = [-d["L_arr"] / 2.0 + L / 2.0 + k * (L + PACK_GAP) for k in range(n_packs)]
+    fb = strap_forbidden_x()
+    d["x_packs"] = xs
+    d["strap_forbidden"] = fb
+    d["x_straps"] = [x for xc in xs for x in _strap_x(xc, L, fb)]
+    d["lug_xy"] = [(x + sx * (L / 2.0 + PACK_LUG["lx"] / 2.0),
+                    sy * (d["W"] / 2.0 - PACK_LUG["dy"]))
+                   for x in xs for sx in (+1, -1) for sy in (+1, -1)]
+    return d
+
+
+def battery_pack(n_packs=1):
+    """R2 확정 COTS 팩의 **목업 박스**(구매품 - 제작 대상 아님). n_packs 는 X 로 나란히.
+
+    라벨은 전부 BATT_* : vehicle._classify_material 이 이를 'battery' 로 분류해
+    팩 고정질량(COTS_PACK.mass_kg)으로 흡수하고, BOM/parts_export 는 구매 행으로
+    보낸다(프린트 물량에 절대 들어가면 안 되는 부품이다).
+      BATT_pack_case  : 봉인 외형 (내부 묘사 없음)
+      BATT_terminal   : 주전원 단자 2 (M8 스터드/XT90 - 배선 라우팅 인터페이스)
+      BATT_anchor_lug : 앵커 러그 4/팩 (하단 플랜지, M6 - 크래들 트레이에 볼트온)
+    n_packs>=2 는 X(척추 방향)로 나란히 놓는다. Y 로 늘리면 트레이 오버행 a 가
+    팩 폭의 절반씩 늘어 크래들 굽힘이 제곱으로 커진다(척추가 X 로만 받치므로).
+    """
+    d = pack_layout(n_packs)
+    L, W, H = d["L"], d["W"], d["H"]
+    T, G_ = PACK_TERM, PACK_LUG
     parts = []
-    BX, BY, BZ = 444.0, 110.0, 120.0
-    wall, floor_t = 6.0, 8.0
-    tray_h = 50.0                        # 하부 트레이(낮게 -> 셀 노출)
-    z_bot = -BZ / 2.0                    # 팩 최하단
+    for xc in d["x_packs"]:
+        case = bd.Pos(xc, 0, 0) * bd.Box(L, W, H)
+        case.label = "BATT_pack_case"
+        parts.append(case)
+        for sy in (+1, -1):                     # 단자 2 (+/-) — 끝면(+X)에서 인출
+            t = bd.Pos(xc + L / 2.0 + T["h"] / 2.0, sy * T["dy"], T["dz"]) * \
+                _cyl_x(T["r"], T["h"])
+            t.label = "BATT_terminal"
+            parts.append(t)
+    for (lx, ly) in d["lug_xy"]:                # 앵커 러그 4/팩 (하면과 동일 평면에서 시작)
+        lug = bd.Pos(lx, ly, -H / 2.0 + G_["t"] / 2.0) * bd.Box(G_["lx"], G_["ly"], G_["t"])
+        lug = lug - bd.Pos(lx, ly, -H / 2.0 + G_["t"] / 2.0) * \
+            bd.Cylinder(G_["hole"] / 2.0, G_["t"] + 2.0)
+        lug.label = "BATT_anchor_lug"
+        parts.append(lug)
+    return bd.Compound(children=parts)
 
-    # 케이스 트레이(PLA) — 바닥+4벽, 상부 개방
-    tray = bd.Box(BX, BY, tray_h) - (bd.Pos(0, 0, floor_t) * bd.Box(BX - 2 * wall, BY - 2 * wall, tray_h))
-    tray = bd.Pos(0, 0, z_bot + tray_h / 2.0) * tray
-    tray.label = "PLA_pack_tray"
-    seg_info = []
+
+def pack_cradle(n_packs=1, spine_top_dz=None, spine_half_w=PACK_SPINE_HALF_W,
+                segment=True):
+    """배터리 크래들(팩 로컬 좌표: 원점 = 팩 배열 중심). **이것이 우리가 만드는 부품이다.**
+
+      PLA_pack_cradle_tray : 척추 상면(dz=spine_top_dz) <-> 팩 하면 트레이 + 측면 립
+                             + 러그 볼트 보스 4/팩(M6 히트인서트)
+      STEEL_pack_strap     : 팩 상면을 넘어 척추 측면 T슬롯으로 내려가는 스트랩 2/팩
+    두께·립·스트랩 단면은 cradle_design() 이 공식으로 정한다(여기서 재선언 금지).
+    spine_top_dz 기본값 = -(H/2 + t_tray) -> 트레이 상면이 팩 하면과 정확히 접한다.
+    """
+    d = pack_layout(n_packs, spine_half_w)
+    W, H = d["W"], d["H"]
+    tt, tr_t = d["t_tray"], d["t_rib"]
+    if spine_top_dz is None:
+        spine_top_dz = d["spine_top_dz"]
+    elif abs(spine_top_dz - d["spine_top_dz"]) > 1e-6:
+        # 호출자가 임의 높이를 주면 트레이 상면이 팩 하면에서 떨어져 하중경로가 끊긴다
+        # (구버전 assembly.BAT_DZ=110 리터럴이 정확히 그 사고였다) -> 조용히 넘기지 않는다.
+        raise ValueError(
+            "pack_cradle: spine_top_dz %.2f != 유도값 %.2f (= -(H/2 + t_tray)). "
+            "assembly.BAT_DZ 를 cradle_design() 에서 받아라." % (spine_top_dz, d["spine_top_dz"]))
+    parts = []
+    # --- 트레이 + 립 + 러그 보스 (한 부품) ---
+    tray = bd.Pos(0, 0, spine_top_dz + tt / 2.0) * bd.Box(d["L_tray"], d["W_tray"], tt)
+    for s in (+1, -1):                                 # 측면 위치잡이 립(팩 간극 PACK_CLEAR)
+        tray = tray + bd.Pos(0, s * (W / 2.0 + PACK_CLEAR + tr_t / 2.0),
+                             spine_top_dz + tt + PACK_RIB_H / 2.0) * \
+            bd.Box(d["L_arr"], tr_t, PACK_RIB_H)
+    boss_h, ins_d, ins_l = 8.0, 8.4, 12.0              # M6 히트인서트(Ø8.4 x 12)
+    for (lx, ly) in d["lug_xy"]:                       # 러그 볼트 보스(트레이 하면에 증육)
+        tray = tray + bd.Pos(lx, ly, spine_top_dz - boss_h / 2.0) * \
+            bd.Box(PACK_LUG["lx"] + 8.0, PACK_LUG["ly"] + 8.0, boss_h)
+        tray = tray - bd.Pos(lx, ly, spine_top_dz + tt - ins_l / 2.0) * \
+            bd.Cylinder(ins_d / 2.0, ins_l)
+    tray.label = "PLA_pack_cradle_tray"
     if segment:
-        # 트레이 이음매 살 = 측벽 6mm 뿐이라 M4(Ø4.4)는 살 0.8mm -> M3 명시.
-        t, i = segment_panel(tray, "PLA_pack_tray", bolt="M3")
-        parts += t
-        seg_info.append(i)
+        # 이음매 살 = 트레이 판 두께뿐이므로 스텝면을 **판 중립면**에 놓고(그래야 랩
+        # 볼트가 허공이 아닌 재료 위에 앉는다) M3 로 명시한다. 반턱 t/2 = 3mm 는
+        # 히트인서트가 살 수 없는 두께다 -> 실조립은 M3 관통볼트+너트(정직 명기).
+        tiles, _info = segment_panel(tray, "PLA_pack_cradle_tray", step_axis="Z",
+                                     step_mid=spine_top_dz + tt / 2.0, bolt="M3")
+        parts += tiles
     else:
         parts.append(tray)
 
-    # 각형 셀 그리드(CELL) — 24셀 = 12열 x 2행
-    cols, rows = 12, 2
-    ix, iy = BX - 2 * wall, BY - 2 * wall
-    px, py = ix / cols, iy / rows
-    cw, cd, cz = px - 6, py - 5, 84.0
-    z_floor_top = z_bot + floor_t
-    cell_cz = z_floor_top + cz / 2.0
-    cell_top = z_floor_top + cz
-    post_r, post_h = 3.5, 11.0
-    cell_xy = []
-    for i in range(cols):
-        cx = -ix / 2.0 + px / 2.0 + i * px
-        for j in range(rows):
-            cy = -iy / 2.0 + py / 2.0 + j * py
-            cell_xy.append((cx, cy))
-            cell = bd.Pos(cx, cy, cell_cz) * bd.Box(cw, cd, cz)
-            cell.label = "CELL_lfp"
-            parts.append(cell)
-            # 단자 포스트(COPPER) 2개(+/-)
-            for sx in (+1, -1):
-                post = bd.Pos(cx + sx * cw * 0.28, cy, cell_top + post_h / 2.0) * bd.Cylinder(post_r, post_h)
-                post.label = "COPPER_terminal"
-                parts.append(post)
+    # --- 스트랩(강 밴드): 팩 상면 -> 척추 측면 T슬롯 ---
+    y_leg = W / 2.0 + PACK_CLEAR + tr_t + STRAP_T / 2.0    # 립 바깥면 바로 옆
+    z_link_top = spine_top_dz - 2.0                        # 트레이 하면 아래(척추 옆 빈 공간)
+    z_link_bot = z_link_top - 8.0
+    for sx in d["x_straps"]:
+        st = bd.Pos(sx, 0, H / 2.0 + 2.0) * bd.Box(STRAP_W, 2 * y_leg + STRAP_T, 4.0)
+        for s in (+1, -1):
+            z0, z1 = z_link_bot, H / 2.0 + 4.0
+            st = st + bd.Pos(sx, s * y_leg, (z0 + z1) / 2.0) * \
+                bd.Box(STRAP_W, STRAP_T, z1 - z0)                       # 레그(측면 수직)
+            y0, y1 = spine_half_w, y_leg + STRAP_T / 2.0
+            st = st + bd.Pos(sx, s * (y0 + y1) / 2.0, (z_link_bot + z_link_top) / 2.0) * \
+                bd.Box(STRAP_W, y1 - y0, z_link_top - z_link_bot)       # 링크(레그->척추)
+            st = st + bd.Pos(sx, s * (spine_half_w + STRAP_T / 2.0),
+                             z_link_bot - STRAP_FOOT_H / 2.0) * \
+                bd.Box(STRAP_W, STRAP_T, STRAP_FOOT_H)                  # 척추 측면 발판
+        st.label = "STEEL_pack_strap"
+        parts.append(st)
+    return parts
 
-    # 버스바(COPPER) — 행 내 인접 셀 직렬 연결
-    bus_z = cell_top + post_h - 2.0
-    for j in range(rows):
-        cy = -iy / 2.0 + py / 2.0 + j * py
-        for i in range(cols - 1):
-            cxa = -ix / 2.0 + px / 2.0 + i * px
-            bus = bd.Pos(cxa + px / 2.0, cy, bus_z) * bd.Box(px * 0.5, 9, 5)
-            bus.label = "COPPER_busbar"
-            parts.append(bus)
 
-    # 림 리드(PLA) — 셀 상단에 얹히는 둘레 커버(중앙 개방 -> 셀/버스바 노출)
-    lid_z = cell_top + 4.0
-    lid = bd.Pos(0, 0, lid_z) * (bd.Box(BX, BY, 10) - bd.Box(BX - 2 * wall - 20, BY - 2 * wall - 18, 12))
-    lid.label = "PLA_lid_rim"
-    if segment:
-        t, i = segment_panel(lid, "PLA_lid_rim")
-        parts += t
-        seg_info.append(i)
-    else:
-        parts.append(lid)
-
-    # BMS 박스(PLA) — 리드 위 상단 중앙
-    bms = bd.Pos(0, 0, BZ / 2.0 - 13.0) * bd.Box(130, 62, 26)
-    bms.label = "PLA_bms_box"
-    parts.append(bms)
-
-    comp = bd.Compound(children=parts)
-    comp.seg_info = seg_info
-    return comp
+def pack_report(n_packs=1, verbose=True):
+    """배터리 사이징 리포트(수치). vehicle.battery(n_packs) 와의 정합을 여기서 잠근다."""
+    from ev.vehicle import COTS_PACK, Vehicle, battery
+    d = pack_layout(n_packs)
+    b = battery(Vehicle(), n_packs)
+    fails = []
+    if abs(b["mass_LFP_kg"] - d["m_kg"]) > 1e-9:
+        fails.append("팩 질량 불일치 (vehicle %.2f vs 3D %.2f)" % (b["mass_LFP_kg"], d["m_kg"]))
+    if b["n_packs"] != n_packs:
+        fails.append("n_packs 불일치")
+    if not d["ok"]:
+        fails.append("크래들 SF 미달")
+    if not verbose:
+        return (not fails), d
+    print("=" * 78)
+    print("배터리 (B7) — R2 확정 COTS 팩 + PLA 크래들. 팩은 구매품이라 '외형만' 그린다")
+    print("=" * 78)
+    print(f"[팩] {COTS_PACK['V']:.0f}V {COTS_PACK['Ah']:.0f}Ah {COTS_PACK['kWh']:.2f}kWh "
+          f"{COTS_PACK['mass_kg']:.1f}kg x {n_packs}팩 = {b['pack_kWh']:.2f}kWh / "
+          f"{d['m_kg']:.1f}kg  (BMS 내장 80A 연속·200A 피크)")
+    print(f"     외형 {d['L']:.0f} x {d['W']:.0f} x {d['H']:.0f} mm  출처: {PACK_SRC}")
+    print(f"     단자 {PACK_TERM['kind']} / 앵커 러그 4x팩 "
+          f"{PACK_LUG['lx']:.0f}x{PACK_LUG['ly']:.0f}x{PACK_LUG['t']:.0f} MØ{PACK_LUG['hole']:.1f}"
+          f" (발주 사양 [미검증])")
+    print(f"     항속(실팩) {b['range_km_actual']:.0f}km vs 목표 {b['range_km_target']:.0f}km "
+          f"{'-> 격차 정직 보고' if b['range_gap'] else ''}")
+    print(f"[배열] 팩 {n_packs}개 X 나란히(간격 {PACK_GAP:.0f}) -> 배열 {d['L_arr']:.0f}mm, "
+          f"트레이 {d['L_tray']:.0f} x {d['W_tray']:.0f} x {d['t_tray']:.0f}, "
+          f"오버행 a = {d['W_tray']:.0f}/2 - 척추반폭 {d['spine_half_w']:.0f} = {d['a']:.1f}mm")
+    print(f"[크래들 사이징] 허용 = suspension3d 단일소스(과도 {SU.PLA_BEND:.1f} / 지속 "
+          f"{SU.PLA_SUS_BEND:.1f} MPa, R1 이원화), 요구 SF {SU.SF_MIN:.1f}")
+    print(f"  (1) 립  t >= sqrt(3 F_lat h /(L_arr sig/SF)) = sqrt(3 x {d['F_lat']:.0f} x "
+          f"{PACK_RIB_H:.0f} /({d['L_arr']:.0f} x {d['sig_rib_allow']:.1f})) = "
+          f"{d['t_rib_req']:.2f} -> 채택 {d['t_rib']:.0f}mm (프린트 하한 {PACK_RIB_T_MIN:.0f})")
+    print(f"  (2) 트레이 q = Wt k /(L_arr W): 지속 {d['q_sus']:.5f} / 과도 {d['q_tr']:.5f} MPa")
+    print(f"      t >= a sqrt(3 q SF / sig): 지속 {d['t_sus']:.2f} / 과도 {d['t_tr']:.2f} "
+          f"-> 요구 {d['t_req']:.2f} ({d['governed_by']} 지배), 채택 {d['t_tray']:.0f}mm "
+          f"(프린트 하한 {PACK_TRAY_T_MIN:.0f} 이 최종 지배)")
+    print(f"      실응력 sig = 3 q a^2/t^2: 지속 {d['sig_sus']:.3f} MPa (SF {d['SF_sus']:.1f}) / "
+          f"과도 {d['sig_tr']:.3f} MPa (SF {d['SF_tr']:.1f})")
+    print(f"  (3) 지속 처짐 d = q a^4/(8 E I) = {d['defl']:.3f} mm "
+          f"(E {SU.PLA_E:.0f}MPa - 크리프 관측점)")
+    print(f"  (4) 스트랩 리바운드 {PACK_BUMP_G:.0f}g: F_up {d['F_up']:.0f}N / 발 {d['n_leg']}개 "
+          f"/ 단면 {STRAP_W:.0f}x{STRAP_T:.0f} = {d['sig_strap']:.2f} MPa "
+          f"(강 항복 {STEEL_YIELD:.0f} SF {d['SF_strap']:.0f}) -> 기하가 지배")
+    print(f"  (5) 트레이 면압 지속 {d['q_sus']:.5f} <= {SU.PLA_SUS_COMP:.1f} MPa "
+          f"(SF {d['SF_comp_sus']:.0f}) / 과도 {d['q_tr']:.5f} <= {SU.PLA_COMP:.1f} "
+          f"(SF {d['SF_comp_tr']:.0f}) . 러그 볼트 {d['lug_bolt_N']:.0f}N/개 (M6 인서트)")
+    print(f"[정합] vehicle.battery(n_packs={n_packs}) 질량 {b['mass_LFP_kg']:.1f}kg == 3D "
+          f"{d['m_kg']:.1f}kg . 척추 상면 dz {d['spine_top_dz']:.1f} "
+          f"(= -(H/2 + t_tray)) -> 트레이 상면이 팩 하면과 접촉")
+    if fails:
+        print("  [!] " + " / ".join(fails))
+    return (not fails), d
 
 
 def pack_split_report(verbose=True):
-    """팩 케이스 분할 검증: 분할 전후 부피 보존 + 베드핏 + 랩 볼트 수(수치)."""
+    """크래들 분할 검증: 분할 전후 부피 보존 + 베드핏 + 랩 볼트 수(수치).
+
+    구버전은 '팩 케이스(444mm)'를 쪼갰다 - 그 케이스는 이제 존재하지 않는다(구매품).
+    지금 베드를 넘는 프린트 부품은 크래들 트레이 하나뿐이다."""
     from ev.gearbox_spur3d import BED, bed_fit
-    raw = {c.label: c for c in battery_pack(segment=False).children}
-    seg = battery_pack(segment=True)
-    info = {i["label"]: i for i in getattr(seg, "seg_info", [])}
-    rows, ok = [], True
-    for lbl in ("PLA_pack_tray", "PLA_lid_rim"):
-        v0 = raw[lbl].volume
-        tiles = [c for c in seg.children if (c.label or "").startswith(lbl)]
-        v1 = sum(t.volume for t in tiles)
-        fits = [bed_fit(t, BED) for t in tiles]
-        good = all(f["fits"] for f in fits) and 0 <= v0 - v1 <= 0.02 * v0
-        ok &= good
-        rows.append((lbl, v0, v1, tiles, fits, info.get(lbl, {})))
-        if verbose:
-            i = info.get(lbl, {})
-            b = i.get("bolt", (0, 0, 0))
-            print(f"  {'OK ' if good else 'NG '}{lbl:14s} {v0/1000:8.1f} -> "
-                  f"{v1/1000:8.1f} cm3 / {len(tiles)}조각 "
-                  f"(스텝축 {i.get('step','-')} @{i.get('mid',0):.1f}, 랩 15mm, "
-                  f"볼트 {i.get('n_bolt',0)}x 관통Ø{b[0]:.1f}/인서트Ø{b[1]:.1f}x{b[2]:.1f}) "
-                  + " ".join(f"[{f['dx']:.0f}x{f['dy']:.0f}x{f['dz']:.0f}"
-                             f"{'' if f['fits'] else ' 초과!'}]" for f in fits))
+    lbl = "PLA_pack_cradle_tray"
+    raw = [c for c in pack_cradle(segment=False) if c.label == lbl][0]
+    tiles = [c for c in pack_cradle(segment=True) if (c.label or "").startswith(lbl)]
+    v0, v1 = raw.volume, sum(t.volume for t in tiles)
+    fits = [bed_fit(t, BED) for t in tiles]
+    ok = all(f["fits"] for f in fits) and 0 <= v0 - v1 <= 0.02 * v0
     if verbose:
-        print(f"  베드 {BED[0]:.0f}^3 기준 팩 케이스 OVERSIZE "
-              f"{sum(1 for _l,_a,_b,_t,fs,_i in rows for f in fs if not f['fits'])}건")
-    return ok, rows
+        print(f"  {'OK ' if ok else 'NG '}{lbl:22s} {v0/1000:8.1f} -> {v1/1000:8.1f} cm3 "
+              f"/ {len(tiles)}조각 (합집합 보존, 차이 = 랩 볼트구멍) "
+              + " ".join(f"[{f['dx']:.0f}x{f['dy']:.0f}x{f['dz']:.0f}"
+                         f"{'' if f['fits'] else ' 초과!'}]" for f in fits))
+        print(f"  베드 {BED[0]:.0f}^3 기준 OVERSIZE {sum(1 for f in fits if not f['fits'])}건")
+    return ok, [(lbl, v0, v1, tiles, fits, {})]
+
+
+def pack_intra_report(n_packs=1, verbose=True):
+    """배터리 서브시스템 **내부** 간섭(팩 x 크래들 x 스트랩 전 조합). 의도 접촉은 0 이어야 한다."""
+    import itertools
+    items = [(c.label, c) for c in battery_pack(n_packs).children] + \
+            [(c.label, c) for c in pack_cradle(n_packs)]
+    tot, rows = 0.0, []
+    for (la, a), (lb, b) in itertools.combinations(items, 2):
+        ba, bb = a.bounding_box(), b.bounding_box()
+        if (ba.max.X < bb.min.X or bb.max.X < ba.min.X or ba.max.Y < bb.min.Y or
+                bb.max.Y < ba.min.Y or ba.max.Z < bb.min.Z or bb.max.Z < ba.min.Z):
+            continue
+        try:
+            r = a & b
+            v = 0.0 if r is None else float(r.volume)
+        except Exception:
+            v = -1.0
+        if v > 1.0:
+            tot += v
+            rows.append((la, lb, v))
+    if verbose:
+        for la, lb, v in sorted(rows, key=lambda t: -t[2]):
+            print(f"  [!] {la} x {lb} = {v:.1f} mm3")
+        print(f"[배터리 내부 간섭] 부품 {len(items)}개 전 조합 -> {len(rows)}건 / "
+              f"{tot:.1f} mm3 {'OK' if tot <= 1.0 else '[!]'}")
+    return tot, rows
 
 
 # ===================== 게이트/리포트 (MECH-2) =====================
@@ -1137,15 +1350,15 @@ if __name__ == "__main__":
     print(f"  발판 {RACK_MOUNT['draw_foot'][1]:.0f}x{RACK_MOUNT['draw_foot'][2]:.0f}t 강판: "
           f"굽힘 {r['sigma']:.1f}MPa SF {r['SF']:.2f} "
           f"(볼트군 요구 {r['bolt']:.0f}N, 크로스 후면 슬롯 2열)")
-    W = 30.0 * 9.81 * 3.0
-    print(f"[B4 배터리 크래들] 팩 30kg x3g = {W:.0f}N -> 스트랩 4각 {W/4:.0f}N/각, "
-          f"단면 30x3=90mm2 -> {W/4/90:.2f}MPa SF {STEEL_YIELD/(W/4/90):.0f}")
-    print(f"  PLA 트레이 압축: {W:.0f}N / (460x72 접촉) = {W/(460*72):.3f}MPa "
-          f"(PLA 항복 50MPa 대비 SF>1000, 기하가 지배)")
+    print("-" * 78)
+    ok_bat, bat = pack_report(1)
+    ok_bat2, bat2 = pack_report(2)          # n_packs=2 옵션(항속 백로그)도 같은 공식으로
     print("-" * 74)
-    print("[베드핏] 팩 케이스 2분할 + 스텝 랩(합집합=원형상, 부피로 검증)")
+    print("[베드핏] 크래들 트레이 분할 + 스텝 랩(합집합=원형상, 부피로 검증)")
     print("-" * 74)
     ok_pack, _rows = pack_split_report()
+    intra_b, _brows = pack_intra_report(1)
+    intra_b2, _brows2 = pack_intra_report(2)
     print("-> car/outputs/steering_rack.step, battery_pack.step")
     fails = []
     if not d["ok"]:
@@ -1161,7 +1374,11 @@ if __name__ == "__main__":
     if not ok_bed:
         fails.append("베드핏")
     if not ok_pack:
-        fails.append("팩 분할")
+        fails.append("크래들 분할")
+    if not (ok_bat and ok_bat2):
+        fails.append("배터리 사이징/정합")
+    if max(intra_b, intra_b2) > 1.0:
+        fails.append("배터리 내부 간섭 %.1f mm3" % max(intra_b, intra_b2))
     print(("[MECH-2 게이트] 전부 통과" if not fails else "[MECH-2 게이트 실패] "
            + " / ".join(fails)))
     sys.exit(0 if not fails else 1)

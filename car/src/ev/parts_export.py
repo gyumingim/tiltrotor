@@ -79,8 +79,10 @@ TIERS = OrderedDict([
 # SEAT_* 포함 근거: vehicle.py 가 시트를 FOAM_SEAT(0.10, "폼+커버+프레임")로 계상한다.
 # 즉 시트 솔리드는 폼 어셈블리의 대역이지 프린트 부품이 아니다. PLA 로 3.5만cc 를
 # 뽑는 것은 설계 의도가 아니므로 **외주 폼 시트**로 보낸다(질량모델과 일치).
-COTS_PREFIX = ("STEEL_", "MOTOR_", "CELL", "COPPER", "METAL_", "AL8080", "AL4080",
-               "AL", "BEARING", "BOLT_", "SEAT")
+# BATT_*(B7): R2 확정 COTS 완제품 팩(케이스/단자/앵커러그)은 구매품이다.
+# 프린트 대상으로 새면 8.5kg 짜리 봉인 팩을 PLA 로 뽑는 난센스가 된다.
+COTS_PREFIX = ("STEEL_", "MOTOR_", "CELL", "COPPER", "BATT", "METAL_", "AL8080",
+               "AL4080", "AL", "BEARING", "BOLT_", "SEAT")
 COTS_EXACT = ("motor", "RIM_alloy_COTS")
 
 # 재료: TPU 로 뽑아야 하는 라벨
@@ -244,6 +246,10 @@ def collect(des, log):
     서스펜션이 깨지면 같이 깨진다. 그래서 전 소스를 균일하게 격리한다(실측으로 확인함).
     반환 (Inventory, cots_rows, meta, pending)."""
     inv, cots, meta, pending = Inventory(), [], {}, []
+    try:                                  # 탑재 팩 수(assembly 단일소스) — 배터리 행/형상용
+        from ev.assembly import N_PACKS as _NP
+    except Exception:
+        _NP = 1
 
     # ---------- 1) e-액슬 전체 = 감속기 + 차동 + 반축 + 후륜 (최우선) ----------
     # **build_powertrain 을 쓴다** — build_gearbox 를 직접 부르면 기본 axle_bore_d=0 의
@@ -289,12 +295,23 @@ def collect(des, log):
     # ---------- 5) 전장/조향 (subsystems3d -> suspension3d 의존, 격리 필요) ----------
     def _subs():
         from ev import subsystems3d as SS
-        return [(SS.battery_pack(), "subsystems3d.battery_pack"),
+        # 팩은 구매품(BATT_* -> COTS 로 걸러짐)이고, **프린트 대상은 크래들**이다.
+        # 구버전은 크래들을 아예 수출하지 않았다(팩 케이스가 프린트 부품이던 시절의 잔재).
+        return [(SS.battery_pack(_NP), "subsystems3d.battery_pack"),
+                (bd.Compound(children=SS.pack_cradle(_NP)),
+                 "subsystems3d.battery_cradle"),
                 (SS.steering_rack(), "subsystems3d.steering_rack")]
-    _source(inv, log, pending, "subsystems3d(batt+rack)", "배터리팩 + 조향랙", _subs)
+    _source(inv, log, pending, "subsystems3d(batt+rack)", "배터리팩 + 크래들 + 조향랙", _subs)
     # COTS 행은 설계지식이라 형상 수출 성패와 무관하게 항상 싣는다(발주는 막히면 안 된다).
-    cots += [("CELL_lfp x24", "각형 LFP 3.2V 50Ah (24S ~3.84kWh)", "전장"),
-             ("COPPER 버스바/단자", "M6 볼트온 버스바 세트 + BMS 24S", "전장"),
+    # B7: R2 확정 COTS 팩(vehicle.COTS_PACK 단일소스). 셀·버스바를 우리가 조립하지
+    # 않는다 -> 구 "CELL_lfp x24"/"COPPER 버스바" 행 폐기.
+    _PK = V.COTS_PACK
+    cots += [(f"BATTERY {_PK['V']:.0f}V {_PK['Ah']:.0f}Ah COTS 팩 x{_NP}",
+              f"14S Li-ion 21700 {_PK['kWh']:.2f}kWh {_PK['mass_kg']:.1f}kg/팩 "
+              f"285x185x85 (COTS_SELECTION R2 §2.5 B1) [발주 실측 확정]", "전장"),
+             ("BMS 팩 내장 (별도 구매 불필요)",
+              "80A 연속 / 200A 피크 · 밸런싱 내장 — 팩 발주 사양에 포함시킬 것", "전장"),
+             ("배터리 단자/메인 케이블", "M8 스터드(또는 XT90) x2 + 6AWG + 150A 퓨즈", "전장"),
              ("컨트롤러 Kelly KLS7218N", "48V 180A 전류제한/회생 (COTS_SELECTION R2)", "전장"),
              ("BEARING 6004 x2", "피니언축 20x42x12 (MECH-2 사이징)", "조향"),
              ("STEEL DD U조인트", "칼럼 하단 더블D — PLA D컷 물림 부족으로 강재 (MECH-3)", "조향"),
@@ -881,10 +898,14 @@ def write_assembly(rows, des, ginfo, cots, pending):
     a("")
     a("| 순서 | 작업 | 주의 |")
     a("|---|---|---|")
-    a("| 1 | 배터리 트레이를 프레임 크래들에 안착 | 트레이는 PLA — 하중은 크래들이 받는다 |")
-    a("| 2 | 24S LFP 셀 삽입 + 버스바 체결 | **절연장갑**. 버스바 볼트 6 N.m |")
-    a("| 3 | BMS 박스 장착 + 밸런스 리드 결선 | 셀 순서 오결선 = BMS 파손 |")
-    a("| 4 | 림 리드 커버 | - |")
+    a("| 1 | 크래들 트레이(베드핏 분할 조각) 랩 볼트 조립 후 척추 상면에 안착 | M3 관통볼트+너트"
+      "(반턱 3mm — 히트인서트 불가). 척추 T슬롯 M8 |")
+    a("| 2 | **COTS 48V 30Ah 팩을 트레이에 얹고** 앵커 러그 4점 볼트 | M6 히트인서트,"
+      " 2.5 N.m 상한. 팩은 봉인 구매품 — 개봉/셀 작업 없음 |")
+    a("| 3 | 스트랩 2본을 팩 상면에 걸고 척추 측면 T슬롯에 체결 | M8 T너트 x4."
+      " 리바운드 3g 인발 경로 |")
+    a("| 4 | 팩 단자(M8 스터드/XT90) 결선 — 퓨즈 -> 컨택터 -> 컨트롤러 | **절연장갑**,"
+      " BMS 는 팩 내장이라 별도 결선 없음 |")
     a("| 5 | Kelly KLS7218N 컨트롤러 장착 + 상선 3본 | 상순 확인, 홀센서 커넥터 |")
     a("| 6 | 메인 컨택터 / 퓨즈 / 키스위치 | **퓨즈 먼저**, 최종 결선은 배터리 마지막 |")
     a("")

@@ -74,8 +74,10 @@ def _classify_material(label: str) -> str:
     L = (label or "").upper()
     if L.startswith("MOTOR_") or L.startswith("STEEL_ENDBELL") or L.startswith("STEEL_TERMINAL"):
         return "motor"            # 모터 하우징: 고정 추정으로 흡수(부피x밀도 안 함)
-    if L.startswith("CELL_") or L.startswith("COPPER_"):
-        return "battery"          # 셀/버스바: 팩 고정질량으로 흡수(이중계산 방지)
+    if L.startswith("CELL_") or L.startswith("COPPER_") or L.startswith("BATT_"):
+        # BATT_*(B7): COTS 완제품 팩 목업(케이스/단자/앵커러그) = 구매품.
+        # CELL_/COPPER_ 는 구형상(24S 셀그리드) 호환용으로 남긴다.
+        return "battery"          # 팩 고정질량(COTS_PACK.mass_kg)으로 흡수(이중계산 방지)
     if L.startswith("AL"):
         return "aluminum"         # AL8080/AL4080/AL_gearbox/AL_motor_mount
     if L.startswith("STEEL_") or L.startswith("METAL_"):
@@ -113,10 +115,11 @@ def _is_al_extrusion(label: str) -> bool:
     return L.startswith("AL") and len(L) > 2 and L[2].isdigit()
 
 
-# 배터리 서브어셈블리 중 '차체측 마운트'(팩 고정질량 밖 -> 별도 계상).
-# 나머지(PLA_pack_tray/PLA_lid_rim/PLA_bms_box)는 팩 케이스라 팩 선질량
-# (LFP 165Wh/kg x 0.70 팩계수)에 이미 포함 -> 질량 이중계산 금지(형상계수 0).
-# 주의: BOM은 이 케이스도 '프린트해야 하는 부품'으로 계속 계상한다(필라멘트 시간·비용).
+# 배터리 서브어셈블리 중 '차체측 마운트'(= 우리가 만드는 부품 -> 별도 계상).
+# [B7 2026-08-02] 나머지(BATT_pack_case/BATT_terminal/BATT_anchor_lug)는 **COTS 완제품
+# 팩** 이라 질량이 COTS_PACK.mass_kg(8.5kg/팩)에 이미 들어 있다 -> 형상계수 0
+# (이중계산 금지). 구버전의 PLA_pack_tray/PLA_lid_rim/PLA_bms_box(자작 케이스)는
+# 형상 자체가 삭제됐다 - 우리가 만드는 것은 크래들뿐이다.
 PACK_MOUNT_LABELS = ("PLA_PACK_CRADLE", "STEEL_PACK_STRAP")
 
 

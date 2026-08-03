@@ -82,7 +82,7 @@ COMPONENT_RENDERS = {
     "steering_render.png": dict(
         title="랙 & 피니언 조향 — 타이로드 · 로드엔드 · 마운트", az=60, el=22, tol=0.5),
     "battery_render.png": dict(
-        title="24S LFP 프리즈매틱 팩 + 크래들", az=50, el=22, tol=0.8),
+        title="COTS 48V 30Ah 팩(구매품) + PLA 크래들", az=50, el=22, tol=0.8),
     "wheel_render.png": dict(
         title="벌집 비공기압 휠 — TPU 벌집 + 트레드 + PLA 바디", az=-55, el=26, tol=0.8),
     "bodyshell_render.png": dict(

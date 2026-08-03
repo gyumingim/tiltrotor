@@ -398,13 +398,18 @@ def build_joints():
         ]))
 
     # ---- J6: 배터리 스트랩 -> 척추 측면 --------------------------------------
-    PACK_KG = 30.0
-    n_foot = 4                               # 스트랩 2 x 좌우발 2
+    # [B7 2026-08-02] PACK_KG 은 72V/3.5kWh 자작팩 시절의 하드코딩 30.0 이었다.
+    # R2 확정 COTS 팩(48V 30Ah 8.5kg)으로 바뀌었으므로 단일소스에서 받는다.
+    # 발 수도 크래들 설계(팩당 스트랩 2 x 좌우발 2)에서 유도한다.
+    from ev.vehicle import COTS_PACK
+    from ev.assembly import N_PACKS
+    PACK_KG = COTS_PACK["mass_kg"] * N_PACKS
+    n_foot = 4 * N_PACKS                     # 팩당 (스트랩 2 x 좌우발 2)
     Fv = PACK_KG * 9.81 * 2.0                # 2g 수직
     Fl = PACK_KG * 9.81 * 1.0                # 1g 횡
     Fr = PACK_KG * 9.81 * 3.0                # 3g 리바운드(인발, pack_cradle 문서 하중)
     J.append(dict(
-        id="J6", name="배터리 스트랩 -> 척추 측면 T슬롯 x4",
+        id="J6", name="배터리 스트랩 -> 척추 측면 T슬롯 x%d" % n_foot,
         note=("팩 %.0fkg. 수직 2g %.0fN 은 슬롯축(X)과 직교 -> 립 베어링. "
               "횡 1g %.0fN 과 리바운드 3g %.0fN 은 발을 측면에서 떼어낸다 -> T너트 인발."
               % (PACK_KG, Fv, Fl, Fr)),

@@ -42,7 +42,9 @@ PRICE = dict(
     insert_krw_each=200,     # brass heat-set insert for PLA
 )
 # Big-ticket ESTIMATE line items (electronics / energy)
-BATTERY_KRW = 1050000        # 3.5 kWh 72V LFP pack incl. BMS (DIY build est)
+# B7/R2: COTS 48V(14S) 30Ah 1.55kWh pack, BMS included. ~$550 x 1380 KRW/USD
+# (research/COTS_SELECTION.md §8 line 4). Scales with n_packs at call site.
+BATTERY_KRW = 759000
 MOTOR_KRW = 450000           # ~3-5 kW PMSM/BLDC hub-in-board motor (est)
 CONTROLLER_KRW = 280000      # motor controller / inverter (est)
 DCDC_LV_KRW = 180000         # DC-DC + 12V accessories + wiring/harness (est)
@@ -234,7 +236,7 @@ def build_markdown(D):
     bearing_cost = _sum(bearing_rows, "cost")
     bearing_qty = _sum(bearing_rows, "qty")
     fast_cost = _sum(fast_rows, "cost")
-    elec_cost = BATTERY_KRW + MOTOR_KRW + CONTROLLER_KRW + DCDC_LV_KRW
+    elec_cost = BATTERY_KRW * bat["n_packs"] + MOTOR_KRW + CONTROLLER_KRW + DCDC_LV_KRW
 
     grand = print_cost + al_cost + metal_cost + bearing_cost + fast_cost + elec_cost
 
@@ -391,8 +393,10 @@ def build_markdown(D):
     W("")
     W("| Item | Spec | Cost est (KRW) |")
     W("|---|---|---:|")
-    W("| Battery pack | {:.1f} kWh 72V LFP incl. BMS (~{:.0f} kg) | {} |"
-      .format(bat["pack_kWh"], bat["mass_LFP_kg"], krw(BATTERY_KRW)))
+    W("| Battery pack (COTS) | {:.2f} kWh {:.0f}V 14S Li-ion incl. BMS, x{:d} pack "
+      "(~{:.1f} kg) | {} |"
+      .format(bat["pack_kWh"], bat["V_sys"], bat["n_packs"], bat["mass_LFP_kg"],
+              krw(BATTERY_KRW * bat["n_packs"])))
     W("| Traction motor | ~3-5 kW PMSM/BLDC, {:.0f} kg (fixed est) | {} |"
       .format(MOTOR_KG, krw(MOTOR_KRW)))
     W("| Motor controller / inverter | matched to motor/pack | {} |".format(krw(CONTROLLER_KRW)))

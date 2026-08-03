@@ -269,8 +269,10 @@ def build(path=None):
     # ---- 하우: 배터리 · 질량 ----
     px, py = panel(fig, 0.672, 0.286, 0.298, 0.238, "06  배터리 · 질량 배분")
     rows(fig, px, py, [
-        ("팩", f"{_fmt(bat.get('pack_kWh'), 1)} kWh · 72 V · {_fmt(bat.get('Ah'), 0)} Ah"),
-        ("팩 질량 LFP / NMC", f"{_fmt(bat.get('mass_LFP_kg'), 0)} / {_fmt(bat.get('mass_NMC_kg'), 0)} kg"),
+        # B7: 전압은 vehicle.battery(=COTS_PACK) 에서 받는다. 72 V 리터럴은 R2 개정 전 값이었다.
+        ("팩", f"{_fmt(bat.get('pack_kWh'), 2)} kWh · {_fmt(bat.get('V_sys'), 0)} V · "
+               f"{_fmt(bat.get('Ah'), 0)} Ah x{bat.get('n_packs', 1)}"),
+        ("팩 질량 (COTS)", f"{_fmt(bat.get('mass_LFP_kg'), 1)} kg"),
         ("프레임 / 배터리", f"{_fmt(mb.get('frame'), 0)} / {_fmt(mb.get('battery'), 0)} kg"),
         ("휠 / 모터 / 구동계", f"{_fmt(mb.get('wheels'), 0)} / {_fmt(mb.get('motor'), 0)} / {_fmt(mb.get('driveline'), 0)} kg"),
         ("서스·조향·제동", f"{_fmt(mb.get('susp_steer_brake'), 0)} kg"),
