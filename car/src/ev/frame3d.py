@@ -611,7 +611,14 @@ def seat_mounts(split=True):
     return parts
 
 
-def build_frame(length_m=3.0, width_m=1.5, mounts=True, **kw):
+def build_frame(length_m=3.0, width_m=1.5, mounts=True, exo=False, **kw):
+    """알루미늄 백본 섀시. exo=True 면 익소카 PLA 노출 트러스(2차 구조물)를 얹는다.
+
+    [EXO-1, 2026-08-01] 트러스는 **백본을 대체하지 않는다** — 척추/축크로스는 그대로
+    주 하중경로이고, 트러스는 축 크로스와 척추 상면 T-슬롯에 발로 체결되는 2차
+    구조물이다. 형상·사이징·검증은 전부 trellis3d 소유(여기서 재선언 금지).
+    기본값 False: EXO-2(어셈블리 통합·간섭 0)가 끝나기 전에는 차량 빌드에 들어가지
+    않는다 — 지금 켜면 아직 검증 안 된 간섭이 차량 레벨 게이트를 오염시킨다."""
     parts = []
     for p1, p2, prof in _segments(length_m):
         bar = beam(p1, p2, prof)
@@ -621,6 +628,9 @@ def build_frame(length_m=3.0, width_m=1.5, mounts=True, **kw):
         parts += spine_saddle()
         parts += saddle_tie()                        # D-6: 새들 X 정지구조
         parts += seat_mounts()
+    if exo:                                         # EXO-1 위임 스위치
+        from ev.trellis3d import build_trellis
+        parts += list(build_trellis(frame_local=True).children)
     comp = bd.Compound(children=parts)
     comp.label = "chassis_backbone"
     return comp
