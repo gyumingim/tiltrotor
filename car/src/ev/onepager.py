@@ -1189,6 +1189,21 @@ def build():
         fresh_bar = ('<div class="note bad"><b>매니페스트 없음 — 모든 그림 제외됨</b>'
                      '<span>복구: <code>python car/src/ev/regen.py</code></span></div>')
 
+    # ---- 설계 그래프(PDG) 카드: 신선도가 '그림이 최신인가'라면 이건 '상수가 하나인가' ----
+    _pdg = rjson(os.path.join(OUT, "pdg_report.json"), None)
+    if _pdg:
+        _gv = _pdg.get("gates", {})
+        _bad = [g for g in sorted(_gv) if _gv[g]["verdict"] == "FAIL"]
+        _lbl = ", ".join("%s %d/%d" % (g, _gv[g]["count"], _gv[g]["baseline"])
+                         for g in sorted(_gv) if _gv[g]["count"])
+        fresh_bar += (
+            '<div class="fresh-bar"><span>설계 그래프 <span class="%s">위반 %d건</span>'
+            '</span><span>%s</span><span>const %d · 등가클래스 %d · 커버리지 %.0f%%</span>'
+            '<span>근거 <code>car/PDG.md</code></span></div>'
+            % ("bad" if _bad else "ok", _pdg.get("violations_total", 0),
+               esc(_lbl or "전 게이트 통과") + (" · 기준선 초과 %s" % ",".join(_bad) if _bad else ""),
+               _pdg["nodes"]["const"], _pdg["nodes"]["quantity"], _pdg["coverage"]["pct"]))
+
     # ------------------------------------------------------- 검사 실행 기록 표
     run_grid = [["검사", "결과", "exit", "초", "PASS 줄", "실행 시각"]]
     for k in ["suite:test_ev", "suite:test_geom3d", "report:driveline", "report:vehicle",

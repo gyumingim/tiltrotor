@@ -58,6 +58,13 @@ RUNS_JSON = os.path.join(CAR, "outputs", "validation_runs.json")
 _VENV = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
 PY = _VENV if os.path.exists(_VENV) else sys.executable
 
+# 검사 벽시계 상한 [s]. checks[k].timeout_s 로 개별 재정의할 수 있고, slow=true 인
+# 검사는 SLOW 쪽을 쓴다. 근거: test_geom3d 전체 완주 실측 261~288s, report:vehicle /
+# report:suspension3d 는 수 분대. 상한은 그 3~4배로 잡아 정상 실행은 절대 자르지
+# 않으면서 '영영 안 끝나는' 상태만 끊는다(2026-08-03 의 20분+ 정지가 그 상태였다).
+DEFAULT_TIMEOUT_S = 600.0
+SLOW_TIMEOUT_S = 1800.0
+
 VERIFY_METHODS = ("analysis", "inspection", "demo", "test")
 AUTHOR_STATUS = ("verified", "open", "risk-accepted")     # 사람이 쓸 수 있는 값
 RUNTIME_STATUS = ("broken-evidence",)                     # 이 스크립트만 부여
@@ -216,11 +223,25 @@ def run_check(key, spec):
     env["PYTHONUTF8"] = "1"
     env["MPLBACKEND"] = "Agg"
     env["PYTHONPATH"] = os.path.join(CAR, "src") + os.pathsep + env.get("PYTHONPATH", "")
+    # --- 타임아웃: 정지한 프로세스는 '미실행'이지 '통과'가 아니다 ----------------
+    # 과거 test_geom3d 20분 정지가 구조적으로 숨었던 이유가 여기였다. timeout 없이
+    # 돌면 정지한 프로세스는 returncode 도 seconds 도 남기지 않아 **사후 시간게이트가
+    # 원리적으로 발화할 수 없다**. 이제 초과분은 timed_out 로 기록되고, PDG 게이트
+    # G6 가 '미실행 검사에 매달린 verified REQ' 로 잡는다.
+    tmo = float(spec.get("timeout_s") or (SLOW_TIMEOUT_S if spec.get("slow")
+                                          else DEFAULT_TIMEOUT_S))
     t0 = time.time()
+    timed_out = False
     try:
         r = subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace")
+                           encoding="utf-8", errors="replace", timeout=tmo)
         rc, out, err = r.returncode, r.stdout or "", r.stderr or ""
+    except subprocess.TimeoutExpired as ex:
+        timed_out = True
+        rc = -9
+        out = ex.stdout if isinstance(ex.stdout, str) else (ex.stdout or b"").decode(
+            "utf-8", "replace")
+        err = "TimeoutExpired: %.0fs 초과로 강제 종료. 이 검사는 '미실행'으로 강등된다." % tmo
     except Exception as ex:                       # noqa: BLE001 - 도구가 죽으면 안 된다
         rc, out, err = -1, "", "%s: %s" % (type(ex).__name__, ex)
     secs = round(time.time() - t0, 1)
@@ -237,7 +258,11 @@ def run_check(key, spec):
     # FAIL  = 도구는 돌았는데 판정이 부정이다(기대문자열 미출현).
     # ERROR = 도구 자체가 비정상 종료했다(크래시 · 임포트 실패 등).
     allow = [0] + list(spec.get("allow_exit") or [])
-    if expect and expect not in out:
+    if timed_out:
+        # 부분 출력에 기대문자열이 섞여 있어도 PASS 로 올리지 않는다 - 끝까지 돌지
+        # 않은 검사는 판정이 없는 검사다.
+        result = "TIMEOUT"
+    elif expect and expect not in out:
         result = "FAIL"
     elif rc == 0:
         result = "PASS"
@@ -251,6 +276,7 @@ def run_check(key, spec):
         "exit": rc, "seconds": secs, "result": result, "n_pass": n_pass,
         "expect": expect, "stdout": out, "stderr_tail": tail,
         "known_issue": spec.get("known_issue"),
+        "timed_out": timed_out, "timeout_s": tmo,
         "ran_at": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
 
@@ -315,8 +341,10 @@ def probe(req, results):
         res = results.get(rp["check"])
         if res is None:
             return "(미실행: `%s` 생략)" % rp["check"]
-        if res.get("result") == "SKIP":
-            return "(미실행)"
+        if res.get("result") in ("SKIP", "TIMEOUT"):
+            # 타임아웃은 '느린 통과'가 아니라 판정 없음이다. 부분 출력에서 값을
+            # 뽑아 증거칸에 실으면 정지한 실행이 결과를 남긴 것처럼 보인다.
+            return "(미실행: %s)" % res["result"]
         if res.get("stdout"):
             m = re.search(rp["regex"], res["stdout"], re.M)
             if m:
@@ -592,7 +620,7 @@ def build(strict=False, mode="run", quick=False, out=OUT_MD, write=True):
     counts = {}
     for r in doc["requirements"]:
         counts[r["_status"]] = counts.get(r["_status"], 0) + 1
-    fails = [k for k, v in results.items() if v["result"] in ("FAIL", "ERROR")]
+    fails = [k for k, v in results.items() if v["result"] in ("FAIL", "ERROR", "TIMEOUT")]
 
     say("")
     say("=" * 72)

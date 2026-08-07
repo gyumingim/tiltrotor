@@ -27,7 +27,7 @@ export is unavailable, an identical (sharp-corner) hollow box is built directly
 in FreeCAD Part as a fallback so the pipeline still runs.
 
 Load case (identical to the hand-calc)
-  W = 337 kg * 9.81 * 2.0 dyn = 6612 N as a UDL over wheelbase span L = 2100 mm,
+  W = driveline_pla.M_TOTAL_KG * 9.81 * 2.0 dyn as a UDL over span L = 2100 mm,
   applied as uniform pressure on the top face; simply supported at the two axle
   cross-member lines (pin at x=0, roller at x=L). 6063-T5: E=69000, nu=0.33,
   yield 110 MPa (ASTM B221 min, conservative).
@@ -65,10 +65,20 @@ NU      = 0.33        # Poisson ratio
 RHO_SI  = 2700.0      # density [kg/m^3] (static solve => irrelevant to result)
 YIELD   = 110.0       # 6063-T5 min yield [MPa] (matches frame3d AL_YIELD)
 
-MASS_KG = 337.0
+# --- design mass: SINGLE SOURCE OF TRUTH, not a local re-declaration ---------
+# Was hardcoded `MASS_KG = 337.0` (aluminium/steel-era mass). The constitution
+# moved to 150 kg incl. occupant on 2026-07-31 (commit 4abf65a); this file kept
+# solving a 337 kg car. Read the canonical constant with ast (NO import) --
+# freecadcmd's Python has no build123d/numpy. const_value() raises rather than
+# falling back to a literal: a silent fallback is how 337.0 survived.
+# See car/PDG.md gate G3 (scoped literal search; exactly 2 real sites).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from ev.pdg.scan import const_value          # noqa: E402  (stdlib-only)
+
+MASS_KG = const_value("driveline_pla", "M_TOTAL_KG")   # [kg] incl. occupant
 G       = 9.81
 DYN     = 2.0
-W_TOTAL = MASS_KG * G * DYN            # 6611.9 N
+W_TOTAL = MASS_KG * G * DYN
 w_line  = W_TOTAL / L                  # UDL [N/mm]
 PRESS   = W_TOTAL / (L * B)            # top-face pressure [MPa]
 
@@ -317,8 +327,11 @@ def main():
     # --- hand-calc (frame3d.strength_report spine, real I) -------------------
     Z = I_REAL / (H / 2.0)
     M = w_line * L ** 2 / 8.0
-    an_stress = M / Z                                   # ~45.1 MPa
-    an_disp = 5.0 * w_line * L ** 4 / (384.0 * E_MPa * I_REAL)  # ~7.51 mm
+    # No numbers quoted in these comments on purpose: they scale linearly with
+    # MASS_KG, and the previous "~45.1 MPa / ~7.51 mm" annotations were the
+    # 337 kg-era values left behind after the design mass changed.
+    an_stress = M / Z
+    an_disp = 5.0 * w_line * L ** 4 / (384.0 * E_MPa * I_REAL)
 
     cmp_stress = fea_fiber if fea_fiber is not None else fea_max_stress
     err_stress = (cmp_stress - an_stress) / an_stress * 100.0
@@ -357,7 +370,7 @@ def main():
     print(line)
     print("  FEA-based safety factor: yield %.0f / fiber %.1f MPa = %.2f"
           % (YIELD, cmp_stress, YIELD / cmp_stress))
-    print("  Hand-calc SF (45.1 MPa)  = %.2f" % (YIELD / an_stress))
+    print("  Hand-calc SF (%.1f MPa)  = %.2f" % (an_stress, YIELD / an_stress))
     print(line)
     print("  HONEST NOTE: the hand-calc models the spine as an isolated simply-")
     print("  supported beam. The real frame also has the two 4080 axle cross-")

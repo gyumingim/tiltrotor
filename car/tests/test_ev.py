@@ -217,6 +217,19 @@ def test_performance():
     chk(pf["cruise_ideal_Wh_km"] <= v.consumption_Wh_km, "이론순항<=설계소비(하한)")
 
 
+# ---------- 설계 그래프 게이트 (PDG 래칫) ----------
+def test_pdg():
+    """상수 의존그래프 위반이 기준선을 넘지 않는가(래칫).
+
+    게이트 본체는 car/src/ev/pdg/, 보고서는 car/PDG.md. 여기서 보는 것은 하나뿐이다:
+    **이번 변경이 위반을 늘렸는가.** AST 전용이라 build123d/OCC 를 임포트하지 않는다."""
+    from ev.pdg import gate as pg, scan as ps
+    reg = ps.load_registry()
+    _F, rc, counts, verdict, _d = pg.gate(ps.scan(), reg, reg.get("baseline", {}))
+    over = [k for k in pg.GATE_IDS if verdict[k]["verdict"] == "FAIL"]
+    chk(rc == 0, f"PDG 래칫 유지 (위반 {sum(counts.values())}건, 기준선 초과 {over or '없음'})")
+
+
 # ---------- 3D 어셈블리 유효성 ----------
 def test_3d_valid():
     comp, info = make()
@@ -274,7 +287,7 @@ if __name__ == "__main__":
     for fn in [test_planetary_conditions, test_sizing, test_traction_cap,
                test_module_policy, test_spur_backprop, test_planetary_legacy,
                test_roadload, test_brakes, test_steering, test_battery,
-               test_performance, test_deep, test_3d_valid]:
+               test_performance, test_deep, test_pdg, test_3d_valid]:
         fn()
     print("\n" + ("=" * 50))
     if FAIL:

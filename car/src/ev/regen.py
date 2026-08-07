@@ -331,6 +331,11 @@ class Step:
 
 def _steps(strict=False, fast=False):
     S = []
+    # 맨 앞에 둔다: build123d/OCC 를 전혀 임포트하지 않는 AST 전용 게이트라 1초 안에
+    # 끝나고, 상수 중복·폐기값 잔존 같은 결함을 **무거운 3D 단계가 돌기 전에** 알려준다.
+    S.append(Step("pdg", ["car/src/ev/pdg/gate.py"],
+                  ["car/PDG.md", "car/outputs/pdg_report.json",
+                   "car/outputs/graph.json"], "설계 그래프 게이트"))
     S.append(Step("spec_sheet", ["car/src/ev/spec_sheet.py"], ["car/SPEC_SHEET.md"],
                   "전 치수 덤프"))
     S.append(Step("bom", ["car/src/ev/bom.py"], ["car/BOM.md"], "부품·원가"))

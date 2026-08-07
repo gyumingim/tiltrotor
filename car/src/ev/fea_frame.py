@@ -49,10 +49,26 @@ NU      = 0.33        # Poisson ratio
 RHO_SI  = 2700.0      # density [kg/m^3]  (static solve => does not affect result)
 YIELD   = 145.0       # yield stress [MPa] (for margin reporting)
 
-MASS_KG = 337.0       # total vehicle mass [kg]
+# --- design mass: SINGLE SOURCE OF TRUTH, not a local re-declaration ---------
+# This was hardcoded `MASS_KG = 337.0` -- the aluminium/steel-era total mass.
+# The constitution moved to 150 kg (incl. occupant) on 2026-07-31 (commit
+# 4abf65a, all-PLA/TPU rebuild + traction cap), and this file kept solving a
+# 337 kg car for a week. Nothing flagged it because a plain text grep for
+# "337" is drowned in false positives -- see car/PDG.md gate G3, which scopes
+# the search to module-level constants and finds exactly the two real sites.
+#
+# We read the canonical constant with ast (NO import): freecadcmd runs a
+# different Python that has no build123d/numpy, so `from ev.driveline_pla
+# import M_TOTAL_KG` cannot work here. const_value() raises if the source of
+# truth is missing -- it must never fall back to a literal silently, because a
+# silent fallback is exactly how 337.0 survived.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from ev.pdg.scan import const_value          # noqa: E402  (stdlib-only, no import of ev)
+
+MASS_KG = const_value("driveline_pla", "M_TOTAL_KG")   # [kg] incl. occupant
 G       = 9.81        # gravity [m/s^2]
 DYN     = 2.0         # dynamic factor
-W_TOTAL = MASS_KG * G * DYN            # total load [N] = 6611 N
+W_TOTAL = MASS_KG * G * DYN            # total load [N]
 w_line  = W_TOTAL / L                  # equivalent UDL [N/mm]
 PRESS   = W_TOTAL / (L * B)            # pressure on top face [MPa]
 
