@@ -56,7 +56,17 @@ DENSITY = {"aluminum": 2.70e-3, "steel": 7.85e-3, "pla": 1.24e-3, "tpu": 1.21e-3
 #  다른 차를 봤다 -> CG 총질량 290kg vs 예산 235kg. 그 이중정의를 제거했다).
 INFILL_PRINT = 0.35   # FDM 구조부품(기어·업라이트·휠 림/허브/스포크): 벽 3겹+인필 ~25%
 INFILL_PANEL = 0.15   # 외피 패널(플로어팬/실/노즈/리어/대시): 얇은 셸(속 비움)
-INFILL_TIRE = 0.35    # 벌집(허니컴) 프린트 타이어
+INFILL_TIRE = 1.00    # TPU 에어리스 타이어 = **100% 채움**.
+# [스테일 청산 2026-08-07] 0.35 는 '허니컴 트레드' 시절 값이었다. 그때 타이어는 3D 상
+# **속이 꽉 찬 원환 대역**(Ø450<->Ø366 x 폭150)이었고 0.35 가 그 대역과 실물 벌집구조의
+# 차이를 메우는 계수였다. 지금 타이어는 V스포크 36스트럿 에어리스로 **형상 자체가 비어
+# 있고**(스포크·그루브·보이드가 전부 솔리드에 반영돼 있다) 프린트는 100% 채움이 전제다
+# (powertrain3d.tire_report 7절이 같은 말을 한다). 0.35 를 그대로 두면 CAD 실측 2.78kg/개
+# 짜리 타이어를 0.97kg 으로 세게 되고, 질량표가 tire_report 와 다른 차를 본다(결함 B6 형).
+# 주의: 이름은 '인필'이 맞다 - 값이 1.00 인 인필률이지, 형상계수 우회가 아니다.
+TPU_THINWALL = 0.35   # 얇은 벽 TPU 인쇄(부츠/그로밋: 3D 솔리드가 대역) — BOM 필라멘트 관점
+#   질량회계(form_factor)는 부츠를 실물 솔리드로 보고, BOM 은 프린트 물량으로 본다.
+#   두 관점 차이는 의도된 것이고(bom._infill 주석), 이 상수가 그 BOM 쪽 값이다.
 FOAM_SEAT = 0.10      # 시트 = 폼+커버+프레임(솔리드 블록은 대역)
 SOLID_METAL = 1.00    # 절삭/판재/봉재 금속(강 암·로터·반축, AL 하우징) = 솔리드 그대로
 AL_EXTRUSION = 0.48   # T-슬롯 AL 압출(AL8080/AL4080): 중공. 공표 선밀도(kg/m) 정합값.
@@ -65,6 +75,12 @@ AL_EXTRUSION = 0.48   # T-슬롯 AL 압출(AL8080/AL4080): 중공. 공표 선밀
 WIRING_KG = 12.0      # 배선/하네스/커넥터(3D 미모델 -> 추정 유지)
 FASTENER_FRAC = 0.03  # 볼트/브래킷/체결(3D 미모델 -> 추정 유지)
 MOTOR_KG = 15.0       # 모터: 3D는 중공 셸 근사라 부피x밀도 대신 추정(전기모터 ~15kg)
+# [EXO-2 2026-08-03] 익소카 노출 트러스(PLA_exo_*)는 **이미 실제 벽두께로 모델링**돼
+# 있다: 튜브 = perimeter x 압출폭으로 유도한 중공 단면, 러그 = 구각+환형 슬리브 셸,
+# 발 = 솔리드 브래킷. 따라서 부피가 곧 재료량이다 -> 형상계수 1.0.
+# INFILL_PRINT(0.35)를 그대로 먹이면 42.2kg 짜리 트러스를 14.8kg 으로 세게 되고,
+# trellis3d.measured_mass 와 차량 질량표가 서로 다른 차를 보게 된다(결함 B6 재발).
+EXO_SHELL = 1.00
 
 _GEOM_CACHE = {}
 
@@ -135,6 +151,8 @@ def form_factor(sub_label: str, leaf_label: str) -> float:
     L = (leaf_label or "").upper()
     if bucket == "battery" and not L.startswith(PACK_MOUNT_LABELS):
         return 0.0                                  # 팩 케이스 = 팩 선질량에 이미 포함
+    if L.startswith("PLA_EXO_"):
+        return EXO_SHELL                            # 트러스는 실벽두께 모델(상단 주석)
     if mat == "aluminum":
         return AL_EXTRUSION if _is_al_extrusion(L) else SOLID_METAL
     if mat == "steel":
@@ -143,7 +161,7 @@ def form_factor(sub_label: str, leaf_label: str) -> float:
         if L.startswith("SEAT"):
             return FOAM_SEAT                        # 폼+커버(솔리드 블록은 대역)
         if L.startswith("TIRE"):
-            return INFILL_TIRE                      # 허니컴 프린트 타이어
+            return INFILL_TIRE                      # V스포크 에어리스 = 100% 채움
         return SOLID_METAL                          # TPU 부츠/그로밋 = 실물 솔리드
     # pla
     return INFILL_PANEL if bucket == "seats_body_wiring" else INFILL_PRINT
@@ -459,6 +477,34 @@ def performance(v: Vehicle, m_total: float, i_ratio: float, pack_kWh: float) -> 
             "roll_frac_at_top": roll_frac}
 
 
+def exo_mass_card(m_total, P=print):
+    """[EXO-2 결정카드] 익소카 트러스 탑재 시 질량 델타 + 150kg 목표 갭.
+
+    트러스는 **아직 탑재돼 있지 않다**(frame3d.EXO_DEFAULT=False, 패키징 충돌 3.2M mm3).
+    그래도 질량 결정은 사용자 몫이라 등급별 표를 여기서 계속 낸다 — 등급을 낮추면
+    트러스가 싸지고, 그 선택이 곧 EXO-2b 재설계의 입력이다."""
+    try:
+        from ev.frame3d import EXO_DEFAULT
+        from ev import trellis3d as T
+        cad = T.measured_mass()["total"]
+        pdel, det = T._panel_mass_deletable()
+    except Exception as e:                                # pragma: no cover
+        P(f"   [EXO 질량카드] 산출 불가: {type(e).__name__}: {e}")
+        return None
+    net = cad - pdel
+    tgt = 150.0
+    P(f"   [EXO 결정카드] 트러스 CAD 실측 {cad:.2f}kg - 삭제패널 {pdel:.2f}kg "
+      f"(실{det.get('sill',0):.2f}/대시{det.get('dash',0):.2f}/리어{det.get('rear',0):.2f})"
+      f" = 순증 **{net:+.2f}kg**")
+    P(f"       탑재상태 {'ON' if EXO_DEFAULT else 'OFF(패키징 충돌 - EXO-2b 대기)'} · "
+      f"현재 총질량 {m_total:.1f}kg (목표 {tgt:.0f} 대비 {m_total-tgt:+.1f}) · "
+      f"트러스 탑재 시 {m_total+net:.1f}kg (갭 {m_total+net-tgt:+.1f})")
+    P(f"       등급 민감도(승하차 연직하중 -> 트러스 해석질량): "
+      f"1500N=55.3 / 1200N=46.7 / 1000N=40.6 / 700N=32.1 kg "
+      f"-> 등급 완화가 유일한 감량 레버(증거 trellis3d::load_sensitivity)")
+    return net
+
+
 # ---------------- 통합 리포트 ----------------
 def design_report(v: Vehicle):
     bat = battery(v)
@@ -489,6 +535,7 @@ def design_report(v: Vehicle):
       f"모터{mb['motor']:.0f} 구동{mb['driveline']:.0f} 서스/조향/제동{mb['susp_steer_brake']:.0f} "
       f"시트/바디/배선{mb['seats_body_wiring']:.0f} 체결{mb.get('fasteners', 0.0):.0f}")
     mass_compare(v, bat["mass_LFP_kg"])
+    exo_mass_card(m, P)
     P("")
 
     P(f"[파워트레인]  순항 {rl['P_cruise_kW']:.2f}kW . {v.grade_pct:.0f}%등판 {rl['P_grade_kW']:.2f}kW")

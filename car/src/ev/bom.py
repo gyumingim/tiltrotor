@@ -24,7 +24,7 @@ from ev.assembly import build_vehicle
 from ev.inspect3d import _leaves
 from ev.vehicle import (Vehicle, DENSITY, _classify_material, _classify_component,
                         mass_budget, battery, INFILL_PRINT, INFILL_PANEL,
-                        INFILL_TIRE, FOAM_SEAT, MOTOR_KG, WIRING_KG)
+                        INFILL_TIRE, TPU_THINWALL, FOAM_SEAT, MOTOR_KG, WIRING_KG)
 from ev.frame3d import _segments, PROFILES, frame_length_mass
 
 # ===================== ESTIMATED UNIT PRICES (KRW) =====================
@@ -65,8 +65,10 @@ def _infill(label, mat, comp):
         if L.startswith("SEAT"):
             return FOAM_SEAT, "seat foam+cover"
         if L.startswith("TIRE"):
-            return INFILL_TIRE, "honeycomb tire"
-        return INFILL_TIRE, "flexible part (boot)"
+            return INFILL_TIRE, "airless V-spoke tire (100% infill)"
+        # 부츠/그로밋은 여전히 '박벽 인쇄'다. 종전엔 이 줄도 INFILL_TIRE(0.35)를 썼는데
+        # 타이어가 100% 채움으로 바뀌면서 두 물리가 갈라졌다 -> 상수도 갈라 놓는다.
+        return TPU_THINWALL, "flexible part (boot)"
     # PLA family
     if comp == "seats_body_wiring":
         return INFILL_PANEL, "body panel (thin shell)"
@@ -273,7 +275,7 @@ def build_markdown(D):
     W("**Print assumption:** effective FDM deposition = **{:.0f} g/hr** "
       "(range {:.0f}-{:.0f} g/hr, quality parts, includes travel/retraction/overhead). "
       "Infill/form factors from `mass_budget`: structural {:.0%}, panels {:.0%}, "
-      "honeycomb tire {:.0%}, seat foam {:.0%}."
+      "airless V-spoke tire {:.0%} (voids are in the geometry), seat foam {:.0%}."
       .format(DEP_RATE_G_HR, DEP_RATE_LO, DEP_RATE_HI,
               INFILL_PRINT, INFILL_PANEL, INFILL_TIRE, FOAM_SEAT))
     W("")

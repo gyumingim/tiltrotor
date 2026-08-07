@@ -19,7 +19,7 @@ import build123d as bd
 from build123d.topology import downcast as _downcast
 from ev.frame3d import (build_frame, SADDLE, Z_TOP, Z_BOT, SEAT_MOUNT, SEAT_Z_TOP,
                         SPINE_HALF_W, AXLE_Z_REF, GROUND_CLEAR_MIN, _segments,
-                        PROFILES, CROSS_PROFILE, CROSS_HALF_Y)
+                        PROFILES, CROSS_PROFILE, CROSS_HALF_Y, EXO_DEFAULT)
 from ev.powertrain3d import build_powertrain, wheel
 from ev.subsystems3d import (steering_rack, battery_pack, pack_cradle,
                              cradle_design)
@@ -56,6 +56,15 @@ STEER_DX, STEER_DZ = STEER_GEOM["rack_dx"], STEER_GEOM["rack_dz"]
 # [MECH-3] 운전석. +X 전방/+Z 상방 우수좌표계에서 운전자의 오른쪽은 -Y 이므로
 # y>0 좌석 = 좌핸들. 콕핏(칼럼/페달/벨트앵커)이 이 쪽에 붙는다.
 DRIVER_SIDE = +1
+
+# ---- [EXO-2 2026-08-03] 익소카 패널 다이어트 ---------------------------------
+# 노출 트러스가 곧 차체다 -> 외피는 **기능 패널만** 남긴다.
+#   유지: 플로어팬(발판·터널 커버 = 승객 지지면), 노즈 카울(전방 부재 보호·조향계 커버)
+#   삭제: 사이드 실 / 대시 격벽 / 리어 데크 (실측 4.87 + 1.65 + 8.94 = 15.46 kg)
+# 이 상수가 '무엇이 차에 실리는가'의 단일 진실원천이다 — bodyshell3d 는 형상 생성기로
+# 남고(삭제 패널의 질량을 trellis3d 가 계속 계량해야 한다), 탑재 여부는 여기서 정한다.
+EXO_PANEL_KEEP = ("PLA_floorpan", "PLA_nose")
+EXO_PANEL_DROP = ("PLA_sill", "PLA_dash", "PLA_rear")
 
 
 def _frame_refs(wheelbase_m=WHEELBASE_M):
@@ -209,6 +218,46 @@ def _bbox_hit(a, b, pad=0.1):
     return True
 
 
+def panel_diet(body, keep=EXO_PANEL_KEEP, report=False):
+    """익소카 패널 다이어트: keep 접두사(+ 구매품 시트)만 남기고 나머지 패널 타일을 뺀다.
+
+    타일 라벨은 `PLA_floorpan-X3Y2` 형태(bodyshell3d.segment_panel)라 접두사 판정이
+    분할 여부와 무관하게 성립한다. 시트(SEAT_*_COTS)는 패널이 아니라 구매품이므로
+    다이어트 대상이 아니다. 반환 Compound 에 `.diet` 로 삭제 내역을 붙인다."""
+    out, dropped = [], {}
+    for ch in body.children:
+        lbl = getattr(ch, "label", "") or ""
+        if lbl.startswith(keep) or lbl.startswith("SEAT"):
+            out.append(ch)
+            continue
+        base = lbl.split("-")[0]
+        d = dropped.setdefault(base, [0, 0.0])
+        d[0] += 1
+        d[1] += float(ch.volume)
+    comp = bd.Compound(children=out)
+    comp.label = body.label
+    comp.seg_info = [i for i in getattr(body, "seg_info", [])
+                     if str(i.get("label", "")).startswith(keep)]
+    comp.diet = dropped
+    if report:
+        from ev.vehicle import INFILL_PANEL
+        print("-" * 78)
+        print(f"  [EXO-2] 패널 다이어트 — 유지 {list(keep)} / 삭제 {list(EXO_PANEL_DROP)}")
+        print(f"  적용 상태: frame3d.EXO_DEFAULT={EXO_DEFAULT} -> "
+              + ("**차량 빌드에 적용됨**" if EXO_DEFAULT else
+                 "**미적용(트러스 보류 - 아래는 트러스를 켤 때의 감량 예상)**"))
+        print("-" * 78)
+        for k, (n, v) in sorted(dropped.items(), key=lambda t: -t[1][1]):
+            print(f"  삭제 {k:16s} 타일 {n:3d}개  {v/1000:9.1f} cm3  "
+                  f"-> {v * DENS['PLA'] * INFILL_PANEL / 1000:6.2f} kg "
+                  f"(계수 vehicle.INFILL_PANEL={INFILL_PANEL:.2f})")
+        tot = sum(v for _n, v in dropped.values())
+        print(f"  삭제 합계 타일 {sum(n for n, _v in dropped.values())}개 · "
+              f"{tot * DENS['PLA'] * INFILL_PANEL / 1000:.2f} kg · 잔존 타일 "
+              f"{sum(1 for c in out if not getattr(c, 'children', None))}개")
+    return comp
+
+
 def carve_body(body, wheelbase_m=WHEELBASE_M, report=False, extra=()):
     """차체 패널(단일 솔리드 자식)에 관통구를 낸다. 시트 등 Compound 자식은 건드리지 않음."""
     tools = _penetrations(wheelbase_m) + list(extra)
@@ -243,11 +292,18 @@ def powertrain_pose(wheelbase_m=WHEELBASE_M, theta_deg=None):
     return bd.Pos(-wheelbase_m * 1000 / 2, 0, AXLE_Z) * bd.Rot(0, th, 0) * bd.Rot(90, 0, 0)
 
 
-def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=WHEELBASE_M, carve=True):
+def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=WHEELBASE_M, carve=True,
+                  exo=None):
+    """차량 어셈블리. exo=None 이면 frame3d.EXO_DEFAULT 를 따른다.
+
+    **exo 와 패널 다이어트는 한 스위치로 묶여 있다** — 트러스가 없는데 실/대시/리어를
+    빼면 옆이 뻥 뚫린 차가 되고, 트러스가 있는데 패널을 두면 질량이 이중으로 실린다.
+    """
+    exo = EXO_DEFAULT if exo is None else bool(exo)
     ax_f, ax_r = wheelbase_m * 1000 / 2, -wheelbase_m * 1000 / 2
     subs = []
 
-    frame = build_frame(length_m, width_m)        # 척추/축크로스 + B4 새들·시트마운트
+    frame = build_frame(length_m, width_m, exo=exo)   # 척추/축크로스 + B4 마운트(+트러스)
     frame = bd.Pos(0, 0, AXLE_Z) * frame          # 백본을 축높이로
     frame.label = "chassis"
     subs.append(frame)
@@ -271,7 +327,10 @@ def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=WHEELBASE_M, carve=True
     bat.label = "battery"
     subs.append(bat)
 
-    body = build_body(length_m, width_m)          # 플로어팬+시트+실+노즈/리어
+    # [EXO-2] 노출 트러스가 차체다 -> 플로어팬 + 노즈만 싣는다(실/대시/리어 삭제).
+    body = build_body(length_m, width_m)
+    if exo:
+        body = panel_diet(body)
     if carve:
         # 비구조 PLA 패널은 '실제로 지나가는' 부재 자리를 비운다. 자리는 실측 bbox 에서
         # 유도한다(좌표 리터럴 금지 - 부재를 옮기면 조용히 어긋나기 때문).
@@ -285,6 +344,11 @@ def build_vehicle(length_m=3.0, width_m=1.5, wheelbase_m=WHEELBASE_M, carve=True
         # [B7] 배터리/크래들 창: 팩·크래들·스트랩 실측 bbox 에서 유도(리터럴 폐기).
         # 중앙 터널(y±85, z205~295)을 크래들 트레이·스트랩이 지나간다.
         extra += _leaf_clearance_boxes(bat, body, name="배터리/크래들 창")
+        if exo:
+            # [EXO-2] 트러스 발/러그/노즈 튜브가 플로어팬 터널·노즈 카울을 지난다.
+            # 비구조 패널이 지나가는 자리를 비우는 것은 설계 충돌이 아니라 관통구다.
+            extra += _leaf_clearance_boxes(frame, body, include=("PLA_exo_",),
+                                           name="트러스 관통", max_tools=48)
         body = carve_body(body, wheelbase_m, extra=extra)
     body.label = "body"
     subs.append(body)
@@ -317,7 +381,8 @@ DENS = {"STEEL": 7.85e-3, "METAL": 7.85e-3, "AL": 2.70e-3, "PLA": 1.24e-3}
 # 마운트(새들/새들타이/시트빔·레일·클램프)도 PLA 로 전환**됐다(frame3d 소유).
 # 남은 STEEL_ 라벨은 랙 마운트/팩 스트랩 2종뿐이고 둘 다 subsystems3d 소유다.
 NEW_LABELS = ("PLA_tower_", "PLA_brace_foot", "PLA_saddle", "PLA_seat_",
-              "STEEL_rack_mount", "STEEL_pack_strap", "PLA_pack_cradle")
+              "STEEL_rack_mount", "STEEL_pack_strap", "PLA_pack_cradle",
+              "PLA_exo_")                      # [EXO-2] 익소카 트러스도 신설부재다
 
 # ---- 차량 레벨 간섭검사에서 '의도된 접촉/삽입'으로 제외하는 쌍 -------------------
 # 제외는 반드시 물리적 이유가 있어야 한다(간섭을 숨기는 도구가 아니다).
@@ -450,10 +515,10 @@ def verify_mounts(comp=None):
     for name, sub in subs.items():
         leaves[name] = _leaves_global(sub, [])
 
-    def pick(sub, *pats, ymin=None, zmin=None):
+    def pick(sub, *pats, ymin=None, zmin=None, exact=False):
         out = []
         for lbl, s in leaves[sub]:
-            if any(p in lbl for p in pats):
+            if (lbl in pats) if exact else any(p in lbl for p in pats):
                 c = s.bounding_box().center()
                 if ymin is not None and c.Y < ymin:
                     continue
@@ -499,6 +564,28 @@ def verify_mounts(comp=None):
         ("4 시트: 척추 클램프 -> 척추 측면",
          pick("chassis", "PLA_seat_clamp"), pick("chassis", "AL8080")),
     ]
+    # ---- [EXO-2] 익소카 트러스 하중경로: 절점 -> 러그 -> 라이저 -> 발 -> 백본 ----
+    # 트러스가 실려 있을 때만 검사한다(없는 부재를 '없다'고 실패시키면 스위치가
+    # 게이트를 오염시킨다). 탑재 여부는 chassis 안의 실제 리프로 판정한다.
+    if any(l.startswith("PLA_exo_") for l, _s in leaves["chassis"]):
+        # 발 12개는 두 프로파일에 나눠 물린다(trellis3d.foot_style):
+        #   cross_side 8 (축크로스 X측면) / spine_side 2 (척추 Y측면) / top_slot 2
+        #   (크로스x척추 교차점 - 측면이 막혀 상면 T슬롯 볼트).
+        pairs += [
+            ("5 트러스: 발 패드 -> 축 크로스(AL4080) 상면",
+             pick("chassis", "PLA_exo_foot", exact=True), pick("chassis", "AL4080")),
+            ("5 트러스: 발 패드 -> 척추(AL8080) 상면",
+             pick("chassis", "PLA_exo_foot", exact=True), pick("chassis", "AL8080")),
+            ("5 트러스: 클램프 플랜지 -> 축 크로스 측면",
+             pick("chassis", "PLA_exo_foot_flange", exact=True),
+             pick("chassis", "AL4080")),
+            ("5 트러스: 클램프 플랜지 -> 척추 측면",
+             pick("chassis", "PLA_exo_foot_flange", exact=True),
+             pick("chassis", "AL8080")),
+            ("5 트러스: 라이저 -> 절점 러그",
+             pick("chassis", "PLA_exo_foot_riser", exact=True),
+             pick("chassis", "PLA_exo_lug")),
+        ]
     for name, ga, gb in pairs:
         if not ga or not gb:
             print(f"  [!] {name}: 부재 없음 ({len(ga)}/{len(gb)})")
@@ -607,7 +694,11 @@ def verify_mounts(comp=None):
     print("차체 패널 관통구 컷 (구조부재/팩 통과 — 패널은 비구조)")
     print("-" * 74)
     raw = {}
-    for ch in build_body().children:
+    # 컷 전/후 대조는 **차에 실린 것과 같은 패널 집합**이어야 한다 -> 다이어트도 같은
+    # 스위치를 따라간다(EXO off 인데 다이어트한 raw 와 비교하면 삭제 패널의 컷량이
+    # 표에서 통째로 사라진다 - 2026-08-07 수정).
+    _raw_body = panel_diet(build_body()) if EXO_DEFAULT else build_body()
+    for ch in _raw_body.children:
         if not getattr(ch, "children", None):
             raw[ch.label] = raw.get(ch.label, 0.0) + ch.volume
     cut = {}
@@ -693,6 +784,303 @@ def vehicle_interference_report(comp=None, verbose=True, pad=0.0):
         print(f"  의도 접촉(제외) {intended:.0f} mm3: "
               + " / ".join(f"{a} x {b}({why})" for a, b, why in INTENDED_PAIRS))
     return tot, hits, checked
+
+
+# ================= [EXO-2] 익소카 트러스 패키징 충돌 인벤토리 =====================
+# EXO-1 의 clearance_report 는 트러스를 **축크로스/척추/배터리/새들/휠 5종**하고만
+# 비교했다. 시트·서스펜션·조향랙·칼럼·모터·패널은 검사 대상에 없었다. 트러스를 차량에
+# 얹는 순간(EXO-2) 그 사각지대가 전부 드러난다 - 아래 함수가 그것을 근본원인별로
+# 묶어 수치화한다. **간섭을 예외처리로 덮지 않는다**: 무엇을 고쳐야 하는지의 명세다.
+EXO_CONFLICT_CAUSES = (
+    ("C1 시트 패키징", ("SEAT_",),
+     "사이드 트러스 하부 평면(z=330, y=470/620)이 승객 셀 안이다. 시트 실측 폭은 "
+     "y 125~597(쿠션 470 + 볼스터 65x2)이라 하부현재(y440~500)가 시트를 관통한다. "
+     "트러스를 z 로 내리거나(시트 하면 230 아래) 올릴(등받이 780) 자리가 없다 -> "
+     "하부 평면을 시트 바깥(y>=630)으로 빼는 **비례 재설계**가 필요하다."),
+    ("C2 전륜 서스펜션", ("PLA_tower_", "PLA_UCA", "PLA_LCA", "PLA_tie_rod", "PLA_knuckle"),
+     "노즈/xbase/발 라이저가 쇼크타워 다리와 상암 회랑을 지난다(전축 크로스 x=900 은 "
+     "이미 타워 발·페달박스·랙 브래킷이 3중으로 점유한 스테이션이다)."),
+    ("C3 조향계", ("rack", "yoke", "PLA_column", "STEEL_column"),
+     "전방 xbase 가 랙 하우징 상면을, 전방 후프/후프대각이 조향 칼럼 회랑을 지난다."),
+    ("C4 파워트레인", ("MOTOR_", "gear_", "PLA_halfshaft", "differential"),
+     "후단 절점 러그가 모터 바디와 겹친다(후축 크로스 뒤 공간은 모터가 점유)."),
+    ("C5 잔존 패널(컷 대상)", ("PLA_floorpan", "PLA_nose", "PLA_sill", "PLA_dash", "PLA_rear"),
+     "발/러그/노즈 튜브가 플로어팬 터널·노즈 카울을 지난다. 이건 설계 충돌이 아니라 "
+     "**관통구 컷 누락**이다 - carve_body 의 도구 목록에 트러스를 넣으면 해소된다."),
+    ("C6 콕핏 기타", ("PLA_pedal", "PLA_sw_", "BELT", "STEEL_belt"),
+     "발 클램프 플랜지가 페달박스 전면 웹과 같은 x 대역(872~880)을 쓴다."),
+)
+
+
+def exo_conflict_report(comp=None, verbose=True):
+    """트러스를 얹은 차량의 간섭을 **근본원인별**로 묶어 낸다. 반환 (총량, {원인: (건수, mm3)})."""
+    comp = build_vehicle(exo=True) if comp is None else comp
+    tot, hits, checked = vehicle_interference_report(comp, verbose=False)
+    groups, other = {}, []
+    for a, b, l1, l2, v in hits:
+        lab = l2 if l1.startswith("PLA_exo_") else l1
+        for name, keys, _why in EXO_CONFLICT_CAUSES:
+            if any(k in lab for k in keys):
+                g = groups.setdefault(name, [0, 0.0, {}])
+                g[0] += 1
+                g[1] += v
+                g[2][lab] = g[2].get(lab, 0.0) + v
+                break
+        else:
+            other.append((lab, v))
+    if verbose:
+        print("=" * 78)
+        print("  [EXO-2] 익소카 트러스 패키징 충돌 인벤토리 (트러스 ON 빌드 실측)")
+        print("=" * 78)
+        print(f"  차량 레벨 간섭 총 {tot:,.0f} mm3 / {len(hits)}쌍 (bbox 후보 {checked})")
+        for name, keys, why in EXO_CONFLICT_CAUSES:
+            if name not in groups:
+                continue
+            n, v, det = groups[name]
+            top = sorted(det.items(), key=lambda t: -t[1])[:3]
+            print(f"  - {name:16s} {n:3d}쌍 {v:11,.0f} mm3  "
+                  + ", ".join(f"{k}({x:,.0f})" for k, x in top))
+            print(f"      {why}")
+        if other:
+            ov = sum(v for _l, v in other)
+            print(f"  - 미분류            {len(other):3d}쌍 {ov:11,.0f} mm3  "
+                  + ", ".join(sorted({l for l, _v in other})[:4]))
+        print("=" * 78)
+    return tot, groups, other
+
+
+# ============ [EXO-2] 전륜 조향 포락 vs 차체 이격 (정적 간섭이 못 잡는 것) ============
+# 차량 레벨 간섭검사는 **중립 자세** 하나만 본다. 전륜은 킹핀축 둘레로 돈다 - 스크럽
+# 반경이 80mm(킹핀 y=545 vs 휠중심 y=625)라 록 근처에서 타이어 뒤안쪽 모서리가 크게
+# 안쪽으로 휘둘린다. 이 스윕은 그 회전 포락을 실측한다(사진 금지, 강체회전 정확해).
+STEER_CLEAR_REQ = 15.0            # 회전부 vs 고정부 요구 이격 [mm]
+
+
+def _rot_about(p0, u, deg):
+    """축(p0, 방향 u) 둘레 회전의 (R, t). x' = R@x + t (로드리게스)."""
+    th = math.radians(deg)
+    u = np.asarray(u, float)
+    u = u / np.linalg.norm(u)
+    K = np.array([[0, -u[2], u[1]], [u[2], 0, -u[0]], [-u[1], u[0], 0]])
+    R = np.eye(3) + math.sin(th) * K + (1 - math.cos(th)) * (K @ K)
+    return R, np.asarray(p0, float) - R @ np.asarray(p0, float)
+
+
+def _steer_angles(rack_mm):
+    """랙 병진 [mm] -> {side: 조향각[deg]}. 기구학은 steering_kin 소유(재선언 금지)."""
+    from ev import steering_kin as SK
+    out = {}
+    for s in (+1, -1):
+        r = SK.solve_wheel(SK.geom(s), float(rack_mm))
+        out[s] = 0.0 if r is None else r[0]
+    return out
+
+
+def _wheel_frame(side, deg):
+    """조향된 전륜 -> '중립 휠 좌표'로 되돌리는 역변환 (Ri, ti) + 휠 중심."""
+    from ev.suspension3d import bj_points
+    lo, up = bj_points(side, WHEELBASE_M * 1000 / 2, TRACK_MM, AXLE_Z)
+    R, t = _rot_about(lo, np.asarray(up) - np.asarray(lo), deg)
+    Ri = R.T
+    return Ri, -Ri @ t, np.array([WHEELBASE_M * 1000 / 2, side * TRACK_MM / 2, AXLE_Z])
+
+
+def _box_disc_dist(lo, hi, c, R, hw, Ri, ti, n=7):
+    """AABB(고정부) vs 조향된 타이어 원판 최소거리 [mm] (표면 격자 샘플).
+
+    T슬롯 압출·판재는 실제로 상자라 이 샘플이 곧 정확해다. 곡면 부품에서는
+    AABB 가 실물보다 크므로 **비관측**(이격을 작게 본다) - 위반 판정 시 그 사실을 밝힌다."""
+    ax = [np.linspace(lo[i], hi[i], n) for i in range(3)]
+    P = []
+    for i in range(3):
+        j, k = [q for q in range(3) if q != i]
+        for face in (lo[i], hi[i]):
+            g1, g2 = np.meshgrid(ax[j], ax[k])
+            q = np.zeros((g1.size, 3))
+            q[:, i] = face
+            q[:, j] = g1.ravel()
+            q[:, k] = g2.ravel()
+            P.append(q)
+    P = np.vstack(P) @ Ri.T + ti
+    dr = np.maximum(np.hypot(P[:, 0] - c[0], P[:, 2] - c[2]) - R, 0.0)
+    dy = np.maximum(np.abs(P[:, 1] - c[1]) - hw, 0.0)
+    return float(np.hypot(dr, dy).min())
+
+
+def front_steer_sweep_report(comp=None, racks=None,
+                             req=STEER_CLEAR_REQ, verbose=True, limits=True):
+    """전륜 회전 포락 vs (a) 익소카 트러스 (b) 기존 고정부 최소이격. 반환 dict.
+
+    (a) 트러스는 튜브 = 선분+반경, 러그 = 구 이므로 **정확한** 거리식을 쓴다
+        (trellis3d 가 제공하는 부재/절점 목록 - 좌표 재선언 없음).
+    (b) 기존 고정부는 어셈블리 리프의 AABB 를 격자 샘플한다. 회전하는 것(타이어/림/
+        허브/너클/암/타이로드)과 그 코너의 서스펜션 부재는 **같이 도는 것**이라 제외한다.
+
+    racks=None 이면 스토퍼 행정(suspension3d.STEER_GEOM['rack_travel'])에서 유도한다 -
+    스토퍼 값을 여기에 다시 적지 않는다(±65 리터럴 폐기 2026-08-07).
+    """
+    from ev.powertrain3d import WHEEL_WIDTH
+    from ev import trellis3d as T
+    if racks is None:
+        t = STEER_GEOM["rack_travel"]
+        racks = (-t, 0.0, t)
+    comp = build_vehicle() if comp is None else comp
+    L = {c.label: _leaves_global(c, []) for c in comp.children}
+    hw = WHEEL_WIDTH / 2.0
+    # 고정부 후보: 전축 부근에 있고, 조향과 함께 돌지 않는 리프
+    spin = ("TIRE", "RIM", "PLA_hub", "PLA_spoke", "wheel", "PLA_knuckle", "PLA_upright",
+            "PLA_tie_rod", "PLA_steer_arm", "PLA_park_", "PLA_drive_hub", "rod_end",
+            "PLA_LCA", "PLA_UCA", "spindle", "PLA_strut", "PLA_damper", "TPU_",
+            "PLA_ball", "PLA_rod")
+    fixed = []
+    for sub, lv in L.items():
+        for lbl, s in lv:
+            if any(k in lbl for k in spin):
+                continue
+            b = s.bounding_box()
+            if b.max.X < 700.0:                       # 전륜 스윕이 닿을 수 없는 후방
+                continue
+            fixed.append((sub, lbl, (b.min.X, b.min.Y, b.min.Z),
+                          (b.max.X, b.max.Y, b.max.Z)))
+    segs = T.member_segments()
+    knots = T.node_spheres()
+    rows = []
+    for rk in racks:
+        ang = _steer_angles(rk)
+        for side in (+1, -1):
+            Ri, ti, c = _wheel_frame(side, ang[side])
+            best_t = (1e9, "-")
+            for a, b, r, cls in segs:
+                g = T._seg_disc_dist(Ri @ a + ti, Ri @ b + ti, c[0], c[1], c[2],
+                                     AXLE_Z, hw, n=64) - r
+                if g < best_t[0]:
+                    best_t = (g, cls)
+            for p, r, nm in knots:
+                q = Ri @ p + ti
+                g = float(np.hypot(max(math.hypot(q[0] - c[0], q[2] - c[2]) - AXLE_Z, 0.0),
+                                   max(abs(q[1] - c[1]) - hw, 0.0))) - r
+                if g < best_t[0]:
+                    best_t = (g, nm)
+            best_f = (1e9, "-", "-")
+            for sub, lbl, lo, hi in fixed:
+                if lbl.startswith("PLA_exo_"):
+                    continue
+                g = _box_disc_dist(lo, hi, c, AXLE_Z, hw, Ri, ti)
+                if g < best_f[0]:
+                    best_f = (g, sub, lbl)
+            rows.append(dict(rack=rk, side=side, deg=ang[side],
+                             truss=best_t[0], truss_who=best_t[1],
+                             fixed=best_f[0], fixed_sub=best_f[1], fixed_who=best_f[2]))
+    # 기하가 허용하는 록각: 트러스만 / 기존 고정부만 각각 req 를 만족하는 |deg| 상한.
+    # 상한만 내면 '무엇이 막았는지'를 사람이 다시 찾아야 한다 -> 막은 부재도 같이 낸다.
+    lim = {}
+    for who in ("truss", "fixed") if limits else ():
+        ok, blocker = 0.0, ("-", "-")
+        for d in np.arange(0.0, 46.0, 1.0):
+            worst, w_who = 1e9, ("-", "-")
+            for side in (+1, -1):
+                Ri, ti, c = _wheel_frame(side, float(d) * side)
+                if who == "truss":
+                    for a, b, r, cls in segs:
+                        g = T._seg_disc_dist(Ri @ a + ti, Ri @ b + ti, c[0], c[1], c[2],
+                                             AXLE_Z, hw, n=48) - r
+                        if g < worst:
+                            worst, w_who = g, ("trellis", cls)
+                else:
+                    for sub, lbl, lo, hi in fixed:
+                        if lbl.startswith("PLA_exo_"):
+                            continue
+                        g = _box_disc_dist(lo, hi, c, AXLE_Z, hw, Ri, ti)
+                        if g < worst:
+                            worst, w_who = g, (sub, lbl)
+            blocker = w_who                      # 마지막(=한계 근처) 자세의 최근접부
+            if worst < req:
+                break
+            ok = float(d)
+        lim[who] = ok
+        lim[who + "_blocker"] = blocker
+    # 스토퍼가 만드는 최대 록각은 **랙 샘플 목록과 무관**하게 스토퍼에서 직접 푼다
+    # (호출자가 racks=(0,) 로 중립만 재도 이 수치는 살아 있어야 한다).
+    travel = STEER_GEOM["rack_travel"]
+    lock_max = max(abs(v) for v in _steer_angles(travel).values())
+    if verbose:
+        print("-" * 78)
+        print(f"  [EXO-2] 전륜 조향 포락 이격 (킹핀축 강체회전, 요구 >= {req:.0f}mm)")
+        print("-" * 78)
+        print("   랙[mm]  측  조향각    트러스 최소이격        기존 고정부 최소이격")
+        for r in rows:
+            print(f"   {r['rack']:+6.0f}  {r['side']:+d}  {r['deg']:+7.2f}deg  "
+                  f"{r['truss']:+8.1f} ({r['truss_who']:8s})  "
+                  f"{r['fixed']:+8.1f} ({r['fixed_sub']}/{r['fixed_who']})")
+        if lim:
+            print(f"  기하 허용 록각(요구 {req:.0f}mm 유지 상한): 트러스 기준 "
+                  f"{lim['truss']:.0f}deg ({lim['truss_blocker'][1]}) / "
+                  f"**기존 고정부 기준 {lim['fixed']:.0f}deg "
+                  f"({lim['fixed_blocker'][0]}/{lim['fixed_blocker'][1]})**")
+        print(f"  [정직] 스토퍼 랙 +-{travel:.0f} 는 안쪽 바퀴 {lock_max:.1f}deg 를 "
+              f"만든다. 위 두 상한 중 작은 쪽이 차량의 실제 한계다 - 트러스가 그 "
+              f"한계를 만들었는지 아닌지가 이 표의 판정 대상이다.")
+    return dict(rows=rows, limit=lim, req=req, lock_max=lock_max,
+                rack_travel=travel)
+
+
+# ===================== [EXO-2] 승하차 개구 =====================
+def ingress_report(verbose=True):
+    """승하차 개구 수치. (a) 상방 = 시트 위 수직 탈출로, (b) 측방 = 사이드 트러스 베이 개구.
+
+    익소카는 도어가 없다 -> 개구가 곧 승하차 성립조건이다. 사이드 트러스는 베이마다
+    X-브레이스가 있어 '문틀'이 아니라 삼각형 4개다. 그래서 측방 개구는 **각 삼각형에
+    들어가는 최대 원(내접원) 지름 - 튜브 반경**으로 잰다(자유 통과폭의 하한).
+    """
+    from ev import trellis3d as T
+    from ev.bodyshell3d import _seat
+    seat = _seat(DRIVER_SIDE)
+    b = seat.bounding_box()
+    sx = (b.min.X, b.max.X)
+    top = b.max.Z
+    segs = T.member_segments()
+    # (a) 상방: 시트 풋프린트 위 z=top~2000 기둥과 트러스 최소거리
+    lo = (b.min.X, b.min.Y, top)
+    hi = (b.max.X, b.max.Y, 2000.0)
+    up = min((T._seg_box_dist(a, bb, lo, hi) - r, cls) for a, bb, r, cls in segs)
+    # (b) 측방: 사이드 트러스 절점으로 베이 삼각형 구성 -> 내접원
+    fr, ev, sec, log, ok = T._cached()
+    idx = T._cached_meta()["idx"]
+    n = T.GEO["n_bay"]
+    tag = "R" if DRIVER_SIDE > 0 else "L"
+    tri = []
+    # 베이 삼각형 변을 이루는 클래스 중 최대 튜브 반경만큼 내접원에서 뺀다(보수).
+    r_max = max(fr.sec[c]["od"] for c in ("chord_lo", "chord_up", "post", "brace")) / 2.0
+    for bay in range(1, n - 1):
+        keys = (f"L{bay}{tag}", f"L{bay+1}{tag}", f"U{bay}{tag}", f"U{bay+1}{tag}",
+                f"X{bay}{tag}")
+        if not all(k in idx for k in keys):
+            continue
+        Ls, Le, Us, Ue, X = (fr.P[idx[k]] for k in keys)
+        if max(Ls[0], Le[0]) < sx[0] - 200 or min(Ls[0], Le[0]) > sx[1] + 200:
+            continue
+        for a, bb, cc, nm in ((Ls, Le, X, "하"), (Us, Ue, X, "상"),
+                              (Ls, Us, X, "전"), (Le, Ue, X, "후")):
+            e = [float(np.linalg.norm(np.array(p) - np.array(q)))
+                 for p, q in ((a, bb), (bb, cc), (cc, a))]
+            s = sum(e) / 2.0
+            ar = math.sqrt(max(s * (s - e[0]) * (s - e[1]) * (s - e[2]), 0.0))
+            tri.append((2.0 * (ar / s) - 2 * r_max, bay, nm))
+    tri.sort(reverse=True)
+    if verbose:
+        print("-" * 78)
+        print("  [EXO-2] 승하차 개구 (도어 없음 = 개구가 성립조건)")
+        print("-" * 78)
+        print(f"  시트 실측 X[{sx[0]:.0f},{sx[1]:.0f}] 상단 z={top:.0f}"
+              f" (헤드레스트 포함)")
+        print(f"  (a) 상방 탈출로: 시트 풋프린트 위 기둥(z {top:.0f}~2000) vs 트러스 "
+              f"최소거리 **{up[0]:.0f} mm** (최근접 {up[1]}) -> 머리 위 부재 없음")
+        print(f"  (b) 측방 개구: 시트 인접 베이 삼각형 {len(tri)}개, "
+              f"최대 내접 통과경 **{tri[0][0]:.0f} mm** (베이 {tri[0][1]} {tri[0][2]}삼각형)"
+              + (f" / 최소 {tri[-1][0]:.0f} mm" if len(tri) > 1 else ""))
+        print(f"      상부레일 z={T.GEO['z_up']:.0f} · 하부레일 z={T.GEO['z_low']:.0f}"
+              f" -> 문턱 넘기 높이 {T.GEO['z_low']:.0f}mm (일반 승용 문턱 ~400 대비)")
+    return dict(up_mm=up[0], up_who=up[1], tri=tri, seat_x=sx, seat_top=top)
 
 
 # ===================== 후축 파워트레인 자세 스윕 (배치 결정 근거) =====================
@@ -782,6 +1170,13 @@ if __name__ == "__main__":
     print("solids:", len(comp.solids()), "vols>0:", all(s.volume > 0 for s in comp.solids()))
     print("-> car/outputs/vehicle_assembly.step")
     fails = verify_mounts(comp)
+
+    # ---- [EXO-2] 패널 다이어트(결정카드) · 조향 포락 · 승하차 개구 ----
+    panel_diet(build_body(), report=True)
+    sw = front_steer_sweep_report(comp)
+    ing = ingress_report()
+    if "--exo-conflict" in sys.argv:          # 트러스 ON 재빌드(~3분) - 인벤토리 재현
+        exo_conflict_report()
 
     # ---- 후축 파워트레인 배치 근거(스윕) + 차량 레벨 간섭 0 증명 ----
     powertrain_pose_report()

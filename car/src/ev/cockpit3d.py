@@ -80,7 +80,10 @@ CABLE_SLACK_K = 3.0     # 케이블 신장/라이닝 마모/조립 슬랙 배수
 SW = dict(rim_od=300.0, rim_t=15.0, rim_w=26.0, n_spoke=3, hub_r=35.0, hub_w=40.0,
           spoke_t=14.0, n_rim=4, lap_deg=12.0)
 COL = dict(wall=6.0, inter_len=220.0, mount_y=170.0, mount_sec=(80.0, 80.0, 8.0),
-           mount_t=14.0, tilt_max=30.0, joint_diff_max=3.0, bearing_w=18.0)
+           mount_t=14.0, tilt_max=30.0, joint_diff_max=3.0, bearing_w=18.0,
+           # [EXO-2] 마운트 스테이가 트러스 후프 튜브 **표면**에서 멈추는 간극 [mm].
+           # 축까지 밀어넣으면 관통이고, 이 간극은 새들 클램프 살 두께가 메운다.
+           anchor_gap=0.2)
 # 중간축(하단 U조인트 <-> 상단 U조인트)은 **COTS 강 중실축**이다. 왜 PLA 가 아닌가는
 # column_sizing() 이 수치로 푼다: 같은 남용토크를 받는데 PLA 로 SF2 를 채우려면 메인
 # 칼럼과 같은 Ø50 이 필요하고, 그 자리는 쇼크타워 다리C 가 지나가는 좁은 회랑이라
@@ -109,6 +112,33 @@ PED = dict(piv_x=815.0, piv_z=226.0, arm=90.0, tilt=10.0,
 BELT = dict(bolt="M12x1.75 8.8", plate=(60.0, 40.0, 8.0),
             lap_dx=-265.0, lap_dz=0.0, lap_out_dy=285.0,
             sho_dx=-300.0, sho_dy=180.0, sho_z=760.0)
+
+def column_mount_ref(side=1):
+    """조향 칼럼 마운트의 **지지 앵커** 단일 진실원천. 반환 (x_dash, 앵커점, r, 출처).
+
+    [EXO-2 2026-08-03] 종전 앵커는 대시 격벽 패널(PLA_dash) 상면이었다. 익소카 패널
+    다이어트로 그 패널이 차에서 빠지면서 포스트가 허공에 서 있게 됐다(선언-구현 간극).
+    이제 **익소카 전방 후프**(trellis3d.dash_bar_anchor = hardpoints 의 dash_cluster 와
+    같은 부재)를 앵커로 쓴다. x_dash 는 여전히 '클램프를 칼럼 어디에 물릴까'만 정하는
+    값이고, 대시 패널이 없어졌으므로 **후프 X 스테이션**이 그 자리를 대신한다.
+    트러스가 없는 변형(exo=False)에서는 옛 대시 상면 좌표로 폴백하고 출처에 밝힌다.
+    """
+    ym = COL["mount_y"] * (1 if side >= 0 else -1)
+    try:
+        from ev.frame3d import EXO_DEFAULT
+        if not EXO_DEFAULT:
+            raise RuntimeError("exo off")
+        from ev.trellis3d import dash_bar_anchor
+        p, r = dash_bar_anchor(ym)
+        return DASH_X_FALLBACK, p, r, "trellis3d.dash_bar_anchor(전방 후프)"
+    except Exception:                                   # pragma: no cover
+        return DASH_X_FALLBACK, (DASH_X_FALLBACK, ym, 485.0), 0.0, \
+            "폴백: 구 대시 격벽 상면(트러스 없는 변형)"
+
+
+# 칼럼 클램프를 칼럼축 위 어디에 물릴지를 정하는 X (구 대시 패널 중심 355 를 승계).
+# 인체·칼럼 기하가 이 X 에 맞춰 검증돼 있어 앵커가 바뀌어도 유지한다.
+DASH_X_FALLBACK = 355.0
 
 _BODY_REF = {}
 
@@ -609,17 +639,11 @@ def build_cockpit(x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF, side=1):
                            cs["od"] / 2 + 7.0, cs["od"] / 2 + 0.3,
                            "PLA_column_sleeve"))
 
-    # ---- 칼럼 마운트 브래킷(대시 상단 <-> 칼럼 클램프) ----
-    from ev.bodyshell3d import build_body
-    dash = None
-    for ch in build_body().children:
-        if (ch.label or "").startswith("PLA_dash"):
-            b = ch.bounding_box()
-            dash = (b.min.X, b.max.X, b.max.Z) if dash is None else \
-                (min(dash[0], b.min.X), max(dash[1], b.max.X), max(dash[2], b.max.Z))
-    if dash is None:                                    # 대시 없는 변형에도 안 죽는다
-        dash = (333.0, 377.0, 485.0)
-    x_dash = (dash[0] + dash[1]) / 2.0
+    # ---- 칼럼 마운트 브래킷(칼럼 클램프 <-> 지지 구조) ----
+    # [EXO-2 2026-08-03] 지지 구조가 바뀌었다: 대시 격벽 패널이 익소카 다이어트로
+    # 삭제됐다 -> 포스트가 서 있을 상면이 없다. 익소카는 **전방 후프에 매단다**.
+    # column_mount_ref() 가 (x_dash, 앵커점, 튜브반경, 소스) 를 유일하게 정한다.
+    x_dash, anchor, anchor_r, anchor_src = column_mount_ref(side)
     # 클램프는 칼럼축 위, 대시 X 위치에 놓는다. 지지 포스트는 **운전자 다리 밖**
     # (y = COL["mount_y"], 다리 포락 y 285~435 보다 인보드)으로 물러선 뒤 대시
     # 상면까지 내려간다 - 그래서 클램프->포스트 사이에 Y 방향 암이 하나 있다.
@@ -637,15 +661,24 @@ def build_cockpit(x_axle=X_AXLE_REF, axle_z=AXLE_Z_REF, side=1):
         bd.Box(mw * 0.6, abs(pc[1] - ym) + mw * 0.6, mh * 0.5)
     arm.label = "PLA_column_arm"
     parts.append(arm)
-    # 포스트: 대시 상면(z=dash_top) -> 클램프 높이. 베드 초과분은 분할한다.
-    z0, z1 = dash[2], pc[2] - mh / 2 - 6.0
-    n_p, seg_p = column_split(max(z1 - z0, 20.0))
+    # 스테이: 암 끝 -> 지지 앵커. 앵커가 트러스 후프 튜브면 **튜브 표면에서 멈춘다**
+    # (축까지 밀어넣으면 튜브를 관통한다 - 클램프 새들이 그 0.2mm 를 메운다).
+    z1 = pc[2] - mh / 2 - 6.0
+    p_arm = (x_dash, ym, z1)
+    v = _sub(anchor, p_arm)
+    Lv = math.sqrt(sum(c * c for c in v))
+    gap = COL["anchor_gap"] if anchor_r > 0 else 0.0     # 판재 앵커는 면접촉(간극 0)
+    p_end = _add(p_arm, _mul(_n(v), max(Lv - anchor_r - gap, 20.0)))
+    u = _n(v)
+    n_p, seg_p = column_split(math.dist(p_arm, p_end))
     for i in range(n_p):
-        za = z0 + i * seg_p
-        po = bd.Pos(x_dash, ym, za + seg_p / 2) * \
-            (bd.Box(mw, mh, seg_p) - bd.Box(mw - 2 * mt, mh - 2 * mt, seg_p + 2))
-        po.label = "PLA_column_post"
-        parts.append(po)
+        a = _add(p_arm, _mul(u, i * seg_p))
+        b = _add(p_arm, _mul(u, (i + 1) * seg_p - (2.0 if n_p > 1 else 0.0)))
+        Ls = math.dist(a, b)
+        st = _place_axis(_mul(_add(a, b), 0.5), u) * \
+            (bd.Box(mw, mh, Ls) - bd.Box(mw - 2 * mt, mh - 2 * mt, Ls + 2))
+        st.label = "PLA_column_post"          # 라벨 유지(다리 이격 리포트/BOM 호환)
+        parts.append(st)
 
     # ---- 스티어링 휠 ----
     loc_sw = _place_axis(G["P2"], _mul(G["a2"], -1.0))

@@ -485,6 +485,47 @@ def test_leaves_ref_equivalence():
                    f"라벨·순서·bbox·부피 완전일치 {('/ ' + '; '.join(fails)) if fails else ''}")
 
 
+# ---------- 5c. [EXO-2] 익소카 탑재 스위치 · 패널 다이어트 정합 ----------
+def test_exo_switch_consistency():
+    """트러스 탑재(frame3d.EXO_DEFAULT)와 패널 다이어트는 **한 스위치**로 묶여 있다.
+
+    트러스 없이 실/대시/리어를 빼면 옆이 뚫린 차가 되고, 트러스를 넣고 패널을 두면
+    질량이 이중으로 실린다. 테스트는 어느 쪽 상태인지를 재선언하지 않고, 두 상태가
+    서로 모순되지 않는지만 본다(스위치를 뒤집어도 이 어서션은 그대로 산다)."""
+    from ev.assembly import EXO_PANEL_KEEP, EXO_PANEL_DROP
+    exo_leaves = [k for k, _s in _leaves_global(SUBS["chassis"], [])
+                  if k.startswith("PLA_exo_")]
+    body_lbl = [k for k, _s in _leaves_global(SUBS["body"], [])]
+    dropped = [k for k in body_lbl if k.startswith(EXO_PANEL_DROP)]
+    kept = [k for k in body_lbl if k.startswith(EXO_PANEL_KEEP)]
+    chk(bool(exo_leaves) == F.EXO_DEFAULT,
+        f"트러스 리프 {len(exo_leaves)}개 <-> frame3d.EXO_DEFAULT={F.EXO_DEFAULT} 정합")
+    chk((len(dropped) == 0) == F.EXO_DEFAULT,
+        f"다이어트 대상 패널 타일 {len(dropped)}개 (실/대시/리어) <-> "
+        f"EXO_DEFAULT={F.EXO_DEFAULT} 정합 (유지 대상 {len(kept)}타일)")
+    chk(len(kept) > 0, f"유지 패널(플로어팬+노즈) 타일 {len(kept)}개 존재")
+
+
+# ---------- 5d. [EXO-2] 전륜 조향 포락 이격 (정적 간섭이 못 잡는 자유도) ----------
+def test_front_steer_sweep():
+    """전륜은 킹핀축 둘레로 돈다 - 중립 자세 간섭 0 은 조향 중 안전을 보장하지 않는다.
+
+    강제하는 것은 **중립 자세**의 이격뿐이다(그것이 지금 통과 가능한 요구다).
+    락투락 전 구간의 기하 허용 록각은 정직하게 출력만 하고 REQ 로 넘긴다
+    (req~steer-sweep~1 open - 트러스와 무관한 선행 결함이며 소유 모듈이 다르다)."""
+    from ev.assembly import front_steer_sweep_report, STEER_CLEAR_REQ
+    r = front_steer_sweep_report(VEH, racks=(0.0,), verbose=False, limits=True)
+    worst = min(x["fixed"] for x in r["rows"])
+    chk(worst >= STEER_CLEAR_REQ - 1e-6,
+        f"중립 자세 전륜 vs 고정부 최소이격 {worst:.1f}mm >= {STEER_CLEAR_REQ:.0f}")
+    lim = r["limit"]
+    print(f"  [정직] 랙 스토퍼 ±{r['rack_travel']:.0f}mm 는 안쪽 바퀴 "
+          f"{r['lock_max']:.1f}deg 를 만드는데, 기하가 {STEER_CLEAR_REQ:.0f}mm 이격을 "
+          f"유지하는 록각 상한은 기존 고정부 기준 **{lim['fixed']:.0f}deg** "
+          f"({lim['fixed_blocker'][0]}/{lim['fixed_blocker'][1]} 최근접), 트러스 기준 "
+          f"{lim['truss']:.0f}deg ({lim['truss_blocker'][1]}). -> req~steer-sweep~1(open)")
+
+
 # ---------- 6. 핵심 쌍 비간섭 (앞바퀴 vs 뒷바퀴, X 미겹침) ----------
 def test_key_pair_no_overlap():
     bf = _bbox(SUBS["front_axle"])
@@ -501,6 +542,7 @@ if __name__ == "__main__":
                test_motor_interface, test_powertrain_placement,
                test_frame_rear_clears_powertrain, test_ground_clearance,
                test_subassembly_extents, test_cockpit_extents,
+               test_exo_switch_consistency, test_front_steer_sweep,
                test_leaves_ref_equivalence, test_key_pair_no_overlap,
                test_vehicle_interference_zero]:
         fn()

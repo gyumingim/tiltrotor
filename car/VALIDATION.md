@@ -1,7 +1,7 @@
 # 요구사항 추적 매트릭스 (V&V) — DIY 전기 마이크로카 KIT-mu1 (car/)
 
 > **이 파일은 자동생성물이다. 손으로 고치지 마라** — `car/requirements.json` 이 기계 원본이고 이 문서는 그 렌더 결과다. 마크다운을 고치면 다음 재생성에서 덮어써지고, 그 차이가 곧 드리프트다.
-> 생성 `car/src/ev/validation.py` · 2026-08-03T13:59:13+09:00
+> 생성 `car/src/ev/validation.py` · 2026-08-07T16:17:49+09:00
 
 ## 0. 정직한 천장 — M&S 신뢰도 자체평가
 
@@ -16,30 +16,30 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 | 상태 | 건수 | 뜻 |
 |---|---:|---|
 | 검증됨 (`verified`) | 29 | 성공기준이 실행 가능한 증거로 충족됨(해석·검사 수준). |
-| 미결 (`open`) | 3 | 미충족 또는 미해결. 경로가 notes 에 있어야 한다. |
+| 미결 (`open`) | 6 | 미충족 또는 미해결. 경로가 notes 에 있어야 한다. |
 | 위험수용 (`risk-accepted`) | 4 | 요구를 그대로 못 지키나 근거를 남기고 수용함. 근거·완화책이 notes 에 있어야 한다. |
 | 증거파손 (`broken-evidence`) | 0 | 증거 포인터가 전부 해석됨 |
-| **합계** | **36** | |
+| **합계** | **39** | |
 
-검증방법 분포: A(해석) 19건 · I(검사) 17건 · D(시연) 0건 · T(실물시험) 0건.
+검증방법 분포: A(해석) 21건 · I(검사) 18건 · D(시연) 0건 · T(실물시험) 0건.
 
-분류 분포: Constraint 3 · Functional 2 · Interface 2 · Performance 9 · Physical 13 · Process 3 · Regulatory 1 · Safety 3.
+분류 분포: Constraint 3 · Functional 2 · Interface 3 · Performance 9 · Physical 14 · Process 3 · Regulatory 1 · Safety 4.
 
-증거 포인터 127개 중 해석 실패 **0개**.
+증거 포인터 137개 중 해석 실패 **0개**.
 
 ## 2. 검사 실행 결과 (이 문서를 만든 실행)
 
 | 검사 | 명령 | 결과 | exit | 초 | PASS 줄 | 비고 |
 |---|---|---|---:|---:|---:|---|
-| `suite:test_ev` | `car/tests/test_ev.py` | **PASS** | 0 | 56.5 | 148 | - |
-| `suite:test_geom3d` | `car/tests/test_geom3d.py` | **PASS** | 0 | 257.7 | 102 | 2026-07-31 22~23시 실행분은 메모리 부족으로 중단됐다: 3회 연속 OCP.Standard_OutOfMemory (Standard_MMgrRaw::Allocate(): malloc failed), 각각 67 / 74 / 67 개 PASS 뒤 사망. **어서… |
-| `report:driveline` | `car/src/ev/driveline_pla.py` | **PASS** | 0 | 3.0 | - | - |
-| `report:joints` | `car/src/ev/joints.py` | **PASS** | 0 | 3.0 | - | - |
-| `report:steering_kin` | `car/src/ev/steering_kin.py` | **PASS** | 0 | 3.0 | - | - |
-| `report:suspension_kin` | `car/src/ev/suspension_kin.py` | **PASS** | 0 | 3.0 | - | - |
-| `report:differential_kin` | `car/src/ev/differential_kin.py` | **PASS** | 0 | 0.1 | - | - |
-| `report:vehicle` | `car/src/ev/vehicle.py` | **PASS** | 0 | 175.2 | - | - |
-| `report:suspension3d` | `car/src/ev/suspension3d.py` | **PASS** | 0 | 127.3 | - | 간헐 결함: bodyshell3d._nose() 의 build123d loft 가 재현성 없이 실패해(같은 입력에 성공/실패가 갈린다) strap_closure_report() 단계에서 죽고 종료코드 1 이 되는 경우가 있다. 사이징·라벨감사 수치는 그 앞에서 전부 … |
+| `suite:test_ev` | `car/tests/test_ev.py` | **PASS** | 0 | 81.7 | 148 | - |
+| `suite:test_geom3d` | `car/tests/test_geom3d.py` | **PASS** | 0 | 321.7 | 106 | 2026-07-31 22~23시 실행분은 메모리 부족으로 중단됐다: 3회 연속 OCP.Standard_OutOfMemory (Standard_MMgrRaw::Allocate(): malloc failed), 각각 67 / 74 / 67 개 PASS 뒤 사망. **어서… |
+| `report:driveline` | `car/src/ev/driveline_pla.py` | **PASS** | 0 | 3.2 | - | - |
+| `report:joints` | `car/src/ev/joints.py` | **PASS** | 0 | 3.1 | - | - |
+| `report:steering_kin` | `car/src/ev/steering_kin.py` | **PASS** | 0 | 3.1 | - | - |
+| `report:suspension_kin` | `car/src/ev/suspension_kin.py` | **PASS** | 0 | 3.1 | - | - |
+| `report:differential_kin` | `car/src/ev/differential_kin.py` | **PASS** | 0 | 0.2 | - | - |
+| `report:vehicle` | `car/src/ev/vehicle.py` | **PASS** | 0 | 246.0 | - | - |
+| `report:suspension3d` | `car/src/ev/suspension3d.py` | **PASS** | 0 | 163.5 | - | 간헐 결함: bodyshell3d._nose() 의 build123d loft 가 재현성 없이 실패해(같은 입력에 성공/실패가 갈린다) strap_closure_report() 단계에서 죽고 종료코드 1 이 되는 경우가 있다. 사이징·라벨감사 수치는 그 앞에서 전부 … |
 
 ## 3. 요구사항 추적 매트릭스
 
@@ -47,7 +47,7 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 
 | ID | 요구사항 (shall) | 분류 | 방법 | 성공기준 | 결과(실측) | 상태 | 부모 |
 |---|---|---|---|---|---|---|---|
-| `req~design-mass~1` | 차량은 운전자를 포함한 총질량을 150 kg 이하로 shall. | Physical | A(해석) | 기하 바텀업 총질량(공차 + 운전자 70 kg) <= 150 kg | 공차 150kg + 운전자 70 = 총 220kg (출처: geometry) | **미결** | - |
+| `req~design-mass~1` | 차량은 운전자를 포함한 총질량을 150 kg 이하로 shall. | Physical | A(해석) | 기하 바텀업 총질량(공차 + 운전자 70 kg) <= 150 kg | 공차 143kg + 운전자 70 = 총 213kg (출처: geometry) | **미결** | - |
 | `req~traction-cap~1` | 구동계 설계 바퀴총토크는 모터경로 토크(모터토크 x KS x 감속비 x eta^n)와 트랙션 캡(mu x m x g x rear_frac x r) 중 작은 값으로 shall. | Performance | A(해석) | T_cap = 0.75 x 150 kg x 9.81 x 0.55 x 0.225 m = 136.57 N.m, T_out = min(T_motor 173.22, T_cap) = 136.57, torque_governed_by = 'traction_cap' | 트랙션캡 mu0.75 x 150kg x 9.81 x 후축0.55 x r0.225m = 바퀴총 136.6 N.m (물리천장 - KS 미적용) | **검증됨** | `req~design-mass~1` |
 | `req~top-speed~1` | 차량은 평지에서 최고속도 40 km/h 를 낼 수 있도록 총감속비를 정 shall. | Performance | A(해석) | wheel_rpm = 471.57 rpm, i_target = 6.3617, 실 감속비 i_act = 6.3979 (편차 +0.57%) | [성능] 최고속 40km/h . 0-40 3.0s . 등판 43% . 항속 18km (설계 70Wh/km, 이론순항 25) | **검증됨** | - |
 | `req~all-polymer~1` | 구조부품은 PLA 또는 TPU 로만 구성 shall. COTS 구매품(베어링·볼트·너트·모터·컨트롤러·배터리·브레이크 로터/캘리퍼)은 예외로 한다. | Constraint | I(검사) | 3D 리프 라벨 감사에서 STEEL_/METAL_ 접두 라벨이 COTS 예외 목록 밖에 0개 | STEEL_/METAL_ 라벨 0개 -> 0 (통과) | **검증됨** | - |
@@ -83,6 +83,9 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 | `req~single-source~1` | 모든 사이징 수치는 driveline_pla.derive() 한 곳에서만 산출 shall. 어떤 값도 두 파일에서 계산하지 않는다. | Process | I(검사) | spec_sheet / bom / powertrain3d / gearbox_spur3d / parts_export / onepager / 테스트가 derive() 결과만 사용하고 잇수·모듈·백래시를 재선언하지 않음 | 검사 1종 전부 PASS | **검증됨** | - |
 | `req~regen-manifest~1` | 배포 산출물(스펙시트·BOM·V&V·렌더·사이트)은 재생성 파이프라인 1회 실행으로 전량 갱신되고, 매니페스트 sha256 이 일치 shall. | Process | I(검사) | manifest.json 의 전 artifact 가 존재하고 실계산 sha256 이 기록과 일치, failed_steps 와 quarantined_steps 가 공집합 | (문서·코드 검사) | **검증됨** | `req~single-source~1` |
 | `req~regulatory-envelope~1` | 차량 제원은 한국 초소형자동차 기준(정격출력 15 kW 이하, 길이 3.6 m / 너비 1.5 m / 높이 2.0 m 이하, 차량중량 600 kg 이하) 이내로 shall. | Regulatory | A(해석) | 모터 정격 3 kW <= 15 kW, 전장 3.0 m <= 3.6, 전폭 1.5 m <= 1.5, 공차중량 155 kg <= 600 kg | 검사 1종 전부 PASS | **검증됨** | - |
+| `req~trellis-mass~1` | 익소카 노출 트러스의 승하차 설계하중 등급은 트러스 질량과 함께 사용자가 결정해야 shall. | Physical | A(해석) | 등급별 트러스 질량표가 산출되고, 채택 등급과 그때의 순증 질량(트러스 - 삭제 패널)이 차량 질량표에 반영된다. | [EXO 결정카드] 트러스 CAD 실측 42.17kg - 삭제패널 15.46kg (실4.87/대시1.65/리어8.94) = 순증 | **미결** | `req~design-mass~1` |
+| `req~exo-package~1` | 익소카 노출 트러스는 승객 셀·서스펜션·조향·파워트레인 점유공간을 침범하지 않아야 shall 하고, 도어가 없으므로 승하차 개구를 확보해야 shall. | Interface | I(검사) | build_vehicle(exo=True) 의 차량 레벨 cross-subassembly 간섭 = 0 mm3, 그리고 사이드 트러스 승하차 베이의 내접 통과경 >= 300 mm. | 검사 1종 전부 PASS | **미결** | - |
+| `req~steer-sweep~1` | 전륜은 조향 락투락 전 구간에서 고정 구조물과 15 mm 이상 이격되어야 shall. | Safety | A(해석) | 랙 ±rack_travel(65 mm) 전 구간에서 전륜 회전 포락 vs 전 고정부 최소이격 >= 15 mm. | 검사 1종 전부 PASS | **미결** | - |
 
 ## 4. 증거 (Evidence)
 
@@ -126,6 +129,9 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 | `req~single-source~1` | `car/src/ev/driveline_pla.py::derive` · `car/src/ev/spec_sheet.py::ROOT_FILLET_PER_M` · `car/tests/test_geom3d.py::test_spur_mesh` · `car/OPUS_GUIDELINES.md` | `suite:test_geom3d` |
 | `req~regen-manifest~1` | `car/src/ev/regen.py::Manifest` · `car/outputs/manifest.json` · `car/src/ev/onepager.py` | - |
 | `req~regulatory-envelope~1` | `car/src/ev/vehicle.py::Vehicle` · `car/research/BEST_PRACTICES.md` · `car/SPEC_SHEET.md` | `report:vehicle` |
+| `req~trellis-mass~1` | `car/src/ev/trellis3d.py::trellis_report` · `car/src/ev/trellis3d.py::load_sensitivity` · `car/src/ev/vehicle.py::exo_mass_card` · `car/AUTONOMOUS_QUEUE.md` | `report:vehicle` |
+| `req~exo-package~1` | `car/src/ev/assembly.py::exo_conflict_report` · `car/src/ev/assembly.py::ingress_report` · `car/src/ev/frame3d.py::EXO_DEFAULT` | `suite:test_geom3d` |
+| `req~steer-sweep~1` | `car/src/ev/assembly.py::front_steer_sweep_report` · `car/src/ev/suspension3d.py::STEER_GEOM` · `car/src/ev/steering_kin.py::solve_wheel` | `suite:test_geom3d` |
 
 ## 5. 정직한 미결 (open / broken-evidence)
 
@@ -146,6 +152,24 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 - **성공기준**: range_km_actual >= 40 km
 - **왜 필요한가**: 저속 근거리 용도의 사용성 하한. 구버전은 목표 항속에서 배터리 용량을 역산했으나 R2 실물 팩과 어긋났다 - 이제 실물 팩이 1차이고 항속은 결과로 보고한다.
 - **현재**: **미충족.** 실팩 1개(48 V 30 Ah = 1.55 kWh)로 나오는 항속은 설계소비 70 Wh/km 기준 18 km 다(목표의 45%). 옵션 (a) n_packs = 2 또는 3 으로 병렬 확장 - battery(v, n_packs) 가 이미 파라미터화돼 있고 팩당 8 kg 이 질량예산에 더해진다(req~design-mass~1 과 상충), (b) 목표 항속을 20 km 급으로 하향 재정의, (c) 설계소비 70 Wh/km 의 보수마진을 실측으로 걷어냄 - X7 질량결합 진단은 현실소비 34 Wh/km 로 실질 37 km 를 시사하나 이는 진단값이지 설계값이 아니다. 사용자 결정 항목.
+
+### `req~trellis-mass~1` — 익소카 노출 트러스의 승하차 설계하중 등급은 트러스 질량과 함께 사용자가 결정해야 shall.
+
+- **성공기준**: 등급별 트러스 질량표가 산출되고, 채택 등급과 그때의 순증 질량(트러스 - 삭제 패널)이 차량 질량표에 반영된다.
+- **왜 필요한가**: EXO-1 이 채택한 연직 1.5 kN 등급은 PLA 트러스에 매우 비싸다. 등급을 낮추면 질량이 선형에 가깝게 떨어지지만(1500N 55.3 / 1200N 46.7 / 1000N 40.6 / 700N 32.1 kg, 해석 상한 기준) 그것은 안전 여유를 파는 거래이므로 설계자가 임의로 정할 사안이 아니다. req~design-mass~1(150 kg) 과 정면으로 충돌한다.
+- **현재**: **사용자 결정 대기.** 현재 등급 1500N 기준 CAD 실측 트러스 42.2 kg, 익소카 전환으로 삭제되는 패널(실 4.86 + 대시 1.65 + 리어 8.90) 15.4 kg -> 순증 약 +26.8 kg. 150 kg 목표와의 갭은 vehicle.py 가 매 실행 실측으로 출력한다(여기에 고정 숫자를 적으면 그 자체가 스테일 원본이 된다). 등급 완화가 사실상 유일한 감량 레버이며, 등급 결정은 EXO-2b 재설계(req~exo-package~1)의 입력이기도 하다.
+
+### `req~exo-package~1` — 익소카 노출 트러스는 승객 셀·서스펜션·조향·파워트레인 점유공간을 침범하지 않아야 shall 하고, 도어가 없으므로 승하차 개구를 확보해야 shall.
+
+- **성공기준**: build_vehicle(exo=True) 의 차량 레벨 cross-subassembly 간섭 = 0 mm3, 그리고 사이드 트러스 승하차 베이의 내접 통과경 >= 300 mm.
+- **왜 필요한가**: EXO-1 의 이격 검사 대상은 축크로스/척추/배터리/새들/휠 5종뿐이었다. 시트·서스펜션·랙·칼럼·모터는 검사되지 않았고, 트러스를 차량에 얹은 EXO-2 에서 전부 드러났다. 2차 구조물이라도 점유공간을 침범하면 차가 성립하지 않는다.
+- **현재**: **미충족 - 탑재 보류(frame3d.EXO_DEFAULT=False).** 실측 간섭 3,216,744 mm3 / 88 쌍. 근본원인: C1 시트 패키징 2,806,751 (40쌍, 하부 평면 z=330 y=470 이 시트 y 125~597 안) / C2 전륜 서스펜션 329,274 / C4 파워트레인 55,953 (모터) / C3 조향계 21,088 / C6 페달박스 3,677. 패널 관통은 carve_body 도구에 트러스를 넣어 해소했다(설계 충돌 아님). 승하차 개구는 베이 삼각형 최대 내접 통과경 67 mm(최소 43) - 사람이 통과할 수 없다. 해결책은 발 브래킷 수정이 아니라 비례 재설계다: (1) 하부 평면을 시트 바깥(y>=630)으로, (2) 사이드포드 폭 재배분(현 y_pod=150 은 트랙 반폭 625 안에서 재조정 필요), (3) 승하차 베이 1개는 X-브레이스를 단일 대각으로 낮춰 개구 확보, (4) 전축 스테이션 x=900 은 타워 발·페달박스·랙 브래킷이 이미 3중 점유 - 발 위치 재선정. EXO-2b 로 배정. [2026-08-07 타이어 폭 65 반영 재측정 — exo=True 재빌드 실측] 총 간섭 **3,216,719 mm3 / 87 쌍**(종전 3,216,744 / 88 에서 1 쌍 25 mm3 감소). 즉 타이어 교체로는 안 풀린다. 트러스-휠 이격은 폭 축소로 개선됐다: 전륜 **6.3 -> 41.6 mm**, 후륜 53.1 -> 85.6 mm (최근접 부재는 둘 다 사이드포드 pod, trellis3d.clearance_report 위반 0). 그러나 C1 시트 패키징(2,806,751 mm3)과 승하차 개구(내접 통과경 67 mm)는 타이어와 무관한 **비례 문제**라 그대로다. 추가 실측: 트러스를 켜면 조향 록각 상한이 21 d…
+
+### `req~steer-sweep~1` — 전륜은 조향 락투락 전 구간에서 고정 구조물과 15 mm 이상 이격되어야 shall.
+
+- **성공기준**: 랙 ±rack_travel(65 mm) 전 구간에서 전륜 회전 포락 vs 전 고정부 최소이격 >= 15 mm.
+- **왜 필요한가**: 차량 레벨 간섭검사는 중립 자세 하나만 본다. 전륜은 킹핀축 둘레로 돌고 스크럽 반경이 80 mm(킹핀 y=545 vs 휠 중심 y=625)라 록 근처에서 타이어 뒤안쪽 모서리가 크게 안쪽으로 휘둘린다. 이 회전 포락은 지금까지 한 번도 검사된 적이 없다.
+- **현재**: **미충족 - 트러스와 무관한 선행 결함.** [2026-08-07 재측정: 타이어 실형상 교체 반영] 랙 스토퍼 ±65 는 안쪽 바퀴 44.0 deg 를 만드는데, 그 자세에서 타이어가 전축 크로스(AL4080, y<=500, x 880~920, z 185~265)와 이격 0.0 mm 다. 기하가 요구 15 mm 를 유지하는 록각 상한은 **21 deg** - 종전 기록 9 deg 에서 완화됐고 원인은 설계 변경이 아니라 **타이어 폭 150 -> 65**(TPU 에어리스 V스포크) 다: 회전 포락의 축방향 반폭이 75 -> 32.5 로 줄어 크로스 Y 반폭 500 과의 간섭 개시각이 늦춰졌다. 같은 이유로 중립 자세 최소이격도 92.5 mm 다. 21 deg 경계에서 최근접인 것은 **front_axle/PLA_tower_ytie**(쇼크타워 Y타이) 이고, 44 deg 자세에서 0.0 mm 가 되는 것은 전축 크로스 AL4080 이다 - 고칠 대상이 둘이라는 뜻이다. **여전히 미충족**(44.0 > 21) - 스토퍼가 허용하는 조향각을 물리적으로 다 쓸 수 없다. 정직한 대가 수치: 록각을 21 deg 로 묶으면 회전반경이 4.20 m -> **7.02 m**(전륜 외측 기준, steering_kin 실해) 로 커진다 - 이격과 회전반경의 교환이므로 설계자 임의 결정 사안이 아니다. 익소카 트러스를 켜면 상한이 **7 deg** 로 더 내려간다(7 deg 경계 최근접 = 사이드포드 pod, 44 deg 자세에서는 전방 러그 lug_n0/lug_n34 가 -36.1 mm 로 관통) -> req~exo-package~1 재설계의 입력. 선택지: (a) 랙 스토퍼를 기하 한계까지 줄이고 회전반경 재산출(vehicle.steering 의 4.2 m 명시값 재검), (b) 스크럽 반경…
 
 ## 6. 위험 수용 (risk-accepted)
 
@@ -211,6 +235,9 @@ Verification 2 = derive() 파생량 전량이 문서화된 어서션 스위트�
 | `req~single-source~1` | D8(차동 m5 하드코딩), B1(유도 3중복), B6(질량 폼팩터 이중정의)가 전부 이 규칙의 위반이었다. 테스트도 설계값을 재선언하지 않고 derive() 를 불러 검증해야 한다. | OPUS_GUIDELINES B1 / E |
 | `req~regen-manifest~1` | 납품 사이트에 구버전 렌더가 섞여 들어갔다. 원인은 재생성이 '사람이 기억해야 하는 체크리스트'였기 때문이다. 산출물의 유일한 생성 경로를 만들고 해시로 강제하면 사이트가 조용히 옛 그림을 보여주는 경로가 사라진다. | G5 regen.py / research/BEST_PRACTICES.md A1+A4 |
 | `req~regulatory-envelope~1` | 향후 등록 경로를 막지 않기 위한 상한. 현 설계는 전 항목에 큰 여유가 있다. | 자동차관리법 시행규칙 별표1 |
+| `req~trellis-mass~1` | EXO-1 이 채택한 연직 1.5 kN 등급은 PLA 트러스에 매우 비싸다. 등급을 낮추면 질량이 선형에 가깝게 떨어지지만(1500N 55.3 / 1200N 46.7 / 1000N 40.6 / 700N 32.1 kg, 해석 상한 기준) 그것은 안전 여유를 파는 거래이므로 설계자가 임의로 정할 사안이 아니다. req~design-mass~1(150 kg) 과 정면으로 충돌한다. | owner(AUTONOMOUS_QUEUE EXO-1 완료 결정카드 2026-08-02) |
+| `req~exo-package~1` | EXO-1 의 이격 검사 대상은 축크로스/척추/배터리/새들/휠 5종뿐이었다. 시트·서스펜션·랙·칼럼·모터는 검사되지 않았고, 트러스를 차량에 얹은 EXO-2 에서 전부 드러났다. 2차 구조물이라도 점유공간을 침범하면 차가 성립하지 않는다. | derived(EXO-2 통합 실측 2026-08-03) |
+| `req~steer-sweep~1` | 차량 레벨 간섭검사는 중립 자세 하나만 본다. 전륜은 킹핀축 둘레로 돌고 스크럽 반경이 80 mm(킹핀 y=545 vs 휠 중심 y=625)라 록 근처에서 타이어 뒤안쪽 모서리가 크게 안쪽으로 휘둘린다. 이 회전 포락은 지금까지 한 번도 검사된 적이 없다. | derived(EXO-2 조향 포락 실측 2026-08-03; 타이어 폭 65 반영 재측정 2026-08-07) |
 
 ---
 

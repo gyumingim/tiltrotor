@@ -133,6 +133,22 @@ EXO-2(다음 웨이브)가 쓸 인터페이스: hardpoints(). 이번 웨이브�
 차량 어셈블리 통합·간섭검사는 하지 않는다(본 파일은 assembly 를 import 하지 않는다).
 
 ================================================================================
+[EXO-2 통합 결과 2026-08-03] **이 트러스는 아직 차에 실리지 않는다** (EXO_DEFAULT=False)
+================================================================================
+아래 clearance_report 의 검사 대상은 **축크로스/척추/배터리/새들/휠 5종뿐**이다. 시트·
+서스펜션·조향랙·칼럼·모터는 대상에 없었고, 트러스를 차량에 얹자 전부 드러났다:
+차량 레벨 간섭 3,216,744 mm3 / 88쌍 (지배항 = 시트 2,806,751 — 하부 평면 z=330·y=470 이
+시트 실측 폭 y 125~597 안이다). 게다가 사이드 트러스 베이 개구는 최대 내접 통과경 67mm 라
+도어 없는 차의 승하차가 성립하지 않는다.
+[재측정 2026-08-07] 타이어가 폭 150 -> 65 (TPU 에어리스)로 바뀐 뒤에도 **3,216,719 mm3 /
+87쌍** 이다(1쌍 25mm3 감소). 트러스 vs 휠 이격만 전륜 6.3 -> 41.6mm, 후륜 53.1 -> 85.6mm 로
+좋아졌고 지배항 C1 은 그대로다 — **부품 교체로는 안 풀리는 비례 문제**임이 확인됐다.
+근거·재현·EXO-2b 명세는
+`assembly.exo_conflict_report` / `assembly.ingress_report` / AUTONOMOUS_QUEUE 참조.
+EXO-2 가 이 파일에서 **고친 것**은 발 브래킷 정합뿐이다(foot_style / GEO.z_riser / foot_pads).
+-> 다음 웨이브가 손댈 곳은 GEO 의 y_low·y_pod·y_up 비례와 승하차 베이의 브레이싱이다.
+
+================================================================================
 설계 과정에서 **해석이 강제한** 3가지 토폴로지 결정 (전부 실증 이력 있음)
 ================================================================================
 D1. **척추 킹포스트 + 횡 후프 트러스**(HOOP_STATIONS). 초안은 축 크로스 2곳(발 10개)에만
@@ -310,6 +326,11 @@ GEO = dict(
     y_pod=150.0,         # 사이드포드 아웃보드 레일 오프셋 (하부 레일 바깥, z 동일)
     y_foot_mid=235.0,    # 베이스 크로스바 중간 발 Y
     y_hoop_mid=300.0,    # 상부 후프 중간 절점 Y
+    # [EXO-2] 킹포스트 발(척추 상면 S 절점)의 라이저 높이. 0 이면 절점이 척추 상면
+    # (z=265)에 정확히 놓이고, 그 절점의 **러그 구각(r_hub~27)이 8080 안으로 파고든다**
+    # (실측 8,276 mm3 x2 - EXO-2 어셈블리 통합에서 처음 드러난 EXO-1 잔결함).
+    # 축 크로스 발과 **같은 라이저 65** 를 주어 러그를 프로파일 위로 띄운다.
+    z_riser=65.0,
     nose_a=(1000.0, 420.0, 560.0),   # 전륜 내측면 y=550 안쪽으로 수렴하는 노즈 스윕 중간 절점
     nose_b=(1300.0, 200.0, 430.0),   # 노즈 팁 절점 (노즈 카울 상면 위)
 )
@@ -426,7 +447,7 @@ def topology():
                              + np.array(P[idx[f"NB{t}"]])) / 2.0))
 
     # --- 중앙(y=0) 절점 -------------------------------------------------------
-    z_spine = F.AXLE_Z_REF + F.Z_TOP                       # 척추 상면 = 킹포스트 발
+    z_spine = F.AXLE_Z_REF + F.Z_TOP + g["z_riser"]        # 척추 상면 + 라이저 = 킹포스트 발
     for i in (0, n):
         add(f"C{i}", (xs[i], 0.0, g["z_low"]))
     for i in _hoop_st(n):
@@ -1081,8 +1102,10 @@ def hardpoints(frame_local=True):
         # 전 케이스 최대 반력 크기 + 성분별 최대(브래킷 설계용)
         rr = R[6 * nd:6 * nd + 3, :]
         mag = float(np.max(np.linalg.norm(rr, axis=0)))
-        host = ("front_cross" if abs(p[0] - xf) < 1.0 else
-                "rear_cross" if abs(p[0] - xr) < 1.0 else "spine_8080")
+        # 호스트 = **클램프가 실제로 무는 프로파일**(foot_host). y~0 발은 축 크로스
+        # 스테이션에 있어도 그 자리에 척추가 지나가므로 척추를 문다(EXO-2 수정).
+        host = ("spine_8080" if foot_host(p[1]) == "spine" else
+                "front_cross" if abs(p[0] - xf) < 1.0 else "rear_cross")
         feet.append(dict(xyz=(float(p[0]), float(p[1]), float(p[2]) + dz),
                          host=host,                       # 어느 알루미늄 부재에 물리는가
                          slot_z=(float(F.AXLE_Z_REF - 20 + dz),   # T슬롯 중심(측면 2단)
@@ -1109,6 +1132,48 @@ def hardpoints(frame_local=True):
 
 # ---- 무거운 해석 캐시 -------------------------------------------------------
 _CACHE = {}
+
+
+def dash_bar_anchor(y=0.0, frame_local=False):
+    """대시/계기·조향칼럼 마운트가 물릴 **전방 후프 부재 위의 점** + 그 튜브 반경.
+
+    [EXO-2] 대시 격벽 패널(PLA_dash)이 다이어트로 삭제되면서 칼럼 마운트 포스트의
+    지지면이 사라졌다. 익소카 방식대로 **전방 후프에 스테이로 매단다** — 후프 부재는
+    전부 x=스테이션, z=z_up 평면에 있으므로 |y|<=y_up 인 어떤 y 든 부재 위의 점이다.
+    hardpoints()["accessory"]["dash_cluster"] 는 그 후프의 중앙점(y=0)이고, 이 함수는
+    운전석 쪽 y 로 옮긴 같은 부재 위의 점을 준다. 반환 ((x,y,z), r_tube).
+    """
+    fr, ev, sec, log, ok = _cached()
+    xs, _xf, _xr = _stations()
+    i = _hoop_st(GEO["n_bay"])[0]
+    yy = max(-GEO["y_up"], min(GEO["y_up"], float(y)))
+    dz = -F.AXLE_Z_REF if frame_local else 0.0
+    return (float(xs[i]), yy, GEO["z_up"] + dz), fr.sec["hoop"]["od"] / 2.0
+
+
+def member_segments(frame_local=False):
+    """부재를 (a, b, r_tube, cls) 선분+반경으로 노출. EXO-2 이격 검사의 **정확한** 기하.
+
+    build_trellis 가 만드는 튜브와 같은 절삭(러그 허브 반경만큼 양끝 잘림)을 쓴다 —
+    솔리드를 만들지 않고도 같은 형상을 잰다(거리 계산이 boolean 보다 3자리 빠르다)."""
+    fr, ev, sec, log, ok = _cached()
+    LG = _cached_lugs()
+    dz = np.array([0.0, 0.0, -F.AXLE_Z_REF if frame_local else 0.0])
+    out = []
+    for (i, mid, j, cls, Lt) in fr.members:
+        s = fr.sec[cls]
+        d = (fr.P[j] - fr.P[i]) / Lt
+        out.append((fr.P[i] + d * LG[i]["r_hub"] + dz,
+                    fr.P[j] - d * LG[j]["r_hub"] + dz, s["od"] / 2.0, cls))
+    return out
+
+
+def node_spheres(frame_local=False):
+    """절점 러그를 (중심, r_hub, 이름) 구로 노출(팔 슬리브는 부재 반경에 포함돼 있다)."""
+    LG = _cached_lugs()
+    dz = np.array([0.0, 0.0, -F.AXLE_Z_REF if frame_local else 0.0])
+    return [(np.array(L["xyz"], float) + dz, L["r_hub"], f"lug_n{nd}")
+            for nd, L in LG.items()]
 
 
 def _cached():
@@ -1204,21 +1269,89 @@ def build_trellis(frame_local=True, lugs=True, feet=True):
 FOOT = dict(pad_t=10.0, flange_t=8.0, col=44.0)
 
 
-def _feet_solids(bd, fr, LG, dz):
-    """축 크로스멤버 T-슬롯 체결 발. spine_saddle 과 동일 패턴(상판 + 양측 플랜지 + 라이저)."""
+def foot_host(y):
+    """발이 물리는 알루미늄 부재. **y=0 부근 발은 축 크로스가 아니라 척추(8080)를 잡는다.**
+
+    [EXO-2 실측 결함] 종전 _feet_solids 는 12개 발 전부를 '크로스(=Y방향 부재)' 로 보고
+    X 측면에 클램프 플랜지를 세웠다. 그런데 중앙 4개(C0/C7 = 축크로스와 척추의 교차점,
+    S1/S6 = 척추 위)는 그 자리에 **8080 척추가 지나간다** -> 플랜지 8개가 100% 척추
+    내부에 잠겨 있었다(19,872 mm3 x 8 = 158,977). 부재를 옮기는 게 아니라 클램프
+    방향을 호스트에 맞추는 것이 옳은 수정이다(척추는 X 방향 부재이므로 Y 측면을 잡는다).
+    """
+    return "spine" if abs(float(y)) < F.SPINE_HALF_W + FOOT["col"] / 2.0 else "cross"
+
+
+def foot_style(x, y):
+    """발 체결 방식. 프로파일 **측면** T슬롯을 물 수 있는가로 갈린다.
+
+      cross_side : 축 크로스(Y방향 부재)의 X 측면 2면을 무는 플랜지. (아웃보드 8개)
+      spine_side : 척추(X방향 부재)의 Y 측면 2면을 무는 플랜지. (척추 위 킹포스트 2개)
+      top_slot   : 측면 플랜지 **없음**. 크로스와 척추가 **교차하는 자리**(C0/C7)라
+                   네 측면이 전부 다른 프로파일에 막혀 있다 - 옆에서 물 면이 없다.
+                   여기서는 크로스 **상면 T슬롯**에 T너트 관통볼트로 눌러 잡는다
+                   (해석 모형이 핀 지지 = 힘만 받는 지지라 상면 볼트로 충분하고,
+                    그 사실을 hardpoints 의 R_max_N 과 함께 보고한다).
+    """
+    if foot_host(y) != "spine":
+        return "cross_side"
+    xf, xr = F.cross_x(front=True), F.rear_cross_x()
+    w = F.PROFILES[F.CROSS_PROFILE]["w"]
+    if min(abs(float(x) - xf), abs(float(x) - xr)) <= w / 2.0 + FOOT["col"] / 2.0:
+        return "top_slot"
+    return "spine_side"
+
+
+def foot_pads(frame_local=False):
+    """발 패드 AABB 리스트 [(lo, hi, host)] — 다른 모듈이 '발 자리를 비우는' 근거로 쓴다.
+
+    소비자: frame3d.saddle_tie(중앙 종주판에 C0 발 창 뚫기). 좌표 리터럴 재선언 금지.
+    """
+    fr, ev, sec, log, ok = _cached()
+    dz = -F.AXLE_Z_REF if frame_local else 0.0
+    z_top = F.AXLE_Z_REF + F.Z_TOP
     out = []
-    z_top = F.AXLE_Z_REF + F.Z_TOP                       # 크로스 상면(차량 z=265)
+    for nd in fr.sup:
+        p = fr.P[nd]
+        host = foot_host(p[1])
+        lx, ly = _pad_size(host)
+        out.append(((float(p[0]) - lx / 2, float(p[1]) - ly / 2, z_top + dz),
+                    (float(p[0]) + lx / 2, float(p[1]) + ly / 2,
+                     z_top + FOOT["pad_t"] + dz), host))
+    return out
+
+
+def _pad_size(host):
+    """발 패드 (X, Y) 치수. 호스트 부재 축을 가로지르는 방향으로 플랜지 폭을 준다."""
+    w_cross = F.PROFILES[F.CROSS_PROFILE]["w"]           # 40 (크로스는 Y 방향 부재)
+    if host == "spine":                                  # 척추는 X 방향 부재
+        return FOOT["col"], 2.0 * F.SPINE_HALF_W + 2 * FOOT["flange_t"]
+    return w_cross + 2 * FOOT["flange_t"], FOOT["col"] + 20
+
+
+def _feet_solids(bd, fr, LG, dz):
+    """T-슬롯 체결 발(상판 + 양측 클램프 플랜지 + 라이저). 클램프 방향은 호스트가 정한다."""
+    out = []
+    z_top = F.AXLE_Z_REF + F.Z_TOP                       # 크로스/척추 상면(차량 z=265)
     w_cross = F.PROFILES[F.CROSS_PROFILE]["w"]           # 40 (X 방향)
     for nd in fr.sup:
         p = fr.P[nd]
+        host = foot_host(p[1])
+        style = foot_style(p[0], p[1])
+        lx, ly = _pad_size(host)
         pad = bd.Pos(float(p[0]), float(p[1]), z_top + FOOT["pad_t"] / 2.0) * \
-            bd.Box(w_cross + 2 * FOOT["flange_t"], FOOT["col"] + 20, FOOT["pad_t"])
+            bd.Box(lx, ly, FOOT["pad_t"])
         pad.label = "PLA_exo_foot"
         out.append(bd.Pos(0, 0, dz) * pad)
-        for sd in (+1, -1):                              # 크로스 측면 슬롯 클램프
-            fl = bd.Pos(float(p[0]) + sd * (w_cross / 2.0 + FOOT["flange_t"] / 2.0),
-                        float(p[1]), z_top - 30.0) * \
-                bd.Box(FOOT["flange_t"], FOOT["col"], 60.0)
+        for sd in (+1, -1) if style != "top_slot" else ():   # 프로파일 측면 슬롯 클램프
+            if style == "spine_side":                    # 척추 Y 측면(y=+-40)
+                fl = bd.Pos(float(p[0]),
+                            sd * (F.SPINE_HALF_W + FOOT["flange_t"] / 2.0),
+                            z_top - 30.0) * \
+                    bd.Box(FOOT["col"], FOOT["flange_t"], 60.0)
+            else:                                        # 크로스 X 측면
+                fl = bd.Pos(float(p[0]) + sd * (w_cross / 2.0 + FOOT["flange_t"] / 2.0),
+                            float(p[1]), z_top - 30.0) * \
+                    bd.Box(FOOT["flange_t"], FOOT["col"], 60.0)
             fl.label = "PLA_exo_foot_flange"
             out.append(bd.Pos(0, 0, dz) * fl)
         h = float(p[2]) - LG[nd]["r_hub"] - (z_top + FOOT["pad_t"])
@@ -1436,8 +1569,12 @@ def _print_report(r, fr, ev, LG, types):
     print(f"  하부레일 y={GEO['y_low']:.0f} z={GEO['z_low']:.0f} / "
           f"상부레일 y={GEO['y_up']:.0f} z={GEO['z_up']:.0f} "
           f"(사이드 트러스 외경사 {math.degrees(math.atan2(GEO['y_up']-GEO['y_low'], GEO['z_up']-GEO['z_low'])):.1f}deg)")
-    nk = len(_hoop_st(GEO["n_bay"]))
-    print(f"  발 {len(fr.sup)}개 — 축 크로스 T슬롯 {len(fr.sup)-nk} + 척추 상면 킹포스트 {nk}."
+    st = {}
+    for nd in fr.sup:
+        k = foot_style(fr.P[nd][0], fr.P[nd][1])
+        st[k] = st.get(k, 0) + 1
+    print(f"  발 {len(fr.sup)}개 — " + " + ".join(f"{k} {v}" for k, v in sorted(st.items()))
+          + f" (킹포스트 라이저 {GEO['z_riser']:.0f}mm)."
           f" **핀 지지(회전 자유) 가정** = 브래킷이 모멘트를 못 받는다는 보수측")
     print("-" * 86)
     print(f"  [정역학] 하중케이스 {r['n_case']}개 · 잔차 max|Ku-F| = {r['residual']:.3e} N"

@@ -42,6 +42,9 @@ from ev.powertrain3d import BED_MARGIN, SPLIT_SF
 # [MECH-3] 휠 러그 체결 스펙은 powertrain3d 가 유일 선언(휠을 소유하는 파일).
 # 전륜 너클도 **같은 스펙**을 쓴다 - 여기서 PCD/두께를 다시 적지 않는다.
 from ev.powertrain3d import LUG, lug_flange, lug_xy, LUG_PILOT_WALL, SPOKE_HALF_W
+# [TIRE 인계청산 2026-08-07] 림 보어도 마찬가지다 - 주차 기구가 쓸 수 있는 반경은
+# **휠을 소유한 파일의 형상**이 정한다. 여기서 손계산 리터럴로 다시 적지 않는다.
+from ev.powertrain3d import wheel_radii, RIM_RELIEF_R, RIM_RELIEF_W
 
 
 # ============================ 재료 상수 (문헌 라벨값) ==========================
@@ -286,7 +289,8 @@ PARK = dict(grade=0.20,         # 유지 등판 구배 20%
 
 # ---- [MECH-3] 주차 밴드 액추에이션 기구 (캠 레버 + 케이블 + 리턴 + 래칫) --------
 # 좌표계: 코너 로컬 (x_rel, z_rel) = 휠축을 원점으로 한 차량 X-Z 평면. dz = 휠 평면
-# 기준 축방향 오프셋(바깥 +). 기구는 밴드 바깥 환형(r 84.5 ~ 림 내경 157)에 산다.
+# 기준 축방향 오프셋(바깥 +). 기구는 밴드 바깥 환형(밴드 외경 ~ 림 보어)에 산다 -
+# 두 반경은 전부 hub_layout() 이 유도한다(여기에 숫자를 적지 않는다).
 # 각도 규약: 밴드 틈은 상단 중심(90deg), 끝단은 90 +- wrap 여각/2 = 60deg / 120deg.
 PARK_CAM = dict(
     ear_r=100.0,        # 밴드 끝단 러그(귀)의 핀 반경 [mm] - 밴드 밖으로 세운 탭
@@ -2047,8 +2051,47 @@ def hub_layout(side=1, track_mm=TRACK_REF):
     d["clr_body"] = d["shell"][0] - d["lim_body"]
     d["clr_spoke"] = (-SPOKE_HALF_W) - d["web"][1]
     d["r_band_out"] = P["drum_od"] / 2.0 + 0.5 + P["band_t"]
-    d["r_rim_in"] = 225.0 - 42.0 - 26.0             # 휠 림 내경 반경(powertrain3d 형상)
+    # ---- 림 보어(주차 기구가 사는 환형의 바깥벽) : powertrain3d 형상에서 유도 ----
+    # [결함 청산 2026-08-07] 종전엔 `225 - 42 - 26 = 157` 이라는 **손계산 리터럴**이었다.
+    # 그 식의 42(=구 솔리드 타이어 반경두께)는 V스포크 타이어로 폐기됐고 비드시트가
+    # Ø366 -> Ø300 으로 줄면서 실제 배럴 보어는 R123.75 다. 34mm 어긋난 상수가
+    # '림 내경 - 기구 최대반경 = 13.0mm OK' 라고 보고하는 동안 실제로는 캠 레버가
+    # 림 살을 10,689mm3 파고들고 있었다(휠과 주차기구가 같은 서브어셈블리라
+    # assembly 의 차량레벨 간섭검사에는 잡히지 않는 사각지대였다).
+    # 림 보어는 **단일 반경이 아니다**: 배럴 살(rim_i)에 양단 보어 릴리프(RIM_RELIEF_R,
+    # 축방향 폭 RIM_RELIEF_W)가 파여 있다. 두 반경과 릴리프 창을 모두 노출해서
+    # 소비자가 '어느 dz 대역을 쓰는가'로 판정하게 한다(rim_bore_r).
+    Gr = wheel_radii()
+    d["r_rim_in"] = Gr["rim_i"]                     # 배럴 실보어 반경 (R123.75)
+    d["r_rim_relief"] = RIM_RELIEF_R                # 양단 보어 릴리프 반경 (R146)
+    d["rim_dz"] = (-Gr["w_rim"] / 2.0, Gr["w_rim"] / 2.0)
+    d["relief_dz"] = ((d["rim_dz"][0], d["rim_dz"][0] + RIM_RELIEF_W),
+                      (d["rim_dz"][1] - RIM_RELIEF_W, d["rim_dz"][1]))
+    # 캠 레버(가동부) 축방향 자리 = 앵커판 바깥면 + 간극. _park_brake 가 이 값을 쓴다
+    # (형상과 검사가 같은 수를 보게 하는 유일한 방법 - 리터럴 재선언 금지).
+    d0 = d["lim_body"] + PARK_CAM["plate_t"] + PARK_CAM["lever_gap"]
+    d["cam"] = (d0, d0 + PARK_CAM["t_lever"])
     return d
+
+
+def rim_bore_r(dz0, dz1, H=None):
+    """[dz0, dz1] 을 점유하는 부품이 쓸 수 있는 **림 보어 반경 상한** [mm].
+
+    림 축방향 범위 밖이면 제약 없음(inf). 릴리프 창 안에만 있으면 릴리프 반경,
+    배럴 살 대역을 조금이라도 지나면 배럴 보어 반경이 지배한다.
+    반환 (r_limit, 근거문자열).
+    """
+    H = hub_layout() if H is None else H
+    a, b = sorted((float(dz0), float(dz1)))
+    lo, hi = H["rim_dz"]
+    if b <= lo or a >= hi:
+        return float("inf"), "림 축방향 범위 밖 (제약 없음)"
+    a, b = max(a, lo), min(b, hi)                   # 림과 겹치는 구간만
+    for r0, r1 in H["relief_dz"]:
+        if a >= r0 - 1e-9 and b <= r1 + 1e-9:
+            return H["r_rim_relief"], "보어 릴리프 창 R%.1f (dz %.1f..%.1f)" % (
+                H["r_rim_relief"], r0, r1)
+    return H["r_rim_in"], "배럴 살 보어 R%.2f (릴리프 창 밖 대역 포함)" % H["r_rim_in"]
 
 
 def _wedge_xy(a0, a1, r, h):
@@ -2160,7 +2203,8 @@ def park_mech(m_total_kg=DESIGN_MASS_KG, wheel_r_mm=225.0, n_wheel=2, n_corner=2
                 F_ret=F_ret, M_ret=M_ret, ret_od=ret_od,
                 ret_frac=M_ret / (T1 * G["a_band"]),
                 geom=G, band_w=HL["band_w"], band_t=PARK["band_t"],
-                r_band_out=HL["r_band_out"], r_rim_in=HL["r_rim_in"])
+                r_band_out=HL["r_band_out"], r_rim_in=HL["r_rim_in"],
+                r_rim_relief=HL["r_rim_relief"])
 
 
 def park_sizing(m_total_kg=DESIGN_MASS_KG, wheel_r_mm=225.0, n_wheel=2):
@@ -2285,8 +2329,7 @@ def _park_brake(x, y_c, z, side, track_mm=TRACK_REF):
     out.append(place(anc))
 
     # --- 캠 레버(가동부) + 풀링크(압축 스트럿) ---
-    d0 = H["lim_body"] + C["plate_t"] + C["lever_gap"]
-    zc, h = at(d0, d0 + C["t_lever"])
+    zc, h = at(*H["cam"])                    # 축방향 자리는 hub_layout 이 유일 선언
     lev = bd.Pos(0, 0, zc) * (_bar2d(G["pin"], G["piv"], w_lv, h)
                               + _bar2d(G["piv"], G["cab"], w_lv, h))
     for p in (G["pin"], G["piv"], G["cab"]):
@@ -2807,17 +2850,30 @@ def mech3_report():
         print("    %-40s 여유 %6.1f mm %s" % (nm, v, "OK" if ok else "[!]"))
         if not ok:
             fails.append("허브 축방향 여유 %s = %.1f mm" % (nm, v))
-    print("    반경 창: 밴드 외경 %.1f  <  기구 %.1f~%.1f  <  림 내경 %.0f"
-          % (H["r_band_out"], G["r_piv"] - M["w_lever"] / 2,
-             G["r_cab"] + M["w_lever"] / 2, H["r_rim_in"]))
-    for nm, v in (("기구 최소반경 - 밴드 외경",
-                   G["r_piv"] - M["w_lever"] / 2 - H["r_band_out"]),
-                  ("림 내경 - 기구 최대반경",
-                   H["r_rim_in"] - (G["r_cab"] + M["w_lever"] / 2))):
+    # ---- 반경 창: 기구는 '밴드 외경'과 '림 보어' 사이 환형에 산다 -----------------
+    # [결함 청산 2026-08-07] 바깥벽을 단일 상수 157 로 보던 검사를 **실형상 기준**으로
+    # 바꾼다. 림 보어는 배럴 살에 양단 보어 릴리프가 파인 **계단형**이고, 캠 레버는 그
+    # 릴리프 창 안에서만 림 축방향 범위로 들어간다. 어느 반경이 적용되는지는
+    # rim_bore_r(부품 dz 구간) 이 판정한다 - 여기서 다시 고르지 않는다(창을 벗어나면
+    # 배럴 보어가 반환돼 아래 2mm 판정이 그대로 실패한다).
+    r_mech_max = G["r_cab"] + M["w_lever"] / 2
+    r_mech_min = G["r_piv"] - M["w_lever"] / 2
+    r_lim, why = rim_bore_r(*H["cam"], H=H)
+    print("    반경 창: 밴드 외경 %.1f  <  기구 %.1f~%.1f  <  림 보어 %.2f (배럴) / "
+          "%.1f (릴리프)" % (H["r_band_out"], r_mech_min, r_mech_max,
+                           H["r_rim_in"], H["r_rim_relief"]))
+    print("      캠 레버 dz %.1f..%.1f · 림 dz %.1f..%.1f -> 적용 상한 R%.1f  (%s)"
+          % (H["cam"][0], H["cam"][1], H["rim_dz"][0], H["rim_dz"][1], r_lim, why))
+    for nm, v in (("기구 최소반경 - 밴드 외경", r_mech_min - H["r_band_out"]),
+                  ("적용 림 보어 - 기구 최대반경", r_lim - r_mech_max)):
         ok = v >= 2.0
         print("      %-34s %6.1f mm %s" % (nm, v, "OK" if ok else "[!]"))
         if not ok:
             fails.append("주차기구 반경 여유 %s = %.1f mm" % (nm, v))
+    # 릴리프가 없었다면 얼마나 파고들었는지 = 이 상수가 은폐하고 있던 양(정직 출력).
+    print("      [정직] 릴리프가 없으면 배럴 보어 R%.2f 를 기구가 %.1fmm 파고든다 "
+          "(구 상수 157 은 이것을 '여유 %.1fmm' 로 보고했다)"
+          % (H["r_rim_in"], r_mech_max - H["r_rim_in"], 157.0 - r_mech_max))
 
     print("-" * 78)
     print("  [MECH-3] 주차 밴드 액추에이션 체인 (케이블 -> 캠 -> 밴드 -> 드럼 토크)")
@@ -2840,8 +2896,8 @@ def mech3_report():
           % (C["stroke_clear"], M["d_end"]))
     print("                -> 캠 회전 %.2fdeg -> 케이블 행정 %.2f mm (코너당)"
           % (M["rot_deg"], M["s_cable"]))
-    print("  [정직] 패키징(밴드 외경 %.1f <-> 림 내경 %.0f)이 레버비를 %.2f 로 묶는다."
-          % (H["r_band_out"], H["r_rim_in"], M["lever_ratio"]))
+    print("  [정직] 패키징(밴드 외경 %.1f <-> 림 보어 릴리프 %.0f)이 레버비를 %.2f 로 "
+          "묶는다." % (H["r_band_out"], H["r_rim_relief"], M["lever_ratio"]))
     print("         부족한 배력은 콕핏 페달/레버비가 담당한다(cockpit3d 가 이 F_lever")
     print("         를 그대로 받아 페달비를 푼다 - 값을 다시 유도하지 않는다).")
     print("         캠 행정이 %.1fdeg 뿐이라 **유지 래칫을 코너에 둘 수 없다**"

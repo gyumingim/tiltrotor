@@ -62,7 +62,7 @@ DENSITY = {"PLA": 1.24, "TPU": 1.21}          # g/cc (문헌 표준 필라멘트
 #     얇은 셸을 솔리드 블록으로 그려 놨다). 여기서 새 계수를 만들면 vehicle.py 의
 #     질량예산과 다른 차를 보게 된다(결함 B6 의 재발) -> **vehicle.py 상수를 import**.
 PANEL_F = V.INFILL_PANEL      # 0.15 — 외피 패널(솔리드 대역 -> 얇은 셸). vehicle.py 소유
-TIRE_F = V.INFILL_TIRE        # 0.35 — 허니컴 프린트 타이어. vehicle.py 소유
+TIRE_F = V.INFILL_TIRE        # 1.00 — V스포크 에어리스(형상으로 비움). vehicle.py 소유
 TPU_SOLID_F = V.SOLID_METAL   # 1.00 — TPU 부츠/스프링블록은 실물 솔리드. vehicle.py 소유
 
 TIERS = OrderedDict([
@@ -71,7 +71,8 @@ TIERS = OrderedDict([
     ("STRUCT",    (0.55, "벽4(1.6mm) + 채움 40% 그리드 (하우징/브래킷/마운트)")),
     ("PANEL",     (PANEL_F, "얇은 셸 (3D 솔리드는 대역) — 계수 출처 vehicle.INFILL_PANEL")),
     ("TPU_SOLID", (TPU_SOLID_F, "TPU 95A 중실 (부츠/스프링블록) — vehicle.SOLID_METAL")),
-    ("TIRE",      (TIRE_F, "TPU 95A 허니컴 트레드 — vehicle.INFILL_TIRE, 20mm/s")),
+    ("TIRE",      (TIRE_F, "TPU 95A V스포크 에어리스 — 보이드가 형상에 있어 채움 "
+                           "100%, vehicle.INFILL_TIRE, 20mm/s")),
 ])
 
 # ===================== 라벨 분류 =====================
@@ -301,9 +302,16 @@ def collect(des, log):
 
     # ---------- 4) 바디셸 ----------
     def _body():
+        # [EXO-2] 차에 실리는 패널만 수출한다 - 삭제 패널(실/대시/리어)의 타일을
+        # 프린트 플랜에 남기면 '만들 필요 없는 부품'을 발주하게 된다. 탑재 여부의
+        # 단일 진실원천은 assembly.EXO_PANEL_KEEP 이다(여기서 재선언 금지).
         from ev.bodyshell3d import build_body
-        return build_body()
-    _source(inv, log, pending, "bodyshell3d.build_body", "바디 패널", _body)
+        from ev.assembly import panel_diet
+        from ev.frame3d import EXO_DEFAULT
+        b = build_body()
+        return panel_diet(b) if EXO_DEFAULT else b
+    _source(inv, log, pending, "bodyshell3d.build_body(EXO 스위치 연동)",
+            "바디 패널", _body)
 
     # ---------- 5) 전장/조향 (subsystems3d -> suspension3d 의존, 격리 필요) ----------
     def _subs():

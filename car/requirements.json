@@ -1315,6 +1315,103 @@
       ],
       "status": "verified",
       "notes": "**충돌안전은 별개다.** Euro NCAP 은 2014/2016 사륜 경차 충돌시험에서 시험 차량 전부가 심각한 안전 문제를 보였다고 보고했다 - 이 차급은 승용차 수준의 충돌보호를 제공하지 않으며 본 설계도 마찬가지다. 전폭 1.5 m 는 상한과 정확히 같아 마진이 0 이므로 바디 외장 변경 시 재확인이 필요하다. 실제 등록은 자기인증 절차가 필요하며 본 프로젝트 스코프 밖이다."
+    },
+    {
+      "id": "req~trellis-mass~1",
+      "category": "Physical",
+      "statement": "익소카 노출 트러스의 승하차 설계하중 등급은 트러스 질량과 함께 사용자가 결정해야 shall.",
+      "rationale": "EXO-1 이 채택한 연직 1.5 kN 등급은 PLA 트러스에 매우 비싸다. 등급을 낮추면 질량이 선형에 가깝게 떨어지지만(1500N 55.3 / 1200N 46.7 / 1000N 40.6 / 700N 32.1 kg, 해석 상한 기준) 그것은 안전 여유를 파는 거래이므로 설계자가 임의로 정할 사안이 아니다. req~design-mass~1(150 kg) 과 정면으로 충돌한다.",
+      "source": "owner(AUTONOMOUS_QUEUE EXO-1 완료 결정카드 2026-08-02)",
+      "parent": "req~design-mass~1",
+      "verify_method": "analysis",
+      "success_criteria": "등급별 트러스 질량표가 산출되고, 채택 등급과 그때의 순증 질량(트러스 - 삭제 패널)이 차량 질량표에 반영된다.",
+      "evidence": [
+        {
+          "kind": "report",
+          "ref": "car/src/ev/trellis3d.py::trellis_report"
+        },
+        {
+          "kind": "report",
+          "ref": "car/src/ev/trellis3d.py::load_sensitivity"
+        },
+        {
+          "kind": "report",
+          "ref": "car/src/ev/vehicle.py::exo_mass_card"
+        },
+        {
+          "kind": "doc",
+          "ref": "car/AUTONOMOUS_QUEUE.md"
+        }
+      ],
+      "checks": [
+        "report:vehicle"
+      ],
+      "result_probe": {
+        "check": "report:vehicle",
+        "regex": "\\[EXO 결정카드\\].*순증"
+      },
+      "status": "open",
+      "notes": "**사용자 결정 대기.** 현재 등급 1500N 기준 CAD 실측 트러스 42.2 kg, 익소카 전환으로 삭제되는 패널(실 4.86 + 대시 1.65 + 리어 8.90) 15.4 kg -> 순증 약 +26.8 kg. 150 kg 목표와의 갭은 vehicle.py 가 매 실행 실측으로 출력한다(여기에 고정 숫자를 적으면 그 자체가 스테일 원본이 된다). 등급 완화가 사실상 유일한 감량 레버이며, 등급 결정은 EXO-2b 재설계(req~exo-package~1)의 입력이기도 하다."
+    },
+    {
+      "id": "req~exo-package~1",
+      "category": "Interface",
+      "statement": "익소카 노출 트러스는 승객 셀·서스펜션·조향·파워트레인 점유공간을 침범하지 않아야 shall 하고, 도어가 없으므로 승하차 개구를 확보해야 shall.",
+      "rationale": "EXO-1 의 이격 검사 대상은 축크로스/척추/배터리/새들/휠 5종뿐이었다. 시트·서스펜션·랙·칼럼·모터는 검사되지 않았고, 트러스를 차량에 얹은 EXO-2 에서 전부 드러났다. 2차 구조물이라도 점유공간을 침범하면 차가 성립하지 않는다.",
+      "source": "derived(EXO-2 통합 실측 2026-08-03)",
+      "parent": null,
+      "verify_method": "inspection",
+      "success_criteria": "build_vehicle(exo=True) 의 차량 레벨 cross-subassembly 간섭 = 0 mm3, 그리고 사이드 트러스 승하차 베이의 내접 통과경 >= 300 mm.",
+      "evidence": [
+        {
+          "kind": "report",
+          "ref": "car/src/ev/assembly.py::exo_conflict_report"
+        },
+        {
+          "kind": "report",
+          "ref": "car/src/ev/assembly.py::ingress_report"
+        },
+        {
+          "kind": "code",
+          "ref": "car/src/ev/frame3d.py::EXO_DEFAULT"
+        }
+      ],
+      "checks": [
+        "suite:test_geom3d"
+      ],
+      "result_probe": null,
+      "status": "open",
+      "notes": "**미충족 - 탑재 보류(frame3d.EXO_DEFAULT=False).** 실측 간섭 3,216,744 mm3 / 88 쌍. 근본원인: C1 시트 패키징 2,806,751 (40쌍, 하부 평면 z=330 y=470 이 시트 y 125~597 안) / C2 전륜 서스펜션 329,274 / C4 파워트레인 55,953 (모터) / C3 조향계 21,088 / C6 페달박스 3,677. 패널 관통은 carve_body 도구에 트러스를 넣어 해소했다(설계 충돌 아님). 승하차 개구는 베이 삼각형 최대 내접 통과경 67 mm(최소 43) - 사람이 통과할 수 없다. 해결책은 발 브래킷 수정이 아니라 비례 재설계다: (1) 하부 평면을 시트 바깥(y>=630)으로, (2) 사이드포드 폭 재배분(현 y_pod=150 은 트랙 반폭 625 안에서 재조정 필요), (3) 승하차 베이 1개는 X-브레이스를 단일 대각으로 낮춰 개구 확보, (4) 전축 스테이션 x=900 은 타워 발·페달박스·랙 브래킷이 이미 3중 점유 - 발 위치 재선정. EXO-2b 로 배정. [2026-08-07 타이어 폭 65 반영 재측정 — exo=True 재빌드 실측] 총 간섭 **3,216,719 mm3 / 87 쌍**(종전 3,216,744 / 88 에서 1 쌍 25 mm3 감소). 즉 타이어 교체로는 안 풀린다. 트러스-휠 이격은 폭 축소로 개선됐다: 전륜 **6.3 -> 41.6 mm**, 후륜 53.1 -> 85.6 mm (최근접 부재는 둘 다 사이드포드 pod, trellis3d.clearance_report 위반 0). 그러나 C1 시트 패키징(2,806,751 mm3)과 승하차 개구(내접 통과경 67 mm)는 타이어와 무관한 **비례 문제**라 그대로다. 추가 실측: 트러스를 켜면 조향 록각 상한이 21 deg -> **7 deg** 로 내려간다(7 deg 경계 최근접 = 사이드포드 pod, 락 44 deg 에서는 전방 러그 lug_n0/lug_n34 가 -36.1 mm 로 전륜 포락을 관통) - EXO-2b 의 노즈 절점 재배치 제약으로 등재한다."
+    },
+    {
+      "id": "req~steer-sweep~1",
+      "category": "Safety",
+      "statement": "전륜은 조향 락투락 전 구간에서 고정 구조물과 15 mm 이상 이격되어야 shall.",
+      "rationale": "차량 레벨 간섭검사는 중립 자세 하나만 본다. 전륜은 킹핀축 둘레로 돌고 스크럽 반경이 80 mm(킹핀 y=545 vs 휠 중심 y=625)라 록 근처에서 타이어 뒤안쪽 모서리가 크게 안쪽으로 휘둘린다. 이 회전 포락은 지금까지 한 번도 검사된 적이 없다.",
+      "source": "derived(EXO-2 조향 포락 실측 2026-08-03; 타이어 폭 65 반영 재측정 2026-08-07)",
+      "parent": null,
+      "verify_method": "analysis",
+      "success_criteria": "랙 ±rack_travel(65 mm) 전 구간에서 전륜 회전 포락 vs 전 고정부 최소이격 >= 15 mm.",
+      "evidence": [
+        {
+          "kind": "report",
+          "ref": "car/src/ev/assembly.py::front_steer_sweep_report"
+        },
+        {
+          "kind": "code",
+          "ref": "car/src/ev/suspension3d.py::STEER_GEOM"
+        },
+        {
+          "kind": "code",
+          "ref": "car/src/ev/steering_kin.py::solve_wheel"
+        }
+      ],
+      "checks": [
+        "suite:test_geom3d"
+      ],
+      "result_probe": null,
+      "status": "open",
+      "notes": "**미충족 - 트러스와 무관한 선행 결함.** [2026-08-07 재측정: 타이어 실형상 교체 반영] 랙 스토퍼 ±65 는 안쪽 바퀴 44.0 deg 를 만드는데, 그 자세에서 타이어가 전축 크로스(AL4080, y<=500, x 880~920, z 185~265)와 이격 0.0 mm 다. 기하가 요구 15 mm 를 유지하는 록각 상한은 **21 deg** - 종전 기록 9 deg 에서 완화됐고 원인은 설계 변경이 아니라 **타이어 폭 150 -> 65**(TPU 에어리스 V스포크) 다: 회전 포락의 축방향 반폭이 75 -> 32.5 로 줄어 크로스 Y 반폭 500 과의 간섭 개시각이 늦춰졌다. 같은 이유로 중립 자세 최소이격도 92.5 mm 다. 21 deg 경계에서 최근접인 것은 **front_axle/PLA_tower_ytie**(쇼크타워 Y타이) 이고, 44 deg 자세에서 0.0 mm 가 되는 것은 전축 크로스 AL4080 이다 - 고칠 대상이 둘이라는 뜻이다. **여전히 미충족**(44.0 > 21) - 스토퍼가 허용하는 조향각을 물리적으로 다 쓸 수 없다. 정직한 대가 수치: 록각을 21 deg 로 묶으면 회전반경이 4.20 m -> **7.02 m**(전륜 외측 기준, steering_kin 실해) 로 커진다 - 이격과 회전반경의 교환이므로 설계자 임의 결정 사안이 아니다. 익소카 트러스를 켜면 상한이 **7 deg** 로 더 내려간다(7 deg 경계 최근접 = 사이드포드 pod, 44 deg 자세에서는 전방 러그 lug_n0/lug_n34 가 -36.1 mm 로 관통) -> req~exo-package~1 재설계의 입력. 선택지: (a) 랙 스토퍼를 기하 한계까지 줄이고 회전반경 재산출(vehicle.steering 의 4.2 m 명시값 재검), (b) 스크럽 반경 축소(킹핀 y 를 휠 중심 쪽으로) + 크로스 Y 반폭 축소, (c) 트랙 확대. (a) 는 성능 스펙 하향이라 사용자 결정 대기."
     }
   ]
 }

@@ -79,6 +79,24 @@ CROSS_PROFILE = "4080"                  # 축 크로스멤버 프로파일
 CROSS_HALF_Y = 500.0
 CROSS_LOAD_Y = 460.0     # 아웃보드 타워 발 Y (= suspension3d.tower_nodes foot_y[0])
 
+# ---- [EXO-2 2026-08-03] 익소카 노출 트러스 탑재 스위치 -------------------------
+# EXO-1 은 exo=False(옵트인)로 착지했고, EXO-2 의 임무는 이것을 True 로 올리는 것이었다.
+# **올리지 못했다. 이유를 수치로 남긴다**(assembly.exo_conflict_report 실측):
+#   차량 레벨 간섭 3,216,744 mm3 / 88쌍. 근본원인 5종 중 지배항이 구조적이다.
+#   [재측정 2026-08-07, 타이어 폭 150->65 반영] **3,216,719 mm3 / 87쌍** — 사실상 불변이다.
+#   타이어를 좁히면 트러스-휠 이격은 크게 좋아지지만(전륜 6.3 -> 41.6mm) 지배항인 C1
+#   시트 관통은 타이어와 아무 상관이 없다. 즉 이 블로커는 부품 교체로 풀리지 않는다.
+#   C1 시트 패키징 2,806,751 mm3 (40쌍) — 사이드 트러스 하부 평면(z=330, y=470)이
+#      승객 셀 안이다. 시트 실측 폭 y 125~597 vs 하부현재 y 440~500 -> 관통.
+#      z 로 피할 자리가 없다(쿠션 230~330 / 볼스터 220~370 / 등받이 330~780).
+#   + assembly.ingress_report: 사이드 트러스 베이 최대 내접 통과경 **67 mm**
+#      (최소 43). 도어가 없는 차에서 이 개구로는 사람이 들어갈 수 없다.
+# => EXO-1 트러스는 '차 옆에 붙는 2차 구조'가 아니라 '차 안을 지나는' 형상이다.
+#    해결은 발 브래킷 수정이 아니라 **비례 재설계**(하부 평면을 시트 바깥 y>=630 으로,
+#    베이당 X-브레이스 -> 승하차 베이 1개는 대각 1개로)이며 EXO-2b 로 넘긴다.
+#    exo=True 로 켜서 인벤토리를 재현할 수 있다(assembly.py --exo-conflict).
+EXO_DEFAULT = False
+
 # ---- 타워 반력: 하드코딩 폐기(2026-07-31 W2-INT) ------------------------------
 # 종전엔 TOWER_FOOT_FX = ((460,-1500),(250,+5385)) / F_brace=5838 이 상수로 박혀
 # 있었다. 이 값들은 **설계질량 337kg 시절** 산출이고, 헌법 결정2(150kg)로 서스펜션이
@@ -474,8 +492,35 @@ def saddle_tie(wheelbase_m=2.1, axle_clear=150.0, x_axle=1050.0, axle_z=AXLE_Z_R
             bd.Box(t["key_w"], abs(y1 - y0), t["key_d"])
     for cut in rack_clearance_boxes(x_axle=x_axle, axle_z=axle_z):   # 랙 마운트 회피
         solid = solid - cut
+    for cut in exo_foot_clearance_boxes():                           # 트러스 발 회피
+        solid = solid - cut
     solid.label = "PLA_saddle_tie"
     return [solid]
+
+
+def exo_foot_clearance_boxes(pad=2.0):
+    """익소카 트러스 발이 앉는 자리를 종주판에서 비운다(발 좌표는 trellis3d 유도).
+
+    [EXO-2 실측] 새들타이 종주판(x .. 크로스 전면 920, y +-115, 로컬 z 40~50)과
+    C0 발 패드(x 878~922, y +-48, z 40~50)가 같은 층에서 15,360 mm3 겹쳤다. 발을
+    옮기거나 타이를 짧게 자르면 각각의 기능(트러스 지지 / 새들 X 정지)을 잃으므로,
+    **종주판 중앙에 발 창을 뚫는다** — 전단키(x=x_slot, |y| 15~113)는 창 밖이라
+    X 정지 기능은 그대로 남는다. 좌표 리터럴 없음: 발 AABB 실측에서 유도한다.
+    exo 를 끈 빌드에서도 창은 뚫린다(형상 단일성) — 부피 손실은 리포트에 나온다.
+    """
+    try:
+        from ev.trellis3d import foot_pads
+    except Exception:                                     # pragma: no cover
+        return []
+    out = []
+    for lo, hi, host in foot_pads(frame_local=True):
+        if abs(lo[1] + hi[1]) / 2.0 > SPINE_HALF_W:       # 중앙(척추 위) 발만
+            continue
+        # z 는 아래로 넓히지 않는다 — 전단키(z < Z_TOP)를 깎으면 X 정지 기능이 준다.
+        z0, z1 = lo[2], hi[2] + pad
+        out.append(bd.Pos((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (z0 + z1) / 2) *
+                   bd.Box(hi[0] - lo[0] + 2 * pad, hi[1] - lo[1] + 2 * pad, z1 - z0))
+    return out
 
 
 def seat_beam_pieces(xb, beam_z, split=True):
@@ -617,14 +662,17 @@ def seat_mounts(split=True):
     return parts
 
 
-def build_frame(length_m=3.0, width_m=1.5, mounts=True, exo=False, **kw):
+def build_frame(length_m=3.0, width_m=1.5, mounts=True, exo=EXO_DEFAULT, **kw):
     """알루미늄 백본 섀시. exo=True 면 익소카 PLA 노출 트러스(2차 구조물)를 얹는다.
 
     [EXO-1, 2026-08-01] 트러스는 **백본을 대체하지 않는다** — 척추/축크로스는 그대로
     주 하중경로이고, 트러스는 축 크로스와 척추 상면 T-슬롯에 발로 체결되는 2차
     구조물이다. 형상·사이징·검증은 전부 trellis3d 소유(여기서 재선언 금지).
-    기본값 False: EXO-2(어셈블리 통합·간섭 0)가 끝나기 전에는 차량 빌드에 들어가지
-    않는다 — 지금 켜면 아직 검증 안 된 간섭이 차량 레벨 게이트를 오염시킨다."""
+    [EXO-2, 2026-08-03] 기본값은 **EXO_DEFAULT(=False)** 다. 올리려 했으나 올리지
+    못했고 이유는 위 EXO_DEFAULT 주석에 수치로 있다(시트 패키징·승하차 개구).
+    발 12개 마운트 정합(foot_style/z_riser/발 창)은 여기까지 끝나 있으므로,
+    EXO-2b 가 비례를 고치면 이 스위치 하나만 True 로 올리면 된다 — 패널 다이어트·
+    콕핏 대시 앵커·parts_export 수출목록이 전부 이 상수를 따라간다(반쪽 상태 금지)."""
     parts = []
     for p1, p2, prof in _segments(length_m):
         bar = beam(p1, p2, prof)
