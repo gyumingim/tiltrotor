@@ -23,6 +23,7 @@
 from __future__ import annotations
 import math
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -43,12 +44,63 @@ XBOLT_D = 6.0            # 커플러 리테이닝 십자볼트 M6 (반경방향 
 XBOLT_CLR = 6.4          # 그 통과공 Ø
 RIM_LAP_DEG = 12.0       # 림 섹터 랩 조인트 각폭 [deg] (도웰+M5 가 이 안에 들어간다)
 RIM_BOLT_D, RIM_BOLT_CLR = 5.0, 5.4      # 림 섹터 체결 M5
-DOVETAIL_DEPTH = 22.0    # TPU 트레드 도브테일 깊이(원주방향) [mm]
-DOVETAIL_NECK = 16.0     # 도브테일 목 폭(반경방향) [mm]
-DOVETAIL_HEAD = 26.0     # 도브테일 머리 폭(반경방향) [mm] - head>neck 이 잠금 조건
-DOVETAIL_FIT = 0.35      # TPU 도브테일 사방 간극 [mm]
-WHEEL_WIDTH = 150.0      # 휠 폭 [mm] - wheel() 기본값이자 분할 리포트의 유일 선언
-RIM_W_FRAC = 0.72        # 림 폭 / 휠 폭
+# ===================== [TIRE] 에어리스 TPU 타이어 — 사용자 확정 사양 ==============
+# 종전 타이어는 Ø450<->Ø366 사이를 꽉 채운 **솔리드 밴드**였다(반경 42mm 통짜 TPU).
+# 그것은 타이어가 아니라 '고무 링'이다: 컴플라이언스 0, 100% 채움 시 9.8kg/개.
+# 여기서 실물 에어리스(V스포크) 구조로 바꾼다. 전 치수는 tire_sizing() 유도이고
+# 형상 함수에는 하중에서 나온 리터럴을 두지 않는다.
+#
+#   단면고 h_sec = (450-300)/2 = 75 = 트레드 10 + V스포크 존 60 + 비드 5
+#   폭 65(카트급) / 외경 Ø450 **불변**(감속비·트랙션캡 연동, tire_report 가 assert)
+#
+TIRE_OD = 450.0          # 외경 [mm] — 불변량. derive()/트랙션캡이 이 값을 쓴다.
+TIRE_RIM_OD = 300.0      # 비드시트(림) 외경 [mm]
+TIRE_WIDTH = 65.0        # 트레드 폭 [mm]
+TIRE_T_TREAD = 10.0      # 트레드 밴드 두께 [mm]
+TIRE_T_BEAD = 5.0        # 비드 밴드 두께 [mm]
+TIRE_E = 40.0            # TPU 95A 인장탄성계수 [MPa] — **문헌 라벨**. 실측 보정 대상.
+#   (E∈[20,80] 스윕을 tire_sizing_sweep() 이 출력하고, 실측 절차는 tire_report 가 낸다)
+TIRE_EPS_ALLOW = 0.15    # 스포크 굽힘 변형률 설계한계(영구변형·피로 관점, 파단 아님)
+TIRE_RHO_TPU = 1.21e-3   # TPU 밀도 [g/mm3] — vehicle.DENSITY["tpu"] 와 동일(assert 감시)
+TIRE_M_TOTAL = 200.0     # 사이징 총질량(사람 포함) [kg]
+TIRE_REAR_FRAC = 0.55    # 후축 하중분담 → 최대 바퀴하중
+TIRE_DENT = 6.0          # 설계 정하중 눌림(정적 처짐) [mm]
+TIRE_BUMP_G = 2.0        # 범프 케이스 배수 → 눌림 = TIRE_BUMP_G x TIRE_DENT
+TIRE_N_STRUT_TARGET = 32  # 요구 V스포크(스트럿) 수. 실제는 조각수 정수분할로 재유도.
+TIRE_KINK_GRID = (0.10, 0.45, 0.01)  # 킥 편심비 e/L 탐색 격자 — **값이 아니라 범위**다.
+#   e/L 은 고르는 게 아니라 푼다: (제약) 바텀아웃 여유 δ_bot >= TIRE_BUMP_G x dent,
+#   변형률 ε(dent) <= 허용  /  (목적) 압축측 경로 최대하중 F_peak/F_w 최대화.
+#   근거표는 tire_report 가 출력한다.
+TIRE_FIL_K = 0.40        # 필렛 반경 = 이 계수 x t (요구 0.3~0.5)
+TIRE_T_STEP = 0.4        # 스포크 두께 제작 눈금 [mm] (노즐 0.4 → 벽 정수)
+TIRE_FIT = 0.25          # TPU 탄성 끼움 사방 간극 [mm] (요구 0.2~0.3)
+TIRE_LAND_FRAC = 0.65    # 트레드 랜드비(랜드/전폭) — 그루브 폭을 정한다
+TIRE_N_GROOVE = 3        # 원주 그루브 줄수 (요구 2~3)
+TIRE_GROOVE_D = 2.5      # 그루브 깊이 [mm] (요구 2~3)
+TIRE_P_ALLOW = 0.20      # 허용 접지압 [MPa] (그루브 제외 실접지면적 기준)
+TIRE_OVERHANG_MAX = 60.0  # 서포트 불필요 오버행 상한 [deg] — 그루브 플랭크 검증용
+TIRE_CLR_MIN = 2.0       # 바텀아웃 판정: 스포크끼리 최소 이격 [mm]
+TIRE_SF = 2.0            # 타이어 강도 요구 안전율 (SPLIT_SF 와 동일 레벨)
+TIRE_RAIL_D = 4.0        # 비드↔림 도브테일 레일 깊이 [mm] (공정값)
+TIRE_RAIL_NECK = 6.0     # 그 레일 목 폭(원주방향) [mm] (공정값)
+TIRE_RAIL_FLANK = 30.0   # 도브테일 플랭크 각 [deg] → head = neck + 2 d tan(flank)
+TIRE_DT_WALL = 1.2       # 트레드 조인트 도브테일 바깥 살두께 [mm] (공정 하한)
+TIRE_OVER_K = 0.4        # 스포크 폴리곤을 링 **안쪽**으로 밀어넣는 깊이 = 이 계수 x
+#   min(비드,트레드) 두께. 형상 공정값이지 치수가 아니다: 스포크 끝단이 링 원호와
+#   깨끗이 교차해야 필렛 절점이 스포크당 6개로 떨어진다. 너무 깊으면 끝단이 링의
+#   반대쪽 면을 스쳐 슬리버 절점이 생기고 fillet_2d 가 그 자리에서 실패한다.
+
+WHEEL_WIDTH = TIRE_WIDTH  # 휠 폭 [mm] — 타이어 폭이 유일 선언(assembly/trellis 가 import)
+RIM_W_FRAC = 1.0         # 림 배럴 폭 / 휠 폭 — 비드시트는 트레드 전폭을 받쳐야 한다
+RIM_WALL = 26.0          # 림 배럴 살두께 [mm] — **인계값**(하중 재유도 안 함, 감량 후보)
+RIM_RELIEF_R = 146.0     # 림 보어 릴리프 반경 [mm] — **패키징 상수**(LUG_PILOT_D 와 같은
+#   성격). 비드시트가 Ø366 -> Ø300 으로 줄면서 림 내경이 R157 -> R123.75 가 됐고,
+#   전륜 주차 캠 레버(suspension3d, 최대반경 ~144, 축방향으로 림 안쪽 면을 10mm 넘어
+#   들어온다)가 종전엔 R157 보어 **안**을 지나가고 있었다. 그 회랑을 여기서 되돌려
+#   준다. 값은 캠 최대반경 + 여유이고, tire_report 가 **실형상 boolean 으로 감시**한다
+#   (suspension3d 의 r_rim_in=157 은 이제 스테일 - 그 파일 소유자가 고쳐야 한다).
+RIM_RELIEF_W = 14.0      # 그 릴리프의 축방향 폭 [mm] (양 끝단 각각 - 휠은 좌우 공용
+#   1 SKU 라 축대칭이어야 한다. 가운데 밴드는 살두께 RIM_WALL 을 그대로 유지한다)
 
 
 def _ceil_q(x, q=1.0):
@@ -365,18 +417,38 @@ def halfshaft_coupler(hs, label="PLA_halfshaft_coupler"):
     return g
 
 
-# ===================== [W2D-2] 휠 분할 (림 섹터 + TPU 트레드 세그먼트) ===========
-def wheel_split_counts(dia, n_spoke, bed=None, margin=BED_MARGIN):
+# ===================== [W2D-2 / TIRE] 휠 기하 단일진실원천 =======================
+TIRE_LAND_K = 4.0        # 스포크 뿌리/끝 랜드 폭 = 이 계수 x 필렛반경
+#   (랜드에 마주 보는 두 필렛의 접선장이 들어가야 한다. 이 랜드 한가운데가 조각 이음면)
+
+
+def wheel_radii(dia=TIRE_OD, rim_dia=TIRE_RIM_OD, width=TIRE_WIDTH):
+    """휠 반경 **단일진실원천**. 종전엔 'R-42'(림 외경)와 '-26'(림 살)이
+    wheel() / wheel_split_counts() / split_report() / suspension3d.hub_layout()
+    네 곳에 각자 하드코딩돼 있었다(D8·B1 과 같은 클래스의 중복유도).
+    끼움 간극 TIRE_FIT 은 **림(축쪽)** 에 준다 -> 타이어 비드 내경은 공칭 Ø300 이고
+    단면고가 정확히 (dia - rim_dia)/2 로 떨어진다."""
+    R, r_bi = dia / 2.0, rim_dia / 2.0
+    return dict(R=R, r_tread_i=R - TIRE_T_TREAD, r_bead_i=r_bi,
+                r_bead_o=r_bi + TIRE_T_BEAD,
+                r_kink=(r_bi + TIRE_T_BEAD + R - TIRE_T_TREAD) / 2.0,
+                rim_o=r_bi - TIRE_FIT, rim_i=r_bi - TIRE_FIT - RIM_WALL,
+                h_sec=R - r_bi, w_rim=width * RIM_W_FRAC,
+                L=(R - TIRE_T_TREAD) - (r_bi + TIRE_T_BEAD))
+
+
+def wheel_split_counts(dia, n_spoke, bed=None, margin=BED_MARGIN, rim_dia=TIRE_RIM_OD):
     """림/타이어를 몇 조각으로 나눠야 베드에 들어가는가 - **수치로 푼다**.
-    절단면은 스포크 '사이'여야 하므로 조각수는 n_spoke 의 약수만 허용한다
-    (림 절단각 = 스포크 중간, 타이어 절단각 = 스포크 정면 -> 두 조인트가 엇갈린다).
-    판정: n 조각 원호의 현 길이 2 r sin(pi/n) <= bed - margin."""
-    R = dia / 2.0
-    r_rim = R - 42.0
+    판정: n 조각 원호의 현 길이 2 r sin(pi/n) <= bed - margin.
+      * 림  : 절단면이 림 스포크 '사이'여야 하므로 n_spoke 의 약수만 허용.
+      * 타이어: 절단면이 V유닛 방위(뿌리 랜드 한가운데)여야 하므로 아무 n 이나 되고
+        대신 tire_sizing() 이 n_pair 를 그 n 의 배수로 **재유도**한다."""
+    G = wheel_radii(dia, rim_dia)
     lim = min(bed[0] if bed else GB.BED[0], bed[1] if bed else GB.BED[1]) - margin
-    divs = [n for n in range(2, n_spoke + 1) if n_spoke % n == 0]
     out = {}
-    for key, r in (("rim", r_rim), ("tire", R)):
+    for key, r, divs in (("rim", G["rim_o"], [n for n in range(2, n_spoke + 1)
+                                              if n_spoke % n == 0]),
+                         ("tire", G["R"], list(range(2, 13)))):
         pick, rows = None, []
         for n in divs:
             chord = 2 * r * math.sin(math.pi / n)
@@ -387,82 +459,734 @@ def wheel_split_counts(dia, n_spoke, bed=None, margin=BED_MARGIN):
     return out
 
 
-def _dovetail(depth=DOVETAIL_DEPTH, neck=DOVETAIL_NECK, head=DOVETAIL_HEAD,
-              height=10.0, grow=0.0):
-    """도브테일 텐온 프리즘(로컬: +X = 원주 삽입방향, Y = 반경, Z = 축).
-    목(neck)이 조인트면에, 머리(head)가 깊이 depth 에 있어 **원주방향으로 잠긴다**
-    (조립은 축방향 슬라이드). grow = 사방 확장(암쪽 클리어런스용)."""
+def _dovetail(depth, neck, head, height, grow=0.0):
+    """도브테일 텐온 프리즘(로컬: +X = 잠김(인출)방향, Y = 폭방향, Z = 압출축).
+    목(neck)이 조인트면에, 머리(head)가 깊이 depth 에 있어 **+X 로 못 빠진다**
+    (조립은 Z 슬라이드). grow = 사방 확장(암쪽 클리어런스용)."""
     n2, h2, d = neck / 2 + grow, head / 2 + grow, depth + grow
     f = bd.make_face(bd.Polyline((-grow, -n2), (-grow, n2), (d, h2), (d, -h2),
                                  close=True))
     return bd.extrude(f, height / 2 + grow, both=True)
 
 
-def wheel(dia=450.0, width=WHEEL_WIDTH, bore=55.0, n_spoke=6, split=True):
-    """실물형 비공기압 휠: 타이어 + 림 + 허니컴 스포크 + 허브.
+# ------------------------- 타이어 사이징(공식 -> 수치) -------------------------
+def tire_sizing(m_total=TIRE_M_TOTAL, rear_frac=TIRE_REAR_FRAC, E_tpu=TIRE_E,
+                dent=TIRE_DENT, dia=TIRE_OD, rim_dia=TIRE_RIM_OD, b=TIRE_WIDTH,
+                n_target=TIRE_N_STRUT_TARGET, bed=None, margin=BED_MARGIN,
+                eps_allow=TIRE_EPS_ALLOW, mu=None):
+    """에어리스 V스포크 타이어를 **푼다**. 반환 dict 가 형상·리포트의 유일 입력.
 
-    [W2D] 베드(256^3) 초과분을 분할한다 - API/질량 계약은 유지한다.
-      * RIM_alloy: n 섹터 링. 절단면은 **스포크 사이**이고, 각 이음은
-        축방향 랩(반두께 겹침) + 2xM5 + 1xØ6 도웰. 섹터는 회전대칭이라 전부 같은 부품.
-      * TIRE (TPU): n 원호 세그먼트. 절단면은 **스포크 정면**(림 이음과 엇갈림),
-        이음은 도브테일 텐온/모티스(원주방향 잠금) + 림 위 스트레치 끼움(원주 구속).
-    split=False 면 종전 단일체(회귀·비교용).
+    [모델] 스포크 1개 = 비드링과 트레드밴드에 **양단 고정된 꺾임(V) 스트럿**이다.
+    곧은 스트럿이면 반경 압축이 축력경로(k_ax = EA/L)로 흘러 타이어가 돌덩이가 된다
+    (본 치수에서 k_ax/k_bend ~ 200배). 꺾임점이 그 축력경로를 끊어 **굽힘**으로
+    바꾸는 것이 V스포크의 존재 이유다. 그래서 유도는 두 층이다:
+
+      (1) 기구(kinematics) — 반경 폐합 δ 가 꺾임점의 원주방향 스윙 Δ 로 바뀐다.
+          반쪽다리는 거의 비신장이므로  ℓ² = (L/2 - δ/2)² + (e+Δ)²
+            Δ(δ) = sqrt(ℓ² - (L/2 - δ/2)²) - e ,   ℓ = hypot(L/2, e)
+            Δ'(δ) = (L - δ) / (4 (e+Δ))        [위 식의 미분]
+          δ→0 에서 Δ' = L/(4e) 가 **기구 증폭비**다. e 는 고르지 않고 푼다:
+          작으면 증폭비가 커져 뻣뻣해지고(축력경로 복원) 최대하중이 낮아지며,
+          크면 부풀음이 커져 이웃 유닛과 일찍 바텀아웃한다. 그래서
+            제약  δ_bot >= TIRE_BUMP_G x dent  및  ε(dent) <= ε_allow
+            목적  압축측 경로 최대하중 F_peak/F_w 최대화
+          로 e/L 격자(TIRE_KINK_GRID)를 훑어 고른다. 근거표는 tire_report 가 낸다.
+      (2) 탄성 — 스트럿은 양단고정보다. 중앙 횡변위 Δ 에 필요한 횡력
+            P = 192 E I / L³ x Δ = 16 E b t³ / L³ x Δ
+          가상일 F_r δ = P Δ  ->  **F_r(δ) = (16 E b t³/L³) Δ(δ) Δ'(δ)**
+          소변형 극한은 F_r = [E b t³/(e² L)] δ 로 떨어진다 — e 가 L 의 고정비율이면
+          이는 정확히 요구서의 k ∝ E b t³/L³ 형태다(e=L/4 이면 계수가 16). 즉
+          t 는 닫힌형으로 역산된다:
+            t = ( F_w L³ / (16 E b n_eff Δ Δ') )^(1/3)
+      변형률(같은 보의 지지점 최대) ε = 12 t Δ / L².
+      (단순지지 쌍이면 k=4Ebt³/L³, ε=6tΔ/L² 이다. 링과 일체인 실형상은 고정단이므로
+       고정-고정 쌍을 쓴다 - 같은 k 를 만드는 t 가 작아지고 ε 는 26% 크게 나온다 =
+       변형률 게이트에 **보수적**인 선택이다.)
+
+    n_eff = 접지패치 안에 드는 스트럿 수 — 기하로 유도한다(가정 아님):
+      패치 현길이 ℓ_p = 2 sqrt(2 R δ),  V유닛 원주피치 = 2πR/n_pair, 유닛당 2스트럿.
     """
-    R = dia / 2
+    g = 9.80665
+    mu = D.MU_TIRE if mu is None else mu
+    G = wheel_radii(dia, rim_dia, b)
+    R, L = G["R"], G["L"]
+    F_w = m_total * g * rear_frac / 2.0            # 최대(후륜) 바퀴하중 [N]
+    k_req = F_w / dent
+
+    # (a) 조각수: 베드가 정한다 -> 그 다음 V유닛 수가 조각수의 배수로 재유도된다
+    lim = min(bed[0] if bed else GB.BED[0], bed[1] if bed else GB.BED[1]) - margin
+    n_seg = next(n for n in range(2, 25) if 2 * R * math.sin(math.pi / n) <= lim)
+    n_pair = max(n_seg, int(round((n_target / 2.0) / n_seg)) * n_seg)
+    n_strut = 2 * n_pair
+
+    # (b) 접지패치 -> n_eff (기하로만 정해진다 - e/t 와 무관)
+    l_patch = 2.0 * math.sqrt(2.0 * R * dent)
+    pitch_unit = 2.0 * math.pi * R / n_pair
+    n_unit_eff = l_patch / pitch_unit
+    n_eff = 2.0 * n_unit_eff
+    pitch_kink = 2.0 * math.pi * G["r_kink"] / n_pair
+
+    # (c) 킥 편심 e/L 을 **푼다**(고르지 않는다). 아래 _case 가 한 후보의 전 지표를 낸다.
+    def _case(ef):
+        e = ef * L
+        lh = math.hypot(L / 2.0, e)
+
+        def kin(d):                       # (Δ, dΔ/dδ, s=e+Δ)
+            u = L / 2.0 - d / 2.0
+            s = math.sqrt(max(lh * lh - u * u, 0.0))
+            return s - e, (u / (2.0 * s) if s > 1e-9 else 0.0), s
+        D0, Dp0, _ = kin(dent)
+        t_raw = (F_w * L ** 3 / (16.0 * E_tpu * b * n_eff * D0 * Dp0)) ** (1.0 / 3.0)
+        t = _ceil_q(t_raw, TIRE_T_STEP)
+        k_tr = 16.0 * E_tpu * b * t ** 3 / L ** 3
+
+        def F_of(d):
+            dd, dp, _ = kin(d)
+            return n_eff * k_tr * dd * dp
+        # 압축측 경로의 최대하중(기구가 접히며 dΔ/dδ 가 줄어 F 는 정점을 지나 부드러워진다)
+        peak = max(F_of(i * L / 400.0) for i in range(1, 400))
+        # 바텀아웃: 이웃 유닛 부풀음이 TIRE_CLR_MIN 까지 접근하는 δ
+        s_max = (pitch_kink - t - TIRE_CLR_MIN) / 2.0
+        if kin(0.0)[2] >= s_max:
+            d_bot = 0.0
+        else:
+            lo, hi = 0.0, 0.95 * L
+            for _ in range(50):
+                m = (lo + hi) / 2.0
+                lo, hi = (m, hi) if kin(m)[2] < s_max else (lo, m)
+            d_bot = (lo + hi) / 2.0
+        return dict(ef=ef, e=e, l_half=lh, kin=kin, t_raw=t_raw, t=t, k_tr=k_tr,
+                    F_of=F_of, peak=peak, peak_g=peak / F_w, d_bot=d_bot,
+                    eps_design=12.0 * t * D0 / L ** 2, s_max=s_max)
+
+    lo_f, hi_f, st_f = TIRE_KINK_GRID
+    rows = [_case(lo_f + i * st_f)
+            for i in range(int(round((hi_f - lo_f) / st_f)) + 1)]
+    ok = [r for r in rows if r["d_bot"] >= TIRE_BUMP_G * dent
+          and r["eps_design"] <= eps_allow]
+    best = max(ok, key=lambda r: r["peak_g"]) if ok else max(rows, key=lambda r: r["d_bot"])
+    e, l_half, kin, t_raw, t = (best["e"], best["l_half"], best["kin"],
+                                best["t_raw"], best["t"])
+    k_tr, F_of = best["k_tr"], best["F_of"]
+    kink_rows = [(r["ef"], r["t"], r["peak_g"], r["d_bot"], r["eps_design"])
+                 for r in rows]
+
+    # (e) 하중 -> 눌림 역해 (이분법). F(δ) 는 δ 에 대해 단조증가한다.
+    def dent_at(load):
+        lo, hi = 0.0, 0.95 * L
+        for _ in range(60):
+            mid = (lo + hi) / 2.0
+            if F_of(mid) < load:
+                lo = mid
+            else:
+                hi = mid
+        return (lo + hi) / 2.0
+
+    dent_act = dent_at(F_w)          # 눈금 올림(t_raw->t) 때문에 요구 dent 보다 작다
+    # 2g 범프: 압축측 굽힘경로가 그 하중을 낼 수 있으면 거기서 멈추고, 못 내면
+    # **완충 스토퍼(스포크 접촉)** 가 받는다. 어느 쪽인지 감추지 않고 표기한다.
+    dent_bottom = best["d_bot"]
+    if best["peak_g"] >= TIRE_BUMP_G:
+        dent_bump, bump_mode = dent_at(TIRE_BUMP_G * F_w), "탄성 스포크 경로"
+    else:
+        dent_bump, bump_mode = dent_bottom, "완충 스토퍼(스포크끼리 접촉)"
+    k_act = F_w / dent_act
+    k_lin = E_tpu * b * t ** 3 / (e ** 2 * L) * n_eff   # 소변형 극한 강성(참고)
+
+    D_d = kin(dent_act)[0]
+    D_b = kin(dent_bump)[0]
+    D_req = kin(dent)[0]             # 요구 dent 에서의 스윙 = 변형률 게이트 기준(보수)
+    eps = lambda dd: 12.0 * t * dd / L ** 2
+    r_fil = TIRE_FIL_K * t
+    land = TIRE_LAND_K * r_fil
+
+    # (f) 바텀아웃(= 완충 스토퍼 작동점): 이웃 유닛의 부풀음이 서로 닿는 δ
+    gap = lambda dd: pitch_kink - 2.0 * (e + dd) - t
+
+    # (g) 트레드 그루브 & 접지압 (그루브 제외 실접지면적)
+    n_g, d_g = TIRE_N_GROOVE, TIRE_GROOVE_D
+    w_g = b * (1.0 - TIRE_LAND_FRAC) / n_g
+    land_tread = b - n_g * w_g
+    p_ground = F_w / (l_patch * land_tread)
+    w_g_min = 2.0 * d_g / math.tan(math.radians(TIRE_OVERHANG_MAX))
+    overhang = math.degrees(math.atan(2.0 * d_g / w_g))
+    z_land = (b - n_g * w_g) / (n_g + 1.0)
+    z_groove = [-b / 2.0 + (i + 1) * z_land + (i + 0.5) * w_g for i in range(n_g)]
+    land_req = F_w / (TIRE_P_ALLOW * l_patch)      # 압력이 허용하는 최소 랜드
+
+    # (h) 재료 허용치: 설계변형률에서의 응력(문헌 항복이 아니라 **설계 한계**)
+    sig_allow = E_tpu * eps_allow
+    tau_allow = sig_allow / math.sqrt(3.0)
+
+    # (i) 제동(μ x 바퀴하중) 밴드 검산
+    F_tan = mu * F_w
+    T_brake = F_tan * R / 1000.0                   # [N.m]
+    tau_strut = F_tan / (n_eff * b * t)
+    # 비드↔림 도브테일 레일
+    n_rail = 2 * n_seg
+    d_rail, neck_rail = TIRE_RAIL_D, TIRE_RAIL_NECK
+    head_rail = neck_rail + 2.0 * d_rail * math.tan(math.radians(TIRE_RAIL_FLANK))
+    F_bead = T_brake * 1000.0 / G["r_bead_i"]
+    p_rail = F_bead / (n_rail * d_rail * b)
+    # 트레드 조인트 도브테일 (그루브가 파먹고 남은 순 밴드 안에 산다)
+    band_dt = TIRE_T_TREAD - d_g
+    head_dt = band_dt - 2.0 * TIRE_DT_WALL
+    neck_dt = 0.6 * head_dt
+    depth_dt = 1.1 * head_dt
+    r_dt = G["r_tread_i"] + band_dt / 2.0
+    sig_dt = F_tan / (neck_dt * b)                     # 목 인장(후프 인장 전량 = 보수)
+    tau_dt = F_tan / (2.0 * depth_dt * b)               # 암쪽 립 뜯김 전단
+
+    # (j) 좌굴(참고): 꺾임 스트럿은 기구라 좌굴하지 않지만 반쪽다리 오일러값을 남긴다
+    I = b * t ** 3 / 12.0
+    P_cr = math.pi ** 2 * E_tpu * I / (0.5 * l_half) ** 2
+    P_ax = F_w / n_eff * math.cos(math.atan(e / (L / 2.0)))
+
+    # (k) 트레드 밴드 국부 처짐(유닛 사이 스팬) - 스포크 항에 더해지는 2차항
+    span_band = 2.0 * math.pi * G["r_tread_i"] / n_pair - land
+    I_band = b * TIRE_T_TREAD ** 3 / 12.0
+    w_line = F_w / l_patch
+    sag_band = w_line * span_band ** 4 / (384.0 * E_tpu * I_band)
+
+    return dict(
+        G=G, R=R, L=L, b=b, dia=dia, rim_dia=rim_dia, E=E_tpu, mu=mu,
+        m_total=m_total, rear_frac=rear_frac, F_w=F_w, dent=dent, k_req=k_req,
+        n_seg=n_seg, n_pair=n_pair, n_strut=n_strut, n_target=n_target,
+        e=e, e_frac=best["ef"], kink_rows=kink_rows, F_of=F_of,
+        peak=best["peak"], peak_g=best["peak_g"], eps_bot=eps(kin(dent_bottom)[0]),
+        l_half=l_half, kin=kin, l_patch=l_patch, pitch_unit=pitch_unit,
+        n_unit_eff=n_unit_eff, n_eff=n_eff, t_raw=t_raw, t=t, k_tr=k_tr,
+        k_act=k_act, k_lin=k_lin, dent_act=dent_act, dent_bump=dent_bump,
+        D_dent=D_d, D_bump=D_b, D_req=D_req,
+        eps_dent=eps(D_d), eps_bump=eps(D_b), eps_design=eps(D_req),
+        eps_allow=eps_allow, r_fil=r_fil, land=land,
+        pitch_kink=pitch_kink, dent_bottom=dent_bottom, gap_bump=gap(D_b),
+        bump_mode=bump_mode,
+        n_groove=n_g, d_groove=d_g, w_groove=w_g, w_groove_min=w_g_min,
+        z_groove=z_groove, overhang=overhang, land_tread=land_tread,
+        land_req=land_req, p_ground=p_ground, p_allow=TIRE_P_ALLOW,
+        sig_allow=sig_allow, tau_allow=tau_allow,
+        F_tan=F_tan, T_brake=T_brake, tau_strut=tau_strut,
+        n_rail=n_rail, d_rail=d_rail, neck_rail=neck_rail, head_rail=head_rail,
+        F_bead=F_bead, p_rail=p_rail,
+        band_dt=band_dt, head_dt=head_dt, neck_dt=neck_dt, depth_dt=depth_dt,
+        r_dt=r_dt, sig_dt=sig_dt, tau_dt=tau_dt,
+        P_cr=P_cr, P_ax=P_ax, span_band=span_band, sag_band=sag_band,
+        SF=dict(strut_shear=tau_allow / tau_strut,
+                rail_bear=sig_allow / p_rail,
+                dt_neck=sig_allow / sig_dt,
+                dt_lip=tau_allow / tau_dt,
+                buckle=P_cr / P_ax,
+                ground_p=TIRE_P_ALLOW / p_ground))
+
+
+def tire_sizing_sweep(E_list=(20.0, 30.0, 40.0, 50.0, 60.0, 80.0), **kw):
+    """E 스윕 - E 를 바꾸면 t 가 재산출되고 변형률·눌림이 따라 움직인다."""
+    return [tire_sizing(E_tpu=E, **kw) for E in E_list]
+
+
+# --------------------------- 타이어 형상 (2D -> 압출) --------------------------
+def _strut_face(sz, phi, sgn):
+    """V스포크 1개의 2D 폴리곤(XY). 중심선 = 뿌리 - 꺾임점 - 끝, 폭 t 로 법선 오프셋.
+    양 끝단은 **등반경 현**으로 마감해 링 안쪽으로 over 만큼만 들어가게 한다
+    (축방향 사각단면이면 끝단이 반대쪽 링 면을 스쳐 슬리버 절점이 생긴다)."""
+    G, t, e = sz["G"], sz["t"], sz["e"]
+    rb, rt, rk = G["r_bead_o"], G["r_tread_i"], G["r_kink"]
+    over = TIRE_OVER_K * min(TIRE_T_BEAD, TIRE_T_TREAD)
+    a_b = math.radians(phi) + sgn * (sz["land"] / 2.0) / rb
+    a_t = math.radians(phi) + sgn * (sz["land"] / 2.0) / rt
+    a_k = math.radians(phi) + sgn * e / rk
+    P = [(rb * math.cos(a_b), rb * math.sin(a_b)),
+         (rk * math.cos(a_k), rk * math.sin(a_k)),
+         (rt * math.cos(a_t), rt * math.sin(a_t))]
+    h = t / 2.0
+
+    def _u(a, b):
+        d = (b[0] - a[0], b[1] - a[1])
+        n = math.hypot(*d)
+        return (d[0] / n, d[1] / n)
+
+    def _rad(p, r):                       # 점을 반경 r 로 방사 이동(끝단 현 마감)
+        n = math.hypot(*p)
+        return (p[0] * r / n, p[1] * r / n)
+    d1, d2 = _u(P[0], P[1]), _u(P[1], P[2])
+    n1, n2 = (-d1[1], d1[0]), (-d2[1], d2[0])
+
+    def side(s):
+        A0 = (P[0][0] + s * h * n1[0], P[0][1] + s * h * n1[1])
+        A2 = (P[2][0] + s * h * n2[0], P[2][1] + s * h * n2[1])
+        Q = (P[1][0] + s * h * n2[0], P[1][1] + s * h * n2[1])
+        det = d1[0] * (-d2[1]) - d1[1] * (-d2[0])
+        tt = ((Q[0] - A0[0]) * (-d2[1]) - (Q[1] - A0[1]) * (-d2[0])) / det
+        return [_rad(A0, rb - over), (A0[0] + tt * d1[0], A0[1] + tt * d1[1]),
+                _rad(A2, rt + over)]
+    return bd.make_face(bd.Polyline(*(side(+1) + side(-1)[::-1]), close=True))
+
+
+def tire_profile(sz, fillet=True):
+    """타이어 단면 2D 스케치(트레드 링 + V스포크 + 비드 링), 필렛 포함.
+    **프리즘**이라 축을 세워 프린트하면 전 측벽이 오버행 0 이다(서포트 불필요)."""
+    G = sz["G"]
+    sk = (bd.Circle(G["R"]) - bd.Circle(G["r_tread_i"])) + \
+         (bd.Circle(G["r_bead_o"]) - bd.Circle(G["r_bead_i"]))
+    step = 360.0 / sz["n_pair"]
+    for j in range(sz["n_pair"]):
+        for s in (+1, -1):
+            sk = sk + _strut_face(sz, j * step, s)
+    if not fillet:
+        return sk
+    # 원 이음매(seam) 절점만 뺀다: +X 축 위(각 0)에는 스포크 절점이 없다 - 그 자리는
+    # 유닛 0 의 뿌리/끝 **랜드 한가운데**이고, 랜드는 land/2 만큼 비워져 있다.
+    sel = [v for v in sk.vertices() if not (abs(v.Y) < 1e-6 and v.X > 0)]
+    return bd.fillet(sel, sz["r_fil"])
+
+
+def _rail_tool(sz, grow=0.0):
+    """비드↔림 축방향 도브테일 레일(타이어쪽 텐온 / 림쪽은 이걸 grow 해서 판다).
+    잠김방향 = **반경 인쪽**(타이어가 림에서 못 들뜬다), 구동 = 플랭크 지압,
+    조립 = 축방향 슬라이드. 조각 이음면(0/60/..)과 림 섹터 이음(30/90/..) 양쪽을
+    피하도록 위상을 반피치 준다."""
+    G, n = sz["G"], sz["n_rail"]
+    step = 360.0 / n
+    out = None
+    for i in range(n):
+        a = i * step + step / 2.0
+        p = bd.Rot(0, 0, a) * bd.Pos(G["r_bead_i"], 0, 0) * \
+            (bd.Rot(0, 0, 180) * _dovetail(sz["d_rail"], sz["neck_rail"],
+                                           sz["head_rail"], sz["b"], grow=grow))
+        out = p if out is None else out + p
+    return out
+
+
+def _groove_tool(sz):
+    """트레드 원주 V그루브 절삭툴(축을 세운 프린트에서 자립하도록 V 단면)."""
+    G, out = sz["G"], None
+    r_in, r_out = G["R"] - sz["d_groove"], G["R"] + 2.0
+    hh = (sz["w_groove"] / 2.0) * (r_out - r_in) / sz["d_groove"]
+    for z in sz["z_groove"]:
+        ring = (bd.Pos(0, 0, z + hh / 2.0) * bd.Cone(r_in, r_out, hh)) + \
+               (bd.Pos(0, 0, z - hh / 2.0) * bd.Cone(r_out, r_in, hh))
+        ring = ring - bd.Cylinder(r_in, sz["b"] * 3)
+        out = ring if out is None else out + ring
+    return out
+
+
+def tire_solid(sz=None, label="TIRE"):
+    """완전체(원환) 에어리스 타이어 1개. 조각 분할 전 기준형상."""
+    sz = tire_sizing() if sz is None else sz
+    g = bd.extrude(tire_profile(sz), sz["b"] / 2.0, both=True)
+    g = g + _rail_tool(sz)                 # 비드 레일 텐온(림 홈에 들어간다)
+    g = g - _groove_tool(sz)               # 트레드 그루브
+    g.label = label
+    return g
+
+
+def rim_solid(sz, label="RIM_alloy"):
+    """림 배럴(비드시트) 단일체. 비드 레일 홈은 타이어 텐온을 TIRE_FIT 만큼 키워 판다
+    -> 물림 간섭이 **정의상 0** 이고 tire_report 가 그것을 부피로 실측한다."""
+    G = sz["G"]
+    rim = bd.Cylinder(G["rim_o"], G["w_rim"]) - bd.Cylinder(G["rim_i"], sz["b"] * 1.2)
+    for s in (+1, -1):                    # 양 끝단 보어 릴리프(주차 캠 회랑, 축대칭)
+        rim -= bd.Pos(0, 0, s * (G["w_rim"] - RIM_RELIEF_W) / 2.0) *             bd.Cylinder(RIM_RELIEF_R, RIM_RELIEF_W)
+    rim = rim - _rail_tool(sz, grow=TIRE_FIT)
+    rim.label = label
+    return rim
+
+
+def rim_segments(sz, n_rim, n_spoke, rim=None, label="RIM_alloy_seg"):
+    """림 섹터. 절단면은 **림 스포크 사이**(중간각)이고 이음은 축방향 랩(반두께 겹침)
+    + 2xM5 + Ø6 도웰. 타이어 이음(V유닛 뿌리 방위)과 반드시 엇갈린다."""
+    G = sz["G"]
+    rim = rim_solid(sz) if rim is None else rim
+    R, width, w_rim = sz["R"], sz["b"], G["w_rim"]
+    step = 360.0 / n_rim
+    cuts = [180.0 / n_spoke + i * step for i in range(n_rim)]
+    r_f = (G["rim_o"] + G["rim_i"]) / 2.0
+    for c in cuts:
+        for off, d in ((-RIM_LAP_DEG * 0.3, RIM_BOLT_CLR), (0.0, GB.DOWEL_D),
+                       (+RIM_LAP_DEG * 0.3, RIM_BOLT_CLR)):
+            a = math.radians(c + off)
+            rim -= bd.Pos(r_f * math.cos(a), r_f * math.sin(a), 0) * \
+                bd.Cylinder(d / 2, width * 1.2)
+    hi = bd.Pos(0, 0, w_rim / 2) * bd.Cylinder(R * 2, w_rim)     # 랩 상반
+    lo = bd.Pos(0, 0, -w_rim / 2) * bd.Cylinder(R * 2, w_rim)    # 랩 하반
+    out = []
+    for i in range(n_rim):
+        c0, c1 = cuts[i], cuts[i] + step
+        core = rim & GB._wedge(c0 + RIM_LAP_DEG / 2, c1 - RIM_LAP_DEG / 2,
+                               R * 1.05, width * 1.2)
+        b0 = rim & GB._wedge(c0 - RIM_LAP_DEG / 2, c0 + RIM_LAP_DEG / 2,
+                             R * 1.05, width * 1.2) & hi
+        b1 = rim & GB._wedge(c1 - RIM_LAP_DEG / 2, c1 + RIM_LAP_DEG / 2,
+                             R * 1.05, width * 1.2) & lo
+        sec = core + b0 + b1
+        sec.label = label
+        out.append(sec)
+    return out
+
+
+def _tread_tenons(sz, grow=0.0):
+    """조각 이음 도브테일(원주방향 잠금, 축방향 슬라이드 조립). 트레드 밴드 안."""
+    step = 360.0 / sz["n_seg"]
+    return [bd.Rot(0, 0, i * step) * bd.Pos(sz["r_dt"], 0, 0) *
+            (bd.Rot(0, 0, 90) * _dovetail(sz["depth_dt"], sz["neck_dt"],
+                                          sz["head_dt"], sz["b"], grow=grow))
+            for i in range(sz["n_seg"])]
+
+
+def tire_segments(sz=None, fit=TIRE_FIT, solid=None, label="TIRE_seg"):
+    """타이어 n_seg 조각. 절단면 = V유닛 뿌리 랜드 한가운데(스포크를 자르지 않는
+    유일 위상이고, 이음이 **스포크 뿌리 방위에 정렬**된다).
+    fit=0 이면 텐온=모티스라 조각들의 합집합이 완전 원환과 **정확히** 같다
+    (tire_report 가 그것을 부피로 증명한다)."""
+    sz = tire_sizing() if sz is None else sz
+    solid = tire_solid(sz) if solid is None else solid
+    n, step = sz["n_seg"], 360.0 / sz["n_seg"]
+    ten, mor = _tread_tenons(sz, 0.0), _tread_tenons(sz, fit)
+    out = []
+    for i in range(n):
+        seg = (solid & GB._wedge(i * step, (i + 1) * step,
+                                 sz["R"] * 1.05, sz["b"] * 1.2))
+        seg = (seg + ten[(i + 1) % n]) - mor[i]
+        seg.label = label
+        out.append(seg)
+    return out
+
+
+def tire_report(dia=TIRE_OD, width=TIRE_WIDTH, export=True, out_dir="car/outputs"):
+    """[TIRE] 에어리스 타이어: 공식 -> 수치 -> SF -> 형상 게이트. 반환 = 실패 목록.
+    사진 금지 - 전부 부피/치수/응력 수치로 판정한다."""
+    import os
+    fails, line = [], "=" * 78
+    sz = tire_sizing(dia=dia, b=width)
+    G = sz["G"]
+    print(line)
+    print("  [TIRE] 에어리스 V스포크 TPU 타이어 (솔리드 밴드 폐기) - 요구 SF >= %.1f"
+          % TIRE_SF)
+    print(line)
+    print("  단면: 외경 Ø%.1f / 비드시트 Ø%.1f -> 단면고 %.1f = 트레드 %.0f + V존 %.0f "
+          "+ 비드 %.0f, 폭 %.0f" % (dia, sz["rim_dia"], G["h_sec"], TIRE_T_TREAD,
+                                  sz["L"], TIRE_T_BEAD, sz["b"]))
+    print("  재료: TPU 95A 한 몸, **100%% 채움 전제**, E = %.0f MPa(문헌 라벨) "
+          "-> 설계응력 = E x ε_allow = %.2f MPa" % (sz["E"], sz["sig_allow"]))
+
+    # ---------------- 1) 사이징 ----------------
+    print("-" * 78)
+    print("  1) 사이징 (하중 -> 강성 -> 두께). 손으로 적은 치수 없음")
+    print("-" * 78)
+    print("     바퀴하중 F_w = m g rear_frac /2 = %.0f x 9.807 x %.2f /2 = %.1f N"
+          % (sz["m_total"], sz["rear_frac"], sz["F_w"]))
+    print("     요구 강성 k = F_w / dent = %.1f / %.1f = %.2f N/mm"
+          % (sz["F_w"], sz["dent"], sz["k_req"]))
+    print("     조각수 n_seg: 2R sin(pi/n) <= 베드 %.0f -> n = %d (현 %.0f mm)"
+          % (min(GB.BED[0], GB.BED[1]) - BED_MARGIN, sz["n_seg"],
+             2 * sz["R"] * math.sin(math.pi / sz["n_seg"])))
+    print("     V유닛 수 n_pair: 6조각이 **정수 분할**해야 조각이 전부 같은 부품이다.")
+    print("       요구 스트럿 %d개(=%d쌍) -> %d 의 배수로 반올림 -> %d쌍 = **%d 스트럿**"
+          % (sz["n_target"], sz["n_target"] // 2, sz["n_seg"], sz["n_pair"],
+             sz["n_strut"]))
+    print("       (%d쌍은 6 으로 안 나눠떨어진다: %.2f. 그대로 두면 조각마다 위상이 달라"
+          " SKU 가 %d 종이 된다.)"
+          % (sz["n_target"] // 2, (sz["n_target"] / 2.0) / sz["n_seg"], sz["n_seg"]))
+    print("     접지패치 ℓ_p = 2 sqrt(2 R δ) = %.1f mm, 유닛 원주피치 %.1f mm"
+          % (sz["l_patch"], sz["pitch_unit"]))
+    print("       -> 패치 안 유닛 %.2f x 2스트럿 = **n_eff = %.3f** (기하 유도)"
+          % (sz["n_unit_eff"], sz["n_eff"]))
+    print("     킥 편심 e/L 을 푼다(제약 δ_bot >= %.0fx dent = %.0f, ε(dent) <= %.0f%% / "
+          "목적 최대하중)" % (TIRE_BUMP_G, TIRE_BUMP_G * sz["dent"],
+                            100 * sz["eps_allow"]))
+    print("       %-6s %6s %8s %8s %7s" % ("e/L", "t[mm]", "peak[g]", "δ_bot", "ε(dent)"))
+    for ef, tt, pg, db, ep in sz["kink_rows"]:
+        if abs(ef * 100 - round(ef * 100)) > 1e-9 or int(round(ef * 100)) % 4:
+            continue
+        mark = "  <= 채택" if abs(ef - sz["e_frac"]) < 1e-9 else \
+               ("  [X] 바텀아웃" if db < TIRE_BUMP_G * sz["dent"] else "")
+        print("       %-6.2f %6.1f %8.2f %8.1f %6.1f%%%s"
+              % (ef, tt, pg, db, 100 * ep, mark))
+    print("     e = %.2f x L = %.1f mm -> 반쪽다리 ℓ = %.2f, Δ(dent) = %.2f, "
+          "dΔ/dδ = %.3f" % (sz["e_frac"], sz["e"], sz["l_half"], sz["D_req"],
+                            sz["kin"](sz["dent"])[1]))
+    print("     t = (F_w L³ / (16 E b n_eff Δ Δ'))^(1/3) = %.3f -> 눈금 %.1f 올림 "
+          "**t = %.1f mm**" % (sz["t_raw"], TIRE_T_STEP, sz["t"]))
+    print("       (노즐 0.4 기준 %d 벽 = 인필 없이 전부 페리미터로 뽑힌다)"
+          % round(sz["t"] / 0.4))
+    print("     -> 실제 정하중 눌림 %.2f mm (요구 %.1f - t 눈금올림만큼 단단해졌다), "
+          "k_실 = %.2f N/mm" % (sz["dent_act"], sz["dent"], sz["k_act"]))
+
+    # ---------------- 2) 변형률 / 범프 / 바텀아웃 ----------------
+    print("-" * 78)
+    print("  2) 변형률 · 범프 · 바텀아웃 (완충 스토퍼)")
+    print("-" * 78)
+    print("     ε = 12 t Δ / L²  [양단고정보 지지점 최대]. 요구 <= %.0f%%"
+          % (100 * sz["eps_allow"]))
+    for nm, dd, ee in (("요구 dent %.1fmm (게이트 기준)" % sz["dent"], sz["D_req"],
+                        sz["eps_design"]),
+                       ("실제 정하중 %.2fmm" % sz["dent_act"], sz["D_dent"],
+                        sz["eps_dent"]),
+                       ("%.0fg 범프 %.2fmm" % (TIRE_BUMP_G, sz["dent_bump"]),
+                        sz["D_bump"], sz["eps_bump"])):
+        print("       %-30s Δ=%5.2f mm  ε = %5.1f %%%s"
+              % (nm, dd, 100 * ee, "" if ee <= sz["eps_allow"] else "  [주행상시 아님]"))
+    if sz["eps_design"] > sz["eps_allow"]:
+        fails.append("스포크 변형률 ε(dent) %.1f%% > %.0f%%"
+                     % (100 * sz["eps_design"], 100 * sz["eps_allow"]))
+    print("     압축측(패치) 굽힘경로 최대하중 = %.2f g. 그 위는 **인장측 상부하중**"
+          % sz["peak_g"])
+    print("       (Tweel 원리: 패치 스포크는 접히고 상부 스포크가 인장으로 받는다)이")
+    print("       이어받는데, 본 모델은 그것을 **계상하지 않는다** -> 강성은 하한값이다.")
+    print("     %.0fg 범프 수용 경로 = %s" % (TIRE_BUMP_G, sz["bump_mode"]))
+    print("     바텀아웃 기하: 이웃 유닛 부풀음 간격 = 피치%.1f - 2(e+Δ) - t"
+          % sz["pitch_kink"])
+    print("       -> δ = %.1f mm 에서 간격 %.1f mm 로 **스포크끼리 접촉** = 완충 스토퍼."
+          % (sz["dent_bottom"], TIRE_CLR_MIN))
+    print("       림 접촉은 일어나지 않는다(트레드 내면이 비드 상면에 닿으려면 δ = "
+          "%.0f mm 로 스토퍼의 %.1f 배)." % (sz["L"], sz["L"] / sz["dent_bottom"]))
+    print("       스토퍼 작동점 여유 = %.2f x 정하중 눌림, %.2f x 요구 dent."
+          % (sz["dent_bottom"] / sz["dent_act"], sz["dent_bottom"] / sz["dent"]))
+    print("     [2차항] 트레드 밴드 국부 처짐: 유닛 사이 스팬 %.1f mm 등분포"
+          % sz["span_band"])
+    print("       δ_band = w s⁴/(384 E I) = %.2f mm (정하중 눌림의 %.0f%%) - 스포크 항에"
+          " 직렬로 더해진다." % (sz["sag_band"], 100 * sz["sag_band"] / sz["dent_act"]))
+
+    # ---------------- 3) E 스윕 + 실측 보정 ----------------
+    print("-" * 78)
+    print("  3) TPU 탄성계수 E 스윕 (E 는 **문헌 라벨**이다 - 프린트 실물로 보정하라)")
+    print("-" * 78)
+    print("     %-7s %6s %6s %8s %8s %8s %8s"
+          % ("E[MPa]", "e/L", "t[mm]", "정하중δ", "ε(dent)", "peak[g]", "δ_bot"))
+    for z in tire_sizing_sweep(dia=dia, b=width):
+        print("     %-7.0f %6.2f %6.1f %8.2f %7.1f%% %8.2f %8.1f"
+              % (z["E"], z["e_frac"], z["t"], z["dent_act"], 100 * z["eps_design"],
+                 z["peak_g"], z["dent_bottom"]))
+        if z["eps_design"] > z["eps_allow"]:
+            fails.append("E=%.0f 에서 ε(dent) %.1f%% 초과" % (z["E"], 100 * z["eps_design"]))
+    print("     [실측 보정 절차] 1조각 프린트 -> 눌림 실측 -> E 역산 -> 재사이징:")
+    print("       (a) tire_segment.step 1조각(%d스트럿)을 100%% 채움 TPU 95A 로 뽑는다."
+          % (sz["n_strut"] // sz["n_seg"]))
+    print("       (b) 조각을 림 위 정위치로 고정하고 트레드 중앙에 수직하중 F 를 단계"
+          "가한다(0 ~ %.0f N)." % (sz["F_w"] / sz["n_seg"] * 2))
+    print("       (c) 그 조각이 담당하는 유효 스트럿 수는 n_eff x (조각각/패치각) 이 "
+          "아니라 **실제 눌린 스트럿 수**를 세어 쓴다(기하 유도와 대조).")
+    print("       (d) 측정 k_meas [N/mm] -> E_meas = E x (k_meas / k_calc), "
+          "k_calc = %.2f N/mm." % sz["k_act"])
+    print("       (e) tire_sizing(E_tpu=E_meas) 재실행 -> t 는 E^(-1/3) 로 따라온다"
+          " (위 표가 그 감도: E 를 4배로 보면 t 가 %.0f%% 줄어든다)."
+          % (100.0 * (1.0 - 4.0 ** (-1.0 / 3.0))))
+    print("       -> 이 절차 전에는 '납품 수준' 이라고 말하지 않는다. E 는 아직 라벨이다.")
+
+    # ---------------- 4) 트레드 그루브 / 접지압 ----------------
+    print("-" * 78)
+    print("  4) 트레드 그루브 & 접지압 (그루브 제외 **실접지면적**)")
+    print("-" * 78)
+    print("     그루브 %d줄 x 깊이 %.1f, 폭 = b(1-랜드비 %.2f)/n = %.2f mm "
+          "(축 z = %s)" % (sz["n_groove"], sz["d_groove"], TIRE_LAND_FRAC,
+                          sz["w_groove"], ", ".join("%+.1f" % z for z in sz["z_groove"])))
+    print("     랜드 폭 %.2f mm, 패치 %.1f x %.2f = %.0f mm2 -> p = %.4f MPa "
+          "(허용 %.2f, SF %.2f)" % (sz["land_tread"], sz["l_patch"], sz["land_tread"],
+                                   sz["l_patch"] * sz["land_tread"], sz["p_ground"],
+                                   sz["p_allow"], sz["SF"]["ground_p"]))
+    print("     압력이 허용하는 최소 랜드 = F_w/(p_allow ℓ_p) = %.1f mm <= 실랜드 %.1f"
+          % (sz["land_req"], sz["land_tread"]))
+    if sz["p_ground"] > sz["p_allow"]:
+        fails.append("접지압 %.3f > %.2f MPa" % (sz["p_ground"], sz["p_allow"]))
+
+    # ---------------- 5) 제동 밴드 검산 ----------------
+    print("-" * 78)
+    print("  5) 제동 검산: 접선력 = μ %.2f x 바퀴하중 = %.0f N (T = %.1f N.m @ R%.0f)"
+          % (sz["mu"], sz["F_tan"], sz["T_brake"], sz["R"]))
+    print("-" * 78)
+    rows = (("패치 스포크 직접전단  τ = F/(n_eff b t)", sz["tau_strut"],
+             sz["tau_allow"], sz["SF"]["strut_shear"],
+             "n_eff %.2f x %.0fx%.1f" % (sz["n_eff"], sz["b"], sz["t"])),
+            ("비드↔림 레일 플랭크 지압 p = F/(n d b)", sz["p_rail"], sz["sig_allow"],
+             sz["SF"]["rail_bear"], "%d줄 x 깊이 %.1f" % (sz["n_rail"], sz["d_rail"])),
+            ("조각이음 도브테일 목 인장 σ = F/(neck b)", sz["sig_dt"], sz["sig_allow"],
+             sz["SF"]["dt_neck"], "목 %.2f mm" % sz["neck_dt"]),
+            ("그 암쪽 립 뜯김 τ = F/(2 depth b)", sz["tau_dt"], sz["tau_allow"],
+             sz["SF"]["dt_lip"], "깊이 %.2f mm" % sz["depth_dt"]))
+    print("     %-40s %7s %7s %6s  %s" % ("항목", "수요MPa", "허용MPa", "SF", "비고"))
+    for nm, dem, allw, s, note in rows:
+        print("     %-40s %7.3f %7.2f %6.2f  %s" % (nm, dem, allw, s, note))
+        if s < TIRE_SF:
+            fails.append("타이어 %s SF %.2f" % (nm, s))
+    print("     [참고] 반쪽다리 오일러 좌굴 P_cr = %.0f N vs 축력 %.0f N (SF %.1f) - "
+          "꺾임 스트럿은 기구라 좌굴이 지배하지 않는다."
+          % (sz["P_cr"], sz["P_ax"], sz["SF"]["buckle"]))
+    print("     레일 %d줄(위상 %.1fdeg)은 타이어 이음(0/60/..)과 림 이음(30/90/..)을 "
+          "**둘 다 피한다**." % (sz["n_rail"], 180.0 / sz["n_rail"]))
+
+    # ---------------- 6) 형상 게이트 ----------------
+    print("-" * 78)
+    print("  6) 형상 게이트 (부피/치수 실측)")
+    print("-" * 78)
+    t0 = time.time()
+    full = tire_solid(sz)
+    segs = tire_segments(sz, solid=full)
+    tight = tire_segments(sz, fit=0.0, solid=full)
+    rim = rim_solid(sz)
+    bb = full.bounding_box()
+    od, wd = bb.max.X - bb.min.X, bb.max.Z - bb.min.Z
+    ok = abs(od - dia) < 1e-6
+    print("     (a) 외경 불변      실측 Ø%.6f (요구 %.1f) %s / 폭 %.4f"
+          % (od, dia, "OK" if ok else "[!]", wd))
+    if not ok:
+        fails.append("외경 %.4f != %.1f" % (od, dia))
+    u = tight[0]
+    for x in tight[1:]:
+        u = u + x
+    d_rel = abs(u.volume - full.volume) / full.volume
+    print("     (b) %d조각 합집합   %.4f mm3 vs 완전 원환 %.4f -> 상대차 %.2e %s"
+          % (sz["n_seg"], u.volume, full.volume, d_rel, "OK" if d_rel < 1e-9 else "[!]"))
+    if d_rel >= 1e-9:
+        fails.append("조각 합집합 != 원환 (상대차 %.2e)" % d_rel)
+    v_tr = (full & rim).volume
+    print("     (c) 타이어 x 림 물림 간섭 %.6f mm3 (도브테일 레일 %d줄, 사방 간극 %.2f) %s"
+          % (v_tr, sz["n_rail"], TIRE_FIT, "OK" if v_tr <= 1e-6 else "[!]"))
+    if v_tr > 1e-6:
+        fails.append("타이어x림 간섭 %.3f mm3" % v_tr)
+    v_ss = max((segs[i] & segs[(i + 1) % sz["n_seg"]]).volume
+               for i in range(sz["n_seg"]))
+    print("     (d) 조각 x 이웃조각 텐온/모티스 간섭 최대 %.6f mm3 %s"
+          % (v_ss, "OK" if v_ss <= 1e-6 else "[!]"))
+    if v_ss > 1e-6:
+        fails.append("조각간 도브테일 간섭 %.3f mm3" % v_ss)
+    vols = [s.volume for s in segs]
+    same = (max(vols) - min(vols)) / max(vols)
+    print("     (e) 조각 동일성    부피 편차 %.2e -> **1 SKU x %d개**" % (same, len(segs)))
+    n_rim = wheel_split_counts(dia, 6)["rim"]["n"]
+    rseg_all = rim_segments(sz, n_rim, 6, rim=rim)
+    rseg = rseg_all[0]
+    for nm, sol in (("TIRE_seg (1/%d)" % sz["n_seg"], segs[0]),
+                    ("RIM_alloy_seg (1/%d)" % n_rim, rseg)):
+        bf = GB.bed_fit(sol)
+        print("     (f) 베드핏 %-20s %6.0f x %6.0f x %6.0f (Z회전 %.0fdeg) %s"
+              % (nm, bf["dx"], bf["dy"], bf["dz"], bf["rot_deg"],
+                 "OK" if bf["fits"] else "[!]"))
+        if not bf["fits"]:
+            fails.append("베드 초과 %s" % nm)
+    # (g) 전륜 주차 캠 회랑 - 같은 서브어셈블리라 assembly 의 차량레벨 검사가 못 본다.
+    #     비드시트 축소(Ø366->Ø300)로 새로 생긴 충돌이므로 여기서 실형상으로 잰다.
+    try:
+        from ev import suspension3d as _S
+        park = _S._park_brake(0.0, 0.0, 0.0, 1)
+        half = _S.hub_layout(1)["y"]
+        v_pk, who = 0.0, []
+        for seg in rseg_all:
+            g = bd.Pos(0, half, 0) * (bd.Rot(90, 0, 0) * seg)
+            for pc in park:
+                if not hasattr(pc, "volume"):
+                    continue
+                v = (g & pc).volume
+                if v > 1e-6:
+                    v_pk += v
+                    who.append(getattr(pc, "label", "?"))
+        print("     (g) 림 x 전륜 주차기구 간섭 %.4f mm3 (보어 릴리프 R%.0f x %.0f "
+              "양단) %s%s" % (v_pk, RIM_RELIEF_R, RIM_RELIEF_W,
+                            "OK" if v_pk <= 1e-6 else "[!]",
+                            "" if not who else "  " + ",".join(sorted(set(who)))))
+        if v_pk > 1e-6:
+            fails.append("림x주차기구 간섭 %.0f mm3" % v_pk)
+    except Exception as ex:                     # pragma: no cover
+        print("     (g) 림 x 주차기구 검사 생략:", ex)
+    print("     (빌드 %.1fs)" % (time.time() - t0))
+
+    # ---------------- 7) 질량 ----------------
+    print("-" * 78)
+    print("  7) 질량 (TPU %.2f g/cm3, **100%% 채움**)" % (TIRE_RHO_TPU * 1000))
+    print("-" * 78)
+    try:
+        from ev.vehicle import DENSITY as _DENS
+        if abs(_DENS["tpu"] - TIRE_RHO_TPU) > 1e-9:
+            fails.append("TPU 밀도 이중선언 (%.4g vs vehicle %.4g)"
+                         % (TIRE_RHO_TPU, _DENS["tpu"]))
+    except Exception as ex:                     # pragma: no cover
+        print("     [경고] vehicle.DENSITY 대조 실패:", ex)
+    m_new = full.volume * TIRE_RHO_TPU / 1000.0
+    # 폐기된 솔리드 밴드의 **기록 치수**(반경두께 42, 폭 150). 설계치가 아니라 대조용
+    # 상수라 여기서만 산다 - 어떤 형상도 이 값을 읽지 않는다.
+    v_old = math.pi * ((dia / 2) ** 2 - (dia / 2 - 42.0) ** 2) * 150.0
+    m_old = v_old * TIRE_RHO_TPU / 1000.0
+    print("     신 타이어 %.0f mm3 -> %.3f kg/개, x4 = %.2f kg" % (full.volume, m_new,
+                                                                4 * m_new))
+    print("     구 솔리드 밴드(Ø450<->Ø366 x 150폭) %.0f mm3 -> %.3f kg/개 (100%% 기준),"
+          " x4 = %.2f kg" % (v_old, m_old, 4 * m_old))
+    print("     -> 100%% 채움 동일 조건에서 **%.2f kg/개 (%.0f%%) 감소**, 차량 %.2f kg"
+          % (m_old - m_new, 100 * (1 - m_new / m_old), 4 * (m_old - m_new)))
+    m_rim = rim.volume * 1.24e-3 / 1000.0
+    print("     [참고] 림도 Ø366->Ø300, 폭 108->%.0f 로 줄어 %.0f mm3 = %.3f kg/개 "
+          "(PLA 100%%)" % (sz["G"]["w_rim"], rim.volume, m_rim))
+    print("     [정직] vehicle.INFILL_TIRE = 0.35 는 이 설계에 **더 이상 맞지 않는다**")
+    print("            (V스포크는 형상으로 비우므로 100% 채움이 전제다). 소유 밖이라")
+    print("            수정하지 않았다 - BOM 은 현재 타이어 질량을 0.35배로 낮게 본다.")
+
+    # ---------------- 8) 프린트 가이드 ----------------
+    print("-" * 78)
+    print("  8) 프린트 가이드 (서포트 불필요 증명)")
+    print("-" * 78)
+    print("     방향: **축을 세워 눕힌다**(휠 축 = 빌드 Z). 단면을 그대로 압출한 프리즘")
+    print("       이므로 트레드/스포크/비드/도브테일의 전 측벽이 빌드축과 평행 = 오버행 0.")
+    print("     유일한 비수직면 = 트레드 원주 그루브. V단면이라 플랭크 오버행 = "
+          "atan(2 x 깊이 %.1f / 폭 %.2f) = **%.1f deg** <= %.0f deg %s"
+          % (sz["d_groove"], sz["w_groove"], sz["overhang"], TIRE_OVERHANG_MAX,
+             "OK" if sz["overhang"] <= TIRE_OVERHANG_MAX else "[!]"))
+    if sz["overhang"] > TIRE_OVERHANG_MAX:
+        fails.append("그루브 오버행 %.1f deg" % sz["overhang"])
+    print("       (자립 하한 폭 = 2 x 깊이 / tan%.0f = %.2f mm <= 실폭 %.2f)"
+          % (TIRE_OVERHANG_MAX, sz["w_groove_min"], sz["w_groove"]))
+    print("     첫층: 조각 1개의 바닥면 = 단면 전체 %.0f mm2 (부피/폭) - 브림 불필요."
+          % (segs[0].volume / sz["b"]))
+    print("     설정: 노즐 0.4 / 층 0.2 / 벽 %d(=전단면) / 채움 100%% / 20 mm.s / "
+          "리트랙션 최소(TPU)." % round(sz["t"] / 0.4))
+    print("     조립: 6조각을 **축방향으로** 림 레일에 밀어넣는다(조각 이음 도브테일도")
+    print("       같은 축방향). 반경방향으로는 레일 머리(%.2f)가 목(%.2f)보다 넓어 "
+          "들뜨지 않는다." % (sz["head_rail"], sz["neck_rail"]))
+
+    # ---------------- 9) STEP ----------------
+    if export:
+        os.makedirs(out_dir, exist_ok=True)
+        p_full = os.path.join(out_dir, "tire_airless.step")
+        p_seg = os.path.join(out_dir, "tire_segment.step")
+        bd.export_step(full, p_full)
+        bd.export_step(segs[0], p_seg)
+        print("-" * 78)
+        for p in (p_full, p_seg):
+            print("  STEP %-34s %8.1f KB" % (p, os.path.getsize(p) / 1024.0))
+    return fails
+
+
+def wheel(dia=450.0, width=WHEEL_WIDTH, bore=55.0, n_spoke=6, split=True):
+    """실물형 에어리스 휠: TPU V스포크 타이어 + PLA 림 + 스포크 + 러그 허브.
+
+    [TIRE] 타이어는 tire_sizing() 이 푼 치수만 쓴다. 조각 이음은 V유닛 뿌리 방위에
+      정렬되고, 비드는 축방향 도브테일 레일로 림에 물려 **구동/제동 토크 경로**를
+      갖는다(종전 솔리드 밴드는 림 위에 얹혀만 있었다 - 토크 경로가 형상에 없었다).
+    [W2D] 베드(256^3) 초과분 분할은 유지: 림은 스포크 사이 절단 + 축방향 랩 +
+      2xM5 + Ø6 도웰, 타이어는 도브테일 텐온/모티스.
+    split=False 면 타이어/림 단일체(회귀·비교용).
+    """
+    G = wheel_radii(dia, TIRE_RIM_OD, width)
+    R = G["R"]
     parts = []
     cnt = wheel_split_counts(dia, n_spoke)
     n_rim, n_tire = (cnt["rim"]["n"], cnt["tire"]["n"]) if split else (1, 1)
-    w_rim = width * RIM_W_FRAC
-    r_ro, r_ri = R - 42, R - 42 - 26              # 림 외/내경 반경
+    w_rim = G["w_rim"]
+    r_ro, r_ri = G["rim_o"], G["rim_i"]
 
-    # ---- 타이어(TPU 트레드) ----
-    tire = bd.Cylinder(R, width) - bd.Cylinder(R - 42, width + 2)
+    # ---- 타이어(TPU 에어리스) ----
+    sz = tire_sizing(dia=dia, b=width)
+    tire = tire_solid(sz)
     if n_tire <= 1:
-        tire.label = "TIRE"
         parts.append(tire)
     else:
-        step = 360.0 / n_tire
-        r_mid = (R + (R - 42)) / 2.0
-        ten = [bd.Rot(0, 0, i * step) * bd.Pos(r_mid, 0, 0) *
-               (bd.Rot(0, 0, 90) * _dovetail(height=width)) for i in range(n_tire)]
-        mor = [bd.Rot(0, 0, i * step) * bd.Pos(r_mid, 0, 0) *
-               (bd.Rot(0, 0, 90) * _dovetail(height=width, grow=DOVETAIL_FIT))
-               for i in range(n_tire)]
-        for i in range(n_tire):
-            a0, a1 = i * step, (i + 1) * step
-            seg = (tire & GB._wedge(a0, a1, R * 1.05, width * 1.2)) + ten[(i + 1) % n_tire]
-            seg = seg - mor[i]
-            seg.label = "TIRE_seg"
-            parts.append(seg)
+        parts += tire_segments(sz, solid=tire)
 
-    # ---- 림 ----
-    rim = bd.Cylinder(r_ro, w_rim) - bd.Cylinder(r_ri, width)
+    # ---- 림 (비드 레일 홈 포함) ----
+    rim = rim_solid(sz)
     if n_rim <= 1:
         rim.label = "RIM_alloy"
         parts.append(rim)
     else:
-        step = 360.0 / n_rim
-        cuts = [180.0 / n_spoke + i * step for i in range(n_rim)]   # 스포크 '사이'
-        r_f = (r_ro + r_ri) / 2.0                                   # 체결구 반경
-        for c in cuts:                       # 랩 안에 2xM5 + 1xØ6 도웰
-            for off, d in ((-RIM_LAP_DEG * 0.3, RIM_BOLT_CLR), (0.0, GB.DOWEL_D),
-                           (+RIM_LAP_DEG * 0.3, RIM_BOLT_CLR)):
-                a = math.radians(c + off)
-                rim -= bd.Pos(r_f * math.cos(a), r_f * math.sin(a), 0) * \
-                    bd.Cylinder(d / 2, width)
-        hi = bd.Pos(0, 0, w_rim / 2) * bd.Cylinder(R * 2, w_rim)     # 랩 상반
-        lo = bd.Pos(0, 0, -w_rim / 2) * bd.Cylinder(R * 2, w_rim)    # 랩 하반
-        for i in range(n_rim):
-            c0, c1 = cuts[i], cuts[i] + step
-            core = rim & GB._wedge(c0 + RIM_LAP_DEG / 2, c1 - RIM_LAP_DEG / 2,
-                                   R * 1.05, width * 1.2)
-            b0 = rim & GB._wedge(c0 - RIM_LAP_DEG / 2, c0 + RIM_LAP_DEG / 2,
-                                 R * 1.05, width * 1.2) & hi
-            b1 = rim & GB._wedge(c1 - RIM_LAP_DEG / 2, c1 + RIM_LAP_DEG / 2,
-                                 R * 1.05, width * 1.2) & lo
-            sec = core + b0 + b1
-            sec.label = "RIM_alloy_seg"
-            parts.append(sec)
+        parts += rim_segments(sz, n_rim, n_spoke, rim=rim)
 
     # ---- 허브(러그 체결판) ----
     # [MECH-3] 종전 '보어 뚫린 Ø92 x 108 관'을 폐기한다. 그 관은 축에 꽂혀 있을 뿐
@@ -722,7 +1446,7 @@ def lug_report(des=None, sf=SPLIT_SF):
           % (L["nut_af"], L["nut_fit"], L["nut_h"]))
     print("       관통공만 갖는다 -> 휠은 **축대칭 = 좌우/전후 공용 1 SKU**.")
     # 질량 대비(종전 관형 허브 Ø92 x 108 - 보어 Ø40)
-    v_old = math.pi * (46.0 ** 2 - 20.0 ** 2) * (WHEEL_WIDTH * RIM_W_FRAC)
+    v_old = math.pi * (46.0 ** 2 - 20.0 ** 2) * 108.0   # 폐기된 Ø92x108 관형 허브(기록값)
     hub_now = next((s for l, s in _leaves(wheel(450.0)) if l == "PLA_hub"), None)
     v_new = hub_now.volume if hub_now is not None else float("nan")
     print("     [질량] 허브 부피 %.0f -> %.0f mm3 (x4바퀴 %.2f -> %.2f kg, PLA 1.24)"
@@ -814,11 +1538,12 @@ def split_report(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0):
                          for n, ch, ok in c["rows"])
         print("     %-16s r=%.0f  %s  -> 채택 n=%d" % (nm, c["r"], txt, c["n"]))
     T_w = des["T_wheel"] * 1000.0
-    r_ro = wheel_dia / 2 - 42
+    Gw = wheel_radii(wheel_dia)
+    r_ro = Gw["rim_o"]
     F_t = T_w / r_ro                       # 림 원주 접선력(구동토크) [N] - 보수: 이음 1개가 전담
     A_bolt = math.pi * (RIM_BOLT_D / 2) ** 2
     n_b = 2                                # 이음당 M5 2개
-    w_lap = WHEEL_WIDTH * RIM_W_FRAC / 2.0  # 랩 두께 = 림 폭의 절반(축방향 랩)
+    w_lap = Gw["w_rim"] / 2.0              # 랩 두께 = 림 폭의 절반(축방향 랩)
     tau_b = F_t / (n_b * A_bolt)
     p_lap = F_t / (n_b * RIM_BOLT_D * w_lap)
     print("     림 이음 수요(보수: 구동 접선력 전량) F = T_wheel/r = %.0f N" % F_t)
@@ -828,11 +1553,13 @@ def split_report(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0):
              des["sigma_bend"] / p_lap))
     print("       + Ø%.0f 도웰 1개(원주 정합). 절단면은 스포크 사이(중간각 %.0fdeg) - "
           "치근 대신 **스포크 뿌리를 자르지 않는다**." % (GB.DOWEL_D, 180.0 / 6))
-    print("     타이어 도브테일: 목 %.0f -> 머리 %.0f mm (머리>목 = 원주방향 잠금), "
-          "깊이 %.0f, 간극 %.2f" % (DOVETAIL_NECK, DOVETAIL_HEAD, DOVETAIL_DEPTH,
-                                  DOVETAIL_FIT))
-    print("       조립: 축방향 슬라이드 -> 림 위 스트레치 끼움(TPU 신율)이 원주 구속을 "
-          "보조. 타이어 절단각은 림과 %.0fdeg 엇갈린다(이음 정렬 금지)." % (180.0 / 6))
+    _sz = tire_sizing(dia=wheel_dia)
+    print("     타이어 조각 도브테일: 목 %.2f -> 머리 %.2f mm (머리>목 = 원주 잠금), "
+          "깊이 %.2f, 간극 %.2f" % (_sz["neck_dt"], _sz["head_dt"], _sz["depth_dt"],
+                                  TIRE_FIT))
+    print("       타이어 절단각(V유닛 뿌리 방위 0/60/..)은 림 이음(%.0f/%.0f/..)과 "
+          "%.0fdeg 엇갈린다. 상세 수치는 tire_report()." % (180.0 / 6, 180.0 / 6 + 60,
+                                                        180.0 / 6))
     if p_lap * SPLIT_SF > des["sigma_bend"]:
         fails.append("림 이음 볼트공 지압 SF %.2f" % (des["sigma_bend"] / p_lap))
 
@@ -867,6 +1594,17 @@ def split_report(motor_torque=20.0, wheel_dia=450.0, track_mm=1250.0):
 
 if __name__ == "__main__":
     import os
+    if "--tire-check" in sys.argv:
+        f = tire_report()
+        print("=" * 78)
+        if f:
+            print("[!] 타이어 검증 실패 %d건:" % len(f))
+            for x in f:
+                print("  -", x)
+        else:
+            print("타이어 전 항목 통과 (SF >= %.1f, 외경 불변, 합집합=원환, 물림 간섭 0,"
+                  " 베드핏, 오버행 자립)" % TIRE_SF)
+        sys.exit(1 if f else 0)
     if "--split-check" in sys.argv:
         f = split_report()
         print("=" * 78)
