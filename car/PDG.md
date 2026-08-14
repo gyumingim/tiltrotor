@@ -14,13 +14,13 @@
 | req (requirements.json) | 39 | retires (quantity→폐기값) | 2 |
 | check (checks + result_probe) | 9 | verifies (req→check) | 46 |
 | quantity (registry 등가클래스) | 7 | evidences (req→const\|module\|artifact) | 137 |
-| artifact (매니페스트 등재 / 실재) | 19 / 240 | ran (check→validation_runs) | 9 |
+| artifact (매니페스트 등재 / 실재) | 23 / 240 | ran (check→validation_runs) | 9 |
 
-정적평가 커버리지 **91.6%** (568/620) — `ast.literal_eval` 단독 77.9% 대비 +13.7%p. 그중 수치 스칼라 442개.
+정적평가 커버리지 **91.6%** (568/620) — `ast.literal_eval` 단독 76.9% 대비 +14.7%p. 그중 수치 스칼라 442개.
 
-실행 1.429s (파싱 0.499s + 평가 0.003s). 무거운 패키지 임포트: **0개** — OCC 가 OOM 으로 죽어도 이 게이트는 돈다.
+실행 1.199s (파싱 0.411s + 평가 0.002s). 무거운 패키지 임포트: **0개** — OCC 가 OOM 으로 죽어도 이 게이트는 돈다.
 
-`content_sha256` = `f528657b2f59c64d0c85cac6cbb30b5baa100910fb48cb5738f3153b02737810`
+`content_sha256` = `2d7f3c2c9d94515c384694ca2726778d2848ce9a87a6b0fa0c116ec16765d11b`
 
 이 문서에서 **벽시계(위 실행시간 줄)를 뺀 전량**이 저 해시로 잠겨 있다. 캐시를
 지우고 다시 돌리면 해시가 같아야 한다 — 그것이 '이 문서는 진실원천이 아니라
@@ -30,42 +30,35 @@
 
 | # | 무엇을 세는가 | 위반 | 기준선 | 판정 |
 |---|---|---|---|---|
-| G1 | 물리량 1개 = 선언 1곳 (초과 선언 사이트 수) | 13 | 13 | WARN |
-| G2 | 같은 물리량 = 같은 값 (canonical 과 갈린 멤버 수) | 2 | 2 | WARN |
+| G1 | 물리량 1개 = 선언 1곳 (초과 선언 사이트 수) | 7 | 13 | WARN |
+| G2 | 같은 물리량 = 같은 값 (canonical 과 갈린 멤버 수) | 1 | 2 | WARN |
 | G3 | 폐기값이 코드에 남아 있지 않다 | 0 | 0 | PASS |
 | G4 | verified REQ 는 검사를 가진다 | 4 | 4 | WARN |
 | G5 | 검사 1종에 REQ 가 몰리지 않는다 (<=8) | 2 | 2 | WARN |
 | G6 | verified REQ 의 검사는 이번 런에서 실행됐다 | 0 | 0 | PASS |
-| G7 | 산문이 인용한 값 = 실제 값 | 1 | 1 | WARN |
+| G7 | 산문이 인용한 값 = 실제 값 | 0 | 1 | PASS |
 
-총 위반 **22건**. `--strict` 는 전 게이트 0 을 요구한다(현재는 실패한다 — 그게 정직한 상태다).
+총 위반 **14건**. `--strict` 는 전 게이트 0 을 요구한다(현재는 실패한다 — 그게 정직한 상태다).
 
 ## 위반 상세 (파일::라인)
 
-### G1 — 물리량 1개 = 선언 1곳 (초과 선언 사이트 수) (13건)
+### G1 — 물리량 1개 = 선언 1곳 (초과 선언 사이트 수) (7건)
 
 | 위치 | 심볼 | 실측 | 요구 | 사유 |
 |---|---|---|---|---|
 | `car/src/ev/suspension3d.py:93` | `suspension3d.DESIGN_MASS_KG` | 3선언 | 1선언(canonical driveline_pla.M_TOTAL_KG) | 물리량 'design_mass' 중복 선언. canonical 을 import/유도하라 |
 | `car/src/ev/powertrain3d.py:65` | `powertrain3d.TIRE_M_TOTAL` | 3선언 | 1선언(canonical driveline_pla.M_TOTAL_KG) | 물리량 'design_mass' 중복 선언. 타이어 사이징 총질량 - 같은 물리량인데 200kg 로 갈라져 있다 |
-| `car/src/ev/vehicle.py:15` | `vehicle.G` | 5선언 | 1선언(canonical driveline_pla.G_ACC) | 물리량 'gravity' 중복 선언. canonical 을 import/유도하라 |
-| `car/src/ev/brake_thermal.py:21` | `brake_thermal.G` | 5선언 | 1선언(canonical driveline_pla.G_ACC) | 물리량 'gravity' 중복 선언. canonical 을 import/유도하라 |
-| `car/src/ev/fea_frame.py:69` | `fea_frame.G` | 5선언 | 1선언(canonical driveline_pla.G_ACC) | 물리량 'gravity' 중복 선언. canonical 을 import/유도하라 |
-| `car/src/ev/fea_frame_full.py:79` | `fea_frame_full.G` | 5선언 | 1선언(canonical driveline_pla.G_ACC) | 물리량 'gravity' 중복 선언. canonical 을 import/유도하라 |
+| `car/src/ev/vehicle.py:15` | `vehicle.G` | 3선언 | 1선언(canonical driveline_pla.G_ACC) | 물리량 'gravity' 중복 선언. canonical 을 import/유도하라 |
+| `car/src/ev/brake_thermal.py:21` | `brake_thermal.G` | 3선언 | 1선언(canonical driveline_pla.G_ACC) | 물리량 'gravity' 중복 선언. canonical 을 import/유도하라 |
 | `car/src/ev/suspension3d.py:97` | `suspension3d.MU_TIRE` | 2선언 | 1선언(canonical driveline_pla.MU_TIRE) | 물리량 'mu_tire' 중복 선언. 주석이 '결정 2와 동일 값'이라고 적혀 있다 = import 였어야 한다 |
-| `car/src/ev/fea_frame_full.py:66` | `fea_frame_full.YIELD` | 3선언 | 1선언(canonical frame3d.AL_YIELD) | 물리량 'al_yield' 중복 선언. 주석이 'matches frame3d.AL_YIELD' 라고 적혀 있다 = import 였어야 한다 |
-| `car/src/ev/fea_frame.py:50` | `fea_frame.YIELD` | 3선언 | 1선언(canonical frame3d.AL_YIELD) | 물리량 'al_yield' 중복 선언. 145 = 전형치. frame3d 가 보수적 110 으로 내렸는데 따라오지 않았다 -> G2 위반의 실체 |
-| `car/src/ev/fea_frame.py:70` | `fea_frame.DYN` | 3선언 | 1선언(canonical suspension3d.DYN) | 물리량 'dyn_factor' 중복 선언. canonical 을 import/유도하라 |
-| `car/src/ev/fea_frame_full.py:80` | `fea_frame_full.DYN` | 3선언 | 1선언(canonical suspension3d.DYN) | 물리량 'dyn_factor' 중복 선언. canonical 을 import/유도하라 |
 | `car/src/ev/differential_kin.py:24` | `differential_kin.WHEEL_DIA_M` | 2선언 | 1선언(canonical assembly.WHEEL_DIA) | 물리량 'wheel_dia' 중복 선언. 단위만 다른 같은 값(m). scale 로 정규화해 값 불일치(G2)와 선언 중복(G1)을 분리해 본다 |
 | `car/src/ev/spec_sheet.py:76` | `spec_sheet.PACK` | 2선언 | 1선언(canonical vehicle.COTS_PACK) | 물리량 'pack_voltage' 중복 선언. 스펙시트가 팩 카탈로그를 다시 적는다 |
 
-### G2 — 같은 물리량 = 같은 값 (canonical 과 갈린 멤버 수) (2건)
+### G2 — 같은 물리량 = 같은 값 (canonical 과 갈린 멤버 수) (1건)
 
 | 위치 | 심볼 | 실측 | 요구 | 사유 |
 |---|---|---|---|---|
 | `car/src/ev/powertrain3d.py:65` | `powertrain3d.TIRE_M_TOTAL` | 200 | 150 (= driveline_pla.M_TOTAL_KG) | 물리량 'design_mass' 값 불일치 [kg]. 타이어 사이징 총질량 - 같은 물리량인데 200kg 로 갈라져 있다 |
-| `car/src/ev/fea_frame.py:50` | `fea_frame.YIELD` | 145 | 110 (= frame3d.AL_YIELD) | 물리량 'al_yield' 값 불일치 [MPa]. 145 = 전형치. frame3d 가 보수적 110 으로 내렸는데 따라오지 않았다 -> G2 위반의 실체 |
 
 ### G4 — verified REQ 는 검사를 가진다 (4건)
 
@@ -83,21 +76,15 @@
 | `car/requirements.json` | `suite:test_ev` | 12 REQ | <=8 REQ | 검사 1종이 REQ 12건의 유일한 근거다 - 그 검사가 죽으면 12건이 한꺼번에 근거를 잃는다 |
 | `car/requirements.json` | `suite:test_geom3d` | 12 REQ | <=8 REQ | 검사 1종이 REQ 12건의 유일한 근거다 - 그 검사가 죽으면 12건이 한꺼번에 근거를 잃는다 |
 
-### G7 — 산문이 인용한 값 = 실제 값 (1건)
-
-| 위치 | 심볼 | 실측 | 요구 | 사유 |
-|---|---|---|---|---|
-| `car/src/ev/powertrain3d.py:1118` | `vehicle.INFILL_TIRE` | 0.35 | 1 | [string] 산문이 옛 값을 인용한다: " [정직] vehicle.INFILL_TIRE = 0.35 는 이 설계에 **더 이상 맞지 않는다**" |
-
 ## 등가클래스 (registry.json)
 
 | 물리량 | 단위 | canonical | 선언 | 별칭 | 정적값 | 폐기값 |
 |---|---|---|---|---|---|---|
 | design_mass | kg | `driveline_pla.M_TOTAL_KG` | 3 | 2 | 150, 200 | 337 |
-| gravity | m/s^2 | `driveline_pla.G_ACC` | 5 | 0 | 9.81 | - |
+| gravity | m/s^2 | `driveline_pla.G_ACC` | 3 | 2 | 9.81 | - |
 | mu_tire | - | `driveline_pla.MU_TIRE` | 2 | 0 | 0.75 | - |
-| al_yield | MPa | `frame3d.AL_YIELD` | 3 | 0 | 110, 145 | - |
-| dyn_factor | - | `suspension3d.DYN` | 3 | 0 | 2 | - |
+| al_yield | MPa | `frame3d.AL_YIELD` | 1 | 2 | 110 | - |
+| dyn_factor | - | `suspension3d.DYN` | 1 | 2 | 2 | - |
 | wheel_dia | mm | `assembly.WHEEL_DIA` | 2 | 0 | 450 | - |
 | pack_voltage | V | `vehicle.COTS_PACK` | 2 | 0 | 48 | 72 |
 
@@ -109,7 +96,7 @@
 
 ## 레지스트리 후보 (사람이 채울 큐 — 자동 등재하지 않는다)
 
-`detect.comment_pointing()`: 수치 리터럴 상수인데 주석이 **다른 ev 모듈**을 지목하는 곳 **42건 / 16모듈**. 전부가 중복은 아니다(`0.6 x 640` 같은 유도 근거도 여기 걸린다) — 물리를 아는 사람이 골라 `registry.json` 으로 옮겨라.
+`detect.comment_pointing()`: 수치 리터럴 상수인데 주석이 **다른 ev 모듈**을 지목하는 곳 **41건 / 16모듈**. 전부가 중복은 아니다(`0.6 x 640` 같은 유도 근거도 여기 걸린다) — 물리를 아는 사람이 골라 `registry.json` 으로 옮겨라.
 
 | 위치 | 심볼 | 값 | 지목 모듈 | 주석 |
 |---|---|---|---|---|
@@ -125,8 +112,7 @@
 | `car/src/ev/differential_kin.py:19` | `Z_SIDE` | 24 | differential3d | ---- 기준 형상 (differential3d.py 기본값) ---- / 사이드기어(액슬 2개) 잇수 |
 | `car/src/ev/driveline_pla.py:81` | `KF_EXT` | 2.09 | fea_gear | 외접 스퍼/헤링본 메시 전용 (2026-07-31 fea_gear 스윕 실측): |
 | `car/src/ev/driveline_pla.py:98` | `ROOT_FILLET_PER_M` | 0.5 | fea_gear,gears3d,parts_export,spec_sheet | 0.50*m 은 1.3mm 랜드를 남기는 '인쇄할 가치가 있는 최대 필렛'. / 소비처(전부 import, 복기 금지): gears3d. |
-| `car/src/ev/fea_frame_full.py:85` | `I_REAL` | 1.539e+06 | frame3d | real T-slot 8080 strong-axis I [mm^4] (frame3d PROFILES) |
-| `car/src/ev/fea_frame_full.py:66` | `YIELD` | 110 | frame3d | 6063-T5 min yield [MPa] (matches frame3d AL_YIELD) |
+| `car/src/ev/fea_frame_full.py:102` | `I_REAL` | 1.539e+06 | frame3d | real T-slot 8080 strong-axis I [mm^4] (frame3d PROFILES) |
 | `car/src/ev/frame3d.py:23` | `AXLE_Z_REF` | 225 | assembly,suspension3d | frame3d 는 '프레임 로컬'(척추 중심 0)로 형상을 만들고 assembly 가 +AXLE_Z 올려 놓는다. / 그런데 프레임의 소 |
 | `car/src/ev/frame3d.py:80` | `CROSS_LOAD_Y` | 460 | suspension3d | 아웃보드 타워 발 Y (= suspension3d.tower_nodes foot_y[0]) |
 | `car/src/ev/frame3d.py:139` | `SLOT_LIP_T` | 2 | joints | T슬롯 립(체결면 벽) 두께 [mm]. 40/80계열 벤더 단면도 전형값(문헌라벨). / 본 3D 프로파일 단면은 '솔리드 근사'라 모델 |
