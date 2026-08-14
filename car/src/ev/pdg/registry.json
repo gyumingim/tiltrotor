@@ -1,0 +1,155 @@
+{
+ "_note": "사람이 관리하는 **유일한 입력**. 그래프 자체(graph.json/pdg_report.json)는 매 실행 재유도되는 캐시이며 여기 손으로 적는 값은 '무엇이 같은 물리량인가' 뿐이다. detect.py 가 뽑는 후보를 사람이 검토해 옮긴다 - 자동 등재 금지.",
+ "schema_version": 1,
+ "member_schema": {
+  "form": "\"mod.SYMBOL\" 문자열 또는 {ref, scale?, key?, note?} 객체",
+  "scale": "정규화 배수. 단위가 다른 선언을 같은 클래스로 묶을 때만 쓴다(예: m -> mm 은 1000).",
+  "key": "선언이 dict 상수 안에 있을 때의 키(예: vehicle.COTS_PACK['V']).",
+  "rule": "canonical 은 **이미 존재하는 진실원천**을 지목해야 한다. 이 파일을 위해 새 상수를 만들지 마라."
+ },
+ "quantities": [
+  {
+   "name": "design_mass",
+   "unit": "kg",
+   "desc": "차량 총 설계질량(사람 포함). 헌법 결정2 = 150kg. 트랙션 캡·서스 하중·프레임 FEA 가 전부 이 하나에서 나와야 한다.",
+   "canonical": "driveline_pla.M_TOTAL_KG",
+   "members": [
+    "driveline_pla.M_TOTAL_KG",
+    "suspension3d.DESIGN_MASS_KG",
+    {
+     "ref": "powertrain3d.TIRE_M_TOTAL",
+     "note": "타이어 사이징 총질량 - 같은 물리량인데 200kg 로 갈라져 있다"
+    },
+    {
+     "ref": "fea_frame.MASS_KG",
+     "note": "빔 검증 FEA 입력"
+    },
+    {
+     "ref": "fea_frame_full.MASS_KG",
+     "note": "T슬롯 풀단면 FEA 입력"
+    }
+   ],
+   "retired": [
+    {
+     "value": 337.0,
+     "retired_on": "2026-07-31",
+     "retired_commit": "4abf65a",
+     "why": "헌법 결정1·2(전 PLA/TPU 복원 + 설계질량 150kg). 337kg 은 알루미늄·강재 시절 총질량이며 트랙션 캡(136.6 N.m)의 전제가 아니다."
+    }
+   ]
+  },
+  {
+   "name": "gravity",
+   "unit": "m/s^2",
+   "desc": "중력가속도. 물리상수라 값이 갈릴 위험은 없지만 선언이 5곳이면 '단위계를 바꾸는 순간' 5곳을 고쳐야 한다.",
+   "canonical": "driveline_pla.G_ACC",
+   "members": [
+    "driveline_pla.G_ACC",
+    "vehicle.G",
+    "brake_thermal.G",
+    "fea_frame.G",
+    "fea_frame_full.G"
+   ],
+   "retired": []
+  },
+  {
+   "name": "mu_tire",
+   "unit": "-",
+   "desc": "타이어-노면 마찰계수(건조 아스팔트, PLA/TPU 트레드 문헌라벨). 트랙션 캡과 서스 횡하중이 같은 값을 써야 한다.",
+   "canonical": "driveline_pla.MU_TIRE",
+   "members": [
+    "driveline_pla.MU_TIRE",
+    {
+     "ref": "suspension3d.MU_TIRE",
+     "note": "주석이 '결정 2와 동일 값'이라고 적혀 있다 = import 였어야 한다"
+    }
+   ],
+   "retired": []
+  },
+  {
+   "name": "al_yield",
+   "unit": "MPa",
+   "desc": "6063-T5 알루미늄 항복강도. frame3d 가 ASTM B221 스펙 최소치 110 을 보수적으로 채택했는데 fea_frame 은 아직 전형치 145 로 마진을 보고한다.",
+   "canonical": "frame3d.AL_YIELD",
+   "members": [
+    "frame3d.AL_YIELD",
+    {
+     "ref": "fea_frame_full.YIELD",
+     "note": "주석이 'matches frame3d.AL_YIELD' 라고 적혀 있다 = import 였어야 한다"
+    },
+    {
+     "ref": "fea_frame.YIELD",
+     "note": "145 = 전형치. frame3d 가 보수적 110 으로 내렸는데 따라오지 않았다 -> G2 위반의 실체"
+    }
+   ],
+   "retired": []
+  },
+  {
+   "name": "dyn_factor",
+   "unit": "-",
+   "desc": "과도(범프) 동하중 계수 2g. 서스 사이징과 프레임 FEA 하중이 같은 계수를 써야 케이스가 일치한다.",
+   "canonical": "suspension3d.DYN",
+   "members": [
+    "suspension3d.DYN",
+    "fea_frame.DYN",
+    "fea_frame_full.DYN"
+   ],
+   "retired": []
+  },
+  {
+   "name": "wheel_dia",
+   "unit": "mm",
+   "desc": "휠 외경. 축 높이(AXLE_Z)·감속비·트랙션 캡 반경이 전부 여기서 나온다. differential_kin 은 m 단위로 재선언한다.",
+   "canonical": "assembly.WHEEL_DIA",
+   "members": [
+    "assembly.WHEEL_DIA",
+    {
+     "ref": "differential_kin.WHEEL_DIA_M",
+     "scale": 1000.0,
+     "note": "단위만 다른 같은 값(m). scale 로 정규화해 값 불일치(G2)와 선언 중복(G1)을 분리해 본다"
+    }
+   ],
+   "retired": [],
+   "known_undeclared_sites": [
+    "car/src/ev/driveline_pla.py::traction_cap(wheel_dia=450.0) - 인자 기본값이라 const 노드가 아니다(G3 스코프에는 들어온다)"
+   ]
+  },
+  {
+   "name": "pack_voltage",
+   "unit": "V",
+   "desc": "구동 배터리 팩 공칭 전압. R2 COTS 개정으로 72V 24S -> 48V 14S. **G3 가 72.0 히트 0 을 매 실행 증명한다**(청산 증명).",
+   "canonical": "vehicle.COTS_PACK",
+   "members": [
+    {
+     "ref": "vehicle.COTS_PACK",
+     "key": "V"
+    },
+    {
+     "ref": "spec_sheet.PACK",
+     "key": "V",
+     "note": "스펙시트가 팩 카탈로그를 다시 적는다"
+    }
+   ],
+   "retired": [
+    {
+     "value": 72.0,
+     "retired_on": "2026-08-03",
+     "retired_commit": "b7b222a",
+     "why": "B7 배터리 R2 동기화. 24S/72V 셀그리드 삭제 -> COTS 48V 30Ah 팩. 이 항목은 '이미 청산된 값'의 회귀 감시로 남긴다."
+    }
+   ]
+  }
+ ],
+ "baseline": {
+  "_note": "래칫 기준선. 위반수 <= 기준선이면 WARN, 초과하면 FAIL, --strict 면 0 을 요구한다. 2026-08-07 KG-1 착지 시점 실측치이며 **올리는 방향의 수정은 금지**다(내리는 쪽으로만 갱신하라).",
+  "measured_on": "2026-08-07",
+  "measured_commit": "6434acb",
+  "G1": 13,
+  "G2": 2,
+  "G3": 0,
+  "G4": 4,
+  "G5": 2,
+  "G6": 0,
+  "G7": 1
+ }
+}

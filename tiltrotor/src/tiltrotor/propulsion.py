@@ -1,0 +1,180 @@
+"""Rotor hover power (momentum theory) and cruise propulsive power.
+
+Hover model — ideal momentum theory with a figure-of-merit correction:
+    P_ideal (per rotor) = T^1.5 / sqrt(2 * rho * A),   A = pi * R^2
+    P_shaft = P_ideal / FM
+    P_elec  = P_shaft / eta_motor
+This is the standard hover relation (see Leishman, *Principles of Helicopter
+Aerodynamics*). FM ~ 0.6-0.7 is typical for small UAV rotors; eta_motor ~ 0.85.
+
+Cruise — the wing carries lift, the rotor(s) only overcome drag:
+    P_elec = drag * V / (eta_prop * eta_motor)
+"""
+from __future__ import annotations
+
+import math
+
+FIGURE_OF_MERIT = 0.65      # fallback small-rotor hover efficiency
+ETA_MOTOR = 0.85            # electrical -> shaft
+ETA_PROP_CRUISE = 0.70      # propulsive efficiency in forward flight — EVIDENCE-CORRECTED
+#                             2026-07-19: UIUC J-sweep campaign (validation/validate_uiuc_jsweep.py,
+#                             Brandt&Selig data) measured PEAK eta 0.66-0.72 across six small APC
+#                             props at this Reynolds regime; the prior 0.75 exceeded every measured
+#                             peak. 0.70 = upper-middle of the measured band (best prop 0.716);
+#                             still assumes near-peak-J operation (stated optimism, now bounded).
+KAPPA_INDUCED = 1.15        # induced power factor (non-ideal wake)
+
+
+def figure_of_merit_bemt(thrust_per_rotor_N: float, rotor_radius_m: float, rho: float,
+                         tip_speed_ms: float, solidity: float, blade_cd0: float) -> float:
+    """Hover figure of merit from blade-element momentum theory.
+
+    C_T = T / (rho * A * Vtip^2);  C_P = kappa*C_T^1.5/sqrt(2) + sigma*cd0/8;
+    FM = (C_T^1.5/sqrt(2)) / C_P.  Replaces the fixed FM with a physics-based
+    value that responds to disk loading, tip speed and blade solidity.
+    """
+    A = math.pi * rotor_radius_m ** 2
+    C_T = thrust_per_rotor_N / (rho * A * tip_speed_ms ** 2)
+    if C_T <= 0:
+        return FIGURE_OF_MERIT
+    ideal = C_T ** 1.5 / math.sqrt(2)
+    C_P = KAPPA_INDUCED * ideal + solidity * blade_cd0 / 8
+    return min(max(ideal / C_P, 0.3), 0.85)
+
+
+def hover_power_W(thrust_total_N: float, rotor_radius_m: float, n_rotors: int,
+                  rho: float = 1.225, tip_speed_ms: float | None = None,
+                  solidity: float = 0.10, blade_cd0: float = 0.02) -> float:
+    """Total electrical power to hover, all rotors sharing the weight equally.
+
+    If tip_speed_ms is given, the figure of merit comes from BEMT; otherwise the
+    fixed FIGURE_OF_MERIT is used.
+    """
+    thrust_per_rotor = thrust_total_N / n_rotors
+    disk_area = math.pi * rotor_radius_m ** 2
+    fm = (figure_of_merit_bemt(thrust_per_rotor, rotor_radius_m, rho, tip_speed_ms,
+                               solidity, blade_cd0)
+          if tip_speed_ms else FIGURE_OF_MERIT)
+    p_ideal = thrust_per_rotor ** 1.5 / math.sqrt(2 * rho * disk_area)
+    p_shaft = p_ideal / fm
+    return n_rotors * p_shaft / ETA_MOTOR
+
+
+def cruise_power_W(drag_N: float, speed_ms: float) -> float:
+    """Total electrical power in cruise for a given trimmed drag."""
+    return drag_N * speed_ms / (ETA_PROP_CRUISE * ETA_MOTOR)
+
+
+DOWNLOAD_CD = 0.5   # wing-in-downwash drag coefficient (partial, not full bluff)
+
+
+def _wing_wake_overlap(dv, inp, rotors=None, fountain_band=None):
+    """Shared geometry: the wing planform area under the rotor disks in the hover
+    (90 deg-tilt) orientation, by grid integration. Returns (s_overlap, s_wing,
+    s_disk) in m^2. Single source for the hover download penalty, the
+    conversion-corridor CLmax knockdown AND the higher-fidelity download_model, so
+    they stay geometrically consistent.
+
+    ``rotors`` overrides the default quad layout with an explicit [(x, y), ...]
+    hub list (used by download_model's XV-15 side-by-side-tip anchor). When
+    ``fountain_band`` (fraction of the semispan) is given, ALSO returns
+    ``(s_fountain, s_band)``: s_band is the wing area inside the centreline band
+    |y| < fountain_band*b2, and s_fountain is the part of that band whose
+    chordwise station is flanked by an immersing disk on BOTH the +y and -y side
+    -- the footprint of the side-by-side-rotor fountain where the two inward wall
+    jets meet at the symmetry plane (see download_model)."""
+    import numpy as np
+    R, b2 = dv.rotor_radius_m, dv.span_m / 2
+    Cr, Ct = _root_tip_chords(dv)
+    sx = b2 * np.tan(np.radians(dv.sweep_deg))
+    if rotors is None:
+        from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
+                             fuselage_dims_m, rotor_positions_m)
+        v = (inp.mission.payload_kg / PAYLOAD_DENSITY + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
+        _, fus_w, _ = fuselage_dims_m(v)                 # shared fuselage sizing
+        rotors = rotor_positions_m(dv, fus_w)            # shared quad layout (no 4-hardcode)
+    xr = [x for x, _ in rotors]
+
+    nx, ny = 80, 140
+    xs = np.linspace(min(xr) - R, max(xr) + R, nx)
+    ys = np.linspace(-b2, b2, ny)
+    X, Y = np.meshgrid(xs, ys)
+    le = (np.abs(Y) / b2) * sx
+    chord = Cr - (Cr - Ct) * (np.abs(Y) / b2)
+    in_wing = (X >= le) & (X <= le + chord)
+    under = np.zeros_like(X, dtype=bool)
+    under_l = np.zeros_like(X, dtype=bool)               # immersed by a +y (left) disk
+    under_r = np.zeros_like(X, dtype=bool)               # immersed by a -y (right) disk
+    for rx, ry in rotors:
+        disk = (X - rx) ** 2 + (Y - ry) ** 2 <= R ** 2
+        under |= disk
+        if ry > 1e-9:
+            under_l |= disk
+        elif ry < -1e-9:
+            under_r |= disk
+    cell = (xs[1] - xs[0]) * (ys[1] - ys[0])
+    s_overlap = float(np.sum(in_wing & under) * cell)
+    s_wing = float(np.sum(in_wing) * cell)
+    s_disk = inp.n_rotors * math.pi * R ** 2
+    if fountain_band is None:
+        return s_overlap, s_wing, s_disk
+    band = np.abs(Y) <= fountain_band * b2
+    flanked = (under_l.any(axis=0) & under_r.any(axis=0))    # per-x column
+    flanked2d = np.broadcast_to(flanked, X.shape)
+    s_fountain = float(np.sum(in_wing & band & flanked2d) * cell)
+    s_band = float(np.sum(in_wing & band) * cell)
+    return s_overlap, s_wing, s_disk, s_fountain, s_band
+
+
+def hover_download_factor(dv, inp) -> float:
+    """Hover thrust penalty from rotor wake pressing on the wing (geometry only).
+
+    download/thrust = CD * S_overlap / S_disk_total, where S_overlap is the wing
+    planform area actually under the rotor disks (found numerically). The ratio is
+    thrust-independent (disk loading cancels). For a layout with rotors fore/aft of
+    the wing the overlap is small -> low download, which the fixed 1.05 missed.
+    """
+    s_overlap, _, s_disk = _wing_wake_overlap(dv, inp)
+    return 1.0 + DOWNLOAD_CD * s_overlap / s_disk
+
+
+def wing_immersed_fraction(dv, inp) -> float:
+    """Fraction (0..1) of the WING planform that sits under the rotor disks — the
+    geometric footprint of the rotor downwash on the wing in the hover / 90 deg-tilt
+    orientation. Grounds the conversion-corridor CLmax knockdown in real geometry:
+    a wing largely clear of the wake loses little CLmax, a mostly-immersed wing loses
+    a lot, and the number now RESPONDS to the rotor placement instead of a blanket
+    constant. Same overlap integration as hover_download_factor, normalised by the
+    wing area rather than the disk area."""
+    s_overlap, s_wing, _ = _wing_wake_overlap(dv, inp)
+    return s_overlap / s_wing if s_wing > 1e-9 else 0.0
+
+
+def _root_tip_chords(dv):
+    from .geometry import _trapezoid_chords
+    return _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)
+
+
+def rotor_acoustics(dv, inp, a_sound_ms: float = 340.0) -> dict:
+    """Rotor noise indicators (tip Mach, RPM, blade-passing frequency).
+
+    Tip Mach dominates rotor noise: keep it low for a quiet (low acoustic
+    signature) aircraft — militarily valuable. M_tip < ~0.5 is quiet.
+    """
+    R = dv.rotor_radius_m
+    v_tip = inp.rotor_tip_speed_ms
+    m_tip = v_tip / a_sound_ms
+    rpm = v_tip / (2 * math.pi * R) * 60
+    bpf_hz = inp.rotor_blades * rpm / 60
+    level = "낮음(저소음)" if m_tip < 0.45 else "보통" if m_tip < 0.60 else "높음"
+    return {"M_tip": m_tip, "rpm": rpm, "bpf_hz": bpf_hz, "level": level}
+
+
+def rotor_mass_kg(rotor_radius_m: float, n_rotors: int) -> float:
+    """Motor + ESC + prop mass per rotor, scaled from a 0.20 m reference rotor.
+
+    A 0.20 m-class quad motor+prop+ESC group is ~0.12 kg; mass grows roughly
+    with disk area (R^2) for a fixed disk loading. Conceptual estimate.
+    """
+    per_rotor = 0.12 * (rotor_radius_m / 0.20) ** 2
+    return n_rotors * per_rotor

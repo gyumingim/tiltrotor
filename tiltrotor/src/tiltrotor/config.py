@@ -1,0 +1,190 @@
+"""Design inputs, mission, and design-variable definitions.
+
+Everything the user fixes (tilt layout, mission, bounds, objective weights)
+lives in `DesignInputs`. Everything the optimizer is free to move lives in
+`DesignVars`. Keeping the two apart is what makes the "fixed vs optimized"
+split in STATUS.md concrete in code.
+
+Units are SI unless the field name says otherwise (kg, m, m/s, s, W, N).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+
+# --- single source of truth for cross-module geometry constants ---
+X_AC_MAC_FRAC = 0.25              # wing aerodynamic centre, fraction of MAC (thin-airfoil)
+CARBON_SPAR_DIAMETER_MM = 8.0     # spanwise carbon spar rod (geometry AND structures)
+
+
+class TiltConfig(str, Enum):
+    """Which rotors tilt from hover (vertical) to cruise (horizontal).
+
+    ALL4      : all 4 rotors tilt forward and provide cruise thrust.
+    FRONT2    : only the 2 front rotors tilt for cruise thrust; the rear 2
+                stop in cruise. Stopped rotors are still carried as mass and
+                add a small parasite drag (see mission.py).
+    """
+    ALL4 = "all4"       # 4개 전부 틸트
+    FRONT2 = "front2"   # 앞 2개만 틸트, 뒤 2개는 순항 시 정지
+
+
+@dataclass
+class Mission:
+    """What the aircraft has to do. Drives sizing and the objective."""
+    payload_kg: float = 2.0
+    # False = carried inside the fuselage (sizes the pod). True = slung externally
+    # under the belly: the pod is NOT enlarged for it, but it adds hanging-load drag.
+    payload_external: bool = False
+    cruise_speed_ms: float = 20.0
+    altitude_m: float = 0.0          # ISA sea level by default
+    target_endurance_min: float = 30.0
+    hover_time_min: float = 2.0      # total VTOL/hover budget (takeoff+landing)
+    transition_time_min: float = 0.5  # tilt hover<->cruise (both directions)
+    climb_rate_ms: float = 2.5       # target rate of climb
+    reserve_fraction: float = 0.20   # battery reserve kept unused (never land at 0%)
+
+
+@dataclass
+class ObjectiveWeights:
+    """Multi-objective weights. Higher = more important. Normalized internally.
+
+    The optimizer minimizes a weighted sum of normalized penalties, so these
+    are relative priorities, not physical units.
+    """
+    hover: float = 1.0    # minimize hover power
+    cruise: float = 1.0   # maximize cruise L/D (minimize cruise power)
+    weight: float = 1.0   # minimize MTOW
+
+
+@dataclass
+class MaterialSpec:
+    """3D-print material + slicer settings used to estimate the printed wing mass.
+
+    Wing mass = shell (n_walls * line_width thick) + gyroid infill fraction of
+    the remaining interior. Defaults are the user's setup: PLA, 2 walls, 5%
+    gyroid. Set `use_printed=False` to fall back to the areal-density estimate.
+    """
+    use_printed: bool = True
+    name: str = "PLA"
+    density_kg_m3: float = 1240.0   # PLA ~1.24 g/cm^3
+    n_walls: int = 2
+    line_width_mm: float = 0.4      # typical 0.4 mm nozzle line width
+    infill_fraction: float = 0.05   # 5% gyroid
+    yield_strength_MPa: float = 40.0  # PLA printed tensile yield (conservative)
+    youngs_modulus_GPa: float = 3.5   # PLA stiffness
+
+
+@dataclass
+class Bounds:
+    """(min, max) search range for each continuous design variable."""
+    span_m: tuple[float, float] = (0.8, 3.0)
+    aspect_ratio: tuple[float, float] = (5.0, 14.0)
+    taper: tuple[float, float] = (0.4, 1.0)
+    sweep_deg: tuple[float, float] = (0.0, 15.0)
+    twist_deg: tuple[float, float] = (-5.0, 0.0)   # tip washout (negative)
+    rotor_radius_m: tuple[float, float] = (0.12, 0.45)
+
+
+# Candidate airfoils tried by the optimizer (outer categorical loop).
+# Chosen to span low-Re UAV cambered sections; all resolvable by NeuralFoil.
+AIRFOIL_CANDIDATES: list[str] = ["naca2412", "naca4412", "sd7037", "clarky"]
+
+
+@dataclass
+class DesignInputs:
+    """The full fixed problem statement the user provides in the UI."""
+    tilt: TiltConfig = TiltConfig.ALL4
+    n_rotors: int = 4
+    n_wings: int = 1                 # 1 = monoplane, 2 = tandem
+    mission: Mission = field(default_factory=Mission)
+    weights: ObjectiveWeights = field(default_factory=ObjectiveWeights)
+    bounds: Bounds = field(default_factory=Bounds)
+    material: MaterialSpec = field(default_factory=MaterialSpec)
+    add_tail: bool = True                 # size a conventional tail (monoplane only)
+    target_static_margin: float = 0.15    # desired pitch stability margin (fraction of MAC)
+    enforce_balance: bool = True          # penalize designs the battery cannot trim
+    # Calibration: scale printed structural mass to match a measured build.
+    # 1.0 = raw model. Raise/lower after weighing a real airframe (see VALIDATION.md).
+    structure_calibration: float = 1.0
+    # Low-fidelity corrections / rotor model (see IMPROVEMENTS.md)
+    drag_margin: float = 1.35             # VLM/AeroBuildup under-predicts drag ~1.3-1.5x vs CFD
+    rotor_tip_speed_ms: float = 110.0     # hover blade tip speed (BEMT figure-of-merit)
+    rotor_solidity: float = 0.10          # blade area / disk area (BEMT)
+    blade_cd0: float = 0.02               # blade profile drag coefficient (BEMT)
+    rotor_blades: int = 2                 # blades per rotor (acoustics / prop spec)
+    # Battery pack electrical spec (for the discharge-current / C-rate check — a
+    # VTOL pack must deliver the hover/takeoff *current*, not just store the energy).
+    battery_cells_S: int = 6              # LiPo cells in series (pack voltage = 3.7*S)
+    battery_c_rating: float = 25.0        # available continuous C-rating of the pack
+    battery_peak_factor: float = 1.5     # takeoff/gust burst current vs steady hover
+    landing_gear: bool = False            # off by default (make your own gear)
+    # Blind spar channel + a separate carbon spar rod body. Default ON; the channel
+    # is capped at the tips so nothing shows outside, and every part is a separate
+    # STEP body you can keep/hide/delete in Fusion. OFF = solid wing, no channel.
+    wing_spar_channel: bool = False   # 2026-07-21: default OFF — the CAD shows the pure
+    #                                   optimal OML (user direction: no assembly features).
+    #                                   The STRUCTURAL model still assumes the carbon spar
+    #                                   (structures/fem EI includes I_spar — the real build
+    #                                   needs it); set True to cut the channel + emit the
+    #                                   rod body for printing.
+    airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
+
+
+def validate_inputs(inp: "DesignInputs") -> list[str]:
+    """Return a list of human-readable problems (empty = valid). Used by the UI
+    and the optimizer to fail clearly instead of crashing deep in the physics."""
+    p: list[str] = []
+    m = inp.mission
+    if m.payload_kg < 0:
+        p.append("적재량은 0 이상이어야 합니다.")
+    if m.cruise_speed_ms <= 3:
+        p.append("순항 속도가 너무 낮습니다 (>3 m/s).")
+    if m.target_endurance_min <= 0:
+        p.append("목표 체공은 0보다 커야 합니다.")
+    if m.altitude_m < 0 or m.altitude_m > 6000:
+        p.append("고도는 0~6000 m 범위여야 합니다.")
+    if inp.n_rotors != 4:
+        # The whole layout (2 boom rails, 4 hub positions), tilt configs (ALL4/FRONT2)
+        # and download model are built for a quad. Other counts are not implemented.
+        p.append("로터 개수는 현재 4만 지원합니다 (쿼드 틸트로터).")
+    if inp.n_wings not in (1, 2):
+        p.append("날개 개수는 1 또는 2 여야 합니다.")
+    if not (0.0 < inp.target_static_margin < 0.5):
+        p.append("목표 정적여유는 0~50% 범위여야 합니다.")
+    if inp.structure_calibration <= 0:
+        p.append("무게 보정계수는 0보다 커야 합니다.")
+    b = inp.bounds
+    for name, (lo, hi) in [("스팬", b.span_m), ("가로세로비", b.aspect_ratio),
+                           ("테이퍼", b.taper), ("로터반지름", b.rotor_radius_m)]:
+        if lo >= hi:
+            p.append(f"{name} 탐색범위 하한이 상한보다 크거나 같습니다.")
+        if lo <= 0:
+            p.append(f"{name} 하한은 0보다 커야 합니다.")
+    if not inp.airfoils:
+        p.append("에어포일 후보가 비어 있습니다.")
+    return p
+
+
+@dataclass
+class DesignVars:
+    """A single candidate design the optimizer evaluates.
+
+    span_m and aspect_ratio together fix planform area (area = span^2 / AR),
+    which is more numerically stable to optimize than span + chord directly.
+    """
+    span_m: float
+    aspect_ratio: float
+    taper: float
+    sweep_deg: float
+    twist_deg: float
+    rotor_radius_m: float
+    airfoil: str
+
+    @property
+    def wing_area_m2(self) -> float:
+        return self.span_m ** 2 / self.aspect_ratio
+
+    @property
+    def mean_chord_m(self) -> float:
+        return self.wing_area_m2 / self.span_m

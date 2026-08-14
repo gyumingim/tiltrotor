@@ -1,0 +1,565 @@
+"""Phase 1 — parametric 3D solid via build123d, exported to STEP / STL.
+
+Builds the outer-mould-line assembly from the optimized DesignVars + Layout:
+wing (lofted airfoil sections) with a wing-root fairing, Haack-profile fuselage
+pod, side booms, tail surfaces, motor cans, rotors and the carbon spar. Exported
+as a multi-body STEP (each part stays a separate body for CAD) and an STL.
+
+Frame (mm, matches layout.py): X = aft, Y = lateral (span), Z = up. Wing-root
+leading edge at the origin.
+
+Fillets here are GEOMETRIC defaults (rule-of-thumb radius), not aero-optimized.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import build123d as bd
+import numpy as np
+import aerosandbox as asb
+
+from .config import CARBON_SPAR_DIAMETER_MM, DesignInputs, DesignVars
+from .geometry import _trapezoid_chords
+from .layout import Layout, compute_layout, compute_tail
+from .mission import Result
+
+MM = 1000.0
+_TAIL_AF = "naca0012"
+
+
+def _section_face(airfoil: str, chord_mm: float, y_mm: float, x_le_mm: float) -> bd.Face:
+    """Planar airfoil section at spanwise station y (X-Z plane), as a face.
+
+    SMOOTH geometry: a B-SPLINE through the airfoil coordinates (not a Polyline) —
+    a polyline section makes every loft a band of FLAT ruled facets that end up as
+    real faceted geometry in the STEP (the visible "staircase" on curved skins).
+    The spline keeps the sharp trailing edge by closing with a straight segment."""
+    from .airfoils import resolve
+    coords = resolve(airfoil).coordinates  # unit-chord (x, z); custom section aware
+    pts = [(float(x * chord_mm + x_le_mm), float(y_mm), float(z * chord_mm))
+           for x, z in coords]
+    # thin to <=80 spline points (keep ends): 160-pt knot vectors made OCC's
+    # tessellator pathological at fine tolerances; cubic through ~80 keeps the
+    # section shape to well under a print layer.
+    if len(pts) > 80:
+        step = max(1, len(pts) // 80)
+        pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
+    try:
+        spline = bd.Spline(*pts)
+        edges = [spline]
+        if (abs(pts[0][0] - pts[-1][0]) > 1e-9 or abs(pts[0][2] - pts[-1][2]) > 1e-9):
+            edges.append(bd.Line(pts[-1], pts[0]))     # sharp TE closure
+        return bd.make_face(bd.Wire(edges) if len(edges) > 1 else spline)
+    except Exception:
+        return bd.make_face(bd.Polyline(*pts, close=True))   # robust fallback
+
+
+def _lofted_surface(airfoil: str, c_root: float, c_tip: float, half_span: float,
+                    x_le_root: float, sweep_off: float, mirror: bool = True):
+    """Loft root->tip; optionally mirror to the other side. Returns a solid."""
+    root = _section_face(airfoil, c_root, 0.0, x_le_root)
+    tip = _section_face(airfoil, c_tip, half_span, x_le_root + sweep_off)
+    half = bd.loft([root, tip])
+    if not mirror:
+        return half
+    other = bd.mirror(half, about=bd.Plane.XZ)
+    return bd.Compound([half, other])
+
+
+SPAR_TUBE_DIAMETER_MM = CARBON_SPAR_DIAMETER_MM   # single source in config
+SPAR_TIP_INSET_MM = 25.0      # channel stops this far from each tip (carbon stays hidden)
+SPAR_SOCKET_CLEARANCE_MM = 0.25  # FDM clearance around the bought carbon tube
+
+
+def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float, spar_channel: bool = True,
+          lay: Layout | None = None, js: dict | None = None):
+    c_root, c_tip = [c * MM for c in _trapezoid_chords(area_m2, dv.span_m, dv.taper)]
+    half = dv.span_m / 2 * MM
+    sweep_off = half * math.tan(math.radians(dv.sweep_deg))
+    wing = _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
+    if not spar_channel:
+        return wing                       # solid wing (drill the spar channel yourself)
+    return _wing_with_channel(dv, wing, area_m2, x_le_root_mm, lay, js)
+
+
+def _spar_channel_geom(dv: DesignVars, area_m2: float, x_le_root_mm: float):
+    """(x at 30% root chord, blind channel length) for the spanwise carbon spar."""
+    c_root = _trapezoid_chords(area_m2, dv.span_m, dv.taper)[0] * MM
+    half = dv.span_m / 2 * MM
+    x_spar = x_le_root_mm + 0.30 * c_root
+    ch_len = max(2 * (half - SPAR_TIP_INSET_MM), 10.0)
+    return x_spar, ch_len
+
+
+def _spar_rod(dv: DesignVars, area_m2: float, x_le_root_mm: float):
+    """The carbon spar rod itself, as a SEPARATE body (fits inside the wing channel)."""
+    x_spar, ch_len = _spar_channel_geom(dv, area_m2, x_le_root_mm)
+    return (bd.Pos(x_spar, 0, 0) * bd.Rot(90, 0, 0)
+            * bd.Cylinder(radius=SPAR_TUBE_DIAMETER_MM / 2 - 0.15, height=ch_len))
+
+
+def _wing_with_channel(dv: DesignVars, wing, area_m2: float, x_le_root_mm: float,
+                       lay: Layout | None = None, js: dict | None = None):
+    # BLIND spanwise spar channel at 30% root chord: stops SPAR_TIP_INSET_MM short of
+    # each tip so the carbon rod is fully buried (nothing shows on the outside).
+    x_spar, ch_len = _spar_channel_geom(dv, area_m2, x_le_root_mm)
+    spar = (bd.Pos(x_spar, 0, 0) * bd.Rot(90, 0, 0)
+            * bd.Cylinder(radius=SPAR_TUBE_DIAMETER_MM / 2 + SPAR_SOCKET_CLEARANCE_MM,
+                          height=ch_len))
+    try:
+        return wing - spar          # only the buried carbon-spar channel; no external joinery
+    except Exception:
+        return wing
+
+
+# Fuselage profile from a VERIFIED body-of-revolution formula (not hand-tuned):
+# the Haack series r/R = sqrt(theta - sin(2 theta)/2 + C sin^3 theta)/sqrt(pi),
+# theta = arccos(1 - 2u).  C = 1/3 (LV-Haack) = minimum drag for a given VOLUME —
+# the right objective for a pod that must hold payload+battery. Applied as a
+# Haack nose (front FUS_NOSE_FRAC) + cylindrical mid + Haack boat-tail closing to
+# FUS_BASE_SCALE at the rear (where the tapered tail cone emerges).
+FUS_NOSE_FRAC = 0.30
+FUS_TAIL_FRAC = 0.55
+FUS_BASE_SCALE = 0.10
+
+
+def _haack(u: float, C: float = 1.0 / 3.0) -> float:
+    """Haack-series radius r/R at u in [0,1] (tip u=0 -> base r=R at u=1)."""
+    th = math.acos(max(-1.0, min(1.0, 1.0 - 2.0 * u)))
+    return math.sqrt(max(0.0, th - math.sin(2 * th) / 2.0
+                         + C * math.sin(th) ** 3)) / math.sqrt(math.pi)
+
+
+def _fus_scale(xi: float) -> float:
+    """Cross-section scale (0..1) along the fuselage fraction xi (0 nose, 1 tail)."""
+    if xi <= FUS_NOSE_FRAC:
+        return _haack(xi / FUS_NOSE_FRAC)
+    if xi >= FUS_TAIL_FRAC:
+        return FUS_BASE_SCALE + (1.0 - FUS_BASE_SCALE) * _haack((1.0 - xi) / (1.0 - FUS_TAIL_FRAC))
+    return 1.0
+
+
+# (x/L, width_scale, height_scale) sampled from the Haack formula (body of revolution:
+# width and height share the profile; the W/H ellipse ratio is applied in _fuselage).
+_FUS_STATIONS = [(round(i / 24, 4), _fus_scale(i / 24), _fus_scale(i / 24))
+                 for i in range(25)]
+
+
+def _ellipse_face(x_mm: float, ry_mm: float, rz_mm: float, n: int = 64,
+                  smooth: bool = True) -> bd.Face:
+    """Elliptical cross-section as a SMOOTH periodic B-spline (not a 64-gon Polyline —
+    the polygon made every fuselage/boom loft genuinely faceted in the STEP).
+
+    The SPLINE is built from at most 24 points regardless of ``n``: a periodic cubic
+    through 24 points matches a true ellipse to ~1e-5 relative, while 64 points on a
+    tiny section (6 mm rotor spinner!) space the knots at micron level — numerical
+    noise the tessellator then chases into millions of triangles (measured: rotors
+    alone 574k tris at COARSE 0.05 tol before this cap)."""
+    n_spline = min(n, 24) if smooth else n
+    th = np.linspace(0, 2 * np.pi, n_spline, endpoint=False)
+    pts = [(float(x_mm), float(ry_mm * np.cos(t)), float(rz_mm * np.sin(t))) for t in th]
+    if not smooth:
+        # rotor blades etc.: ULTRA-eccentric tiny sections (20x2 mm) make the spline
+        # overshoot/oscillate -> OCC tessellator hangs (>8 min measured). Tiny display
+        # geometry keeps the polyline path; invisible at blade scale.
+        return bd.make_face(bd.Polyline(*pts, close=True))
+    try:
+        return bd.make_face(bd.Spline(*pts, *pts[:1]))       # closed smooth spline
+    except Exception:
+        return bd.make_face(bd.Polyline(*pts, close=True))   # robust fallback
+
+
+def _aileron_boxes(dv: DesignVars):
+    """Cutting boxes for the ailerons: outboard 40% half-span, aft 25% chord.
+
+    Straight-hinge (constant x) approximation — standard for RC ailerons. Sizing
+    matches flight.control_surfaces (formula: 0.55-0.95 half-span, 25% chord).
+    """
+    b2 = dv.span_m / 2 * MM
+    Cr, Ct = [c * MM for c in _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)]
+    sx = b2 * math.tan(math.radians(dv.sweep_deg))
+    y_in, y_out = 0.55 * b2, 0.95 * b2
+    ym = 0.5 * (y_in + y_out)
+    c_m = Cr - (Cr - Ct) * (ym / b2)                 # local chord at aileron mid
+    hinge_x = (ym / b2) * sx + 0.75 * c_m            # 75% chord (aft 25% is aileron)
+    te_max = sx + Ct + 5.0                            # aftmost trailing edge + margin
+    box_len = te_max - hinge_x
+    x_c = 0.5 * (hinge_x + te_max)
+    boxes = []
+    for s in (1, -1):
+        boxes.append(bd.Pos(x_c, s * ym, 0) * bd.Box(box_len, y_out - y_in, 400))
+    return boxes
+
+
+def _tail_control_boxes(lay: Layout):
+    """Cutting boxes for elevator (aft 35% H-stab) and rudder (aft 40% V-stab)."""
+    t = lay.tail
+    chr_ = 2 * t.c_h_mm / (1 + TAIL_TAPER)
+    cvr = 2 * t.c_v_mm / (1 + TAIL_TAPER)
+    x_ac = lay.tail_x_ac_mm
+    # elevator: horizontal, aft 35% of H-stab chord, full H-stab span
+    e_hinge = (x_ac - 0.25 * chr_) + 0.65 * chr_
+    e_box = bd.Pos(e_hinge + 0.5 * chr_, 0, 0) * bd.Box(chr_ + 20, t.b_h_mm + 20, 40)
+    # rudder: vertical, aft 40% of V-stab chord, full V-stab height
+    r_hinge = (x_ac - 0.25 * cvr) + 0.60 * cvr
+    r_box = bd.Pos(r_hinge + 0.5 * cvr, 0, t.b_v_mm / 2) * bd.Box(cvr + 20, 40, t.b_v_mm + 20)
+    return e_box, r_box
+
+
+WING_FAIRING_FRAC = 0.06     # fillet size as a fraction of root chord (Hoerner 4-8%)
+
+
+def _wing_root_fairings(dv: DesignVars, lay: Layout):
+    """Wing-root fairing: a MULTI-SECTION cosine-blend loft (proper fairing surface).
+
+    Sections from deep inside the pod out to the clean wing, each an airfoil scaled
+    by 1 + 2*ff*g(t) with the cosine blend g(t) = (1+cos(pi t))/2 — g has ZERO slope
+    at both ends, so the fairing leaves the pod smoothly and lands TANGENT on the
+    wing (no crease), unlike the old 2-section linear loft (slab-sided). Size ff
+    from Hoerner 4-8%-of-chord junction-fillet guidance; smooth spline sections
+    throughout. Geometry only — no drag number claimed.
+    """
+    Cr, Ct = [c * MM for c in _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)]
+    b2 = dv.span_m / 2 * MM
+    tan_sweep = math.tan(math.radians(dv.sweep_deg))
+    ff = WING_FAIRING_FRAC
+    y_in = max(lay.fus_width_mm * 0.15, 1.0)          # sunk deep: always intersects pod
+    y_out = lay.fus_width_mm / 2 + 0.5 * Cr           # blend back to the wing outboard
+    n_sec = 6
+    out = []
+    for sgn in (1, -1):
+        faces = []
+        for i in range(n_sec):
+            t = i / (n_sec - 1)
+            g = 0.5 * (1.0 + math.cos(math.pi * t))   # 1 -> 0, zero-slope both ends
+            y = y_in + (y_out - y_in) * t
+            c_loc = Cr - (Cr - Ct) * (y / b2)         # local wing chord at this station
+            c = c_loc * (1.0 + 2.0 * ff * g)          # enlarged near the pod
+            x = y * tan_sweep - ff * Cr * g           # LE eases forward near the pod
+            faces.append(_section_face(dv.airfoil, c, sgn * y, x))
+        try:
+            out.append(bd.loft(faces))
+        except Exception:
+            try:
+                out.append(bd.loft([faces[0], faces[-1]]))   # robust 2-section fallback
+            except Exception:
+                pass
+    return bd.Compound(out) if out else None
+
+
+def _combine_connected(base, *addons):
+    """Fuse cosmetic/attachment additions into one printed body when OCC permits.
+
+    A Compound fallback retains the geometry if a particular loft boolean is not
+    supported on the installed OpenCascade build; it never silently drops a mount.
+    """
+    useful = [a for a in addons if a is not None]
+    try:
+        out = base
+        for add in useful:
+            out = out + add
+        return out
+    except Exception:
+        solids = list(base.solids())
+        for add in useful:
+            solids.extend(add.solids())
+        return bd.Compound(solids)
+
+
+TAIL_BOOM_TIP_R_MM = 8.0    # slender tail-cone radius where the empennage sits
+
+
+def _fuselage(lay: Layout):
+    """Streamlined pod that flows CONTINUOUSLY into a slender tail boom carrying the
+    empennage — one lofted body (no separate cone), so there is no kink at the
+    pod->boom junction. When a tail exists the boat-tail closes to the boom radius
+    (not a near-zero base) and then tapers gently to TAIL_BOOM_TIP_R_MM at the tail."""
+    L, ry, rz = lay.fus_len_mm, lay.fus_width_mm / 2, lay.fus_height_mm / 2
+    x0 = lay.x_cg_mm - L / 2
+    x_pod_end = x0 + L
+    has_tail = getattr(lay, "tail", None) is not None and lay.tail_x_ac_mm > x_pod_end
+    # pod base radius: for a tail-carrying body, close to the boom radius so the boom
+    # is a smooth continuation instead of a fat cone bulging out of a pinched pod.
+    base_scale = max((TAIL_BOOM_TIP_R_MM + 6.0) / ry, FUS_BASE_SCALE) if has_tail else FUS_BASE_SCALE
+
+    def scale(f: float) -> float:
+        if f <= FUS_NOSE_FRAC:
+            return _haack(f / FUS_NOSE_FRAC)
+        if f >= FUS_TAIL_FRAC:
+            return base_scale + (1.0 - base_scale) * _haack((1.0 - f) / (1.0 - FUS_TAIL_FRAC))
+        return 1.0
+
+    if not has_tail:
+        faces = [_ellipse_face(x0 + (i / 24.0) * L, max(ry * scale(i / 24.0), 1.0),
+                               max(rz * scale(i / 24.0), 1.0)) for i in range(25)]
+        return bd.loft(faces)
+
+    # WITH a tail: nose+mid as before, but the ENTIRE aft body (pod boat-tail + boom)
+    # is ONE continuous Haack taper from full section down to the tail tip — a single
+    # smooth radius curve. (Previously the pod closed steeply to base_scale and a
+    # gentle linear boom taper began: the slope DISCONTINUITY at the junction made
+    # the spline loft undershoot into a visible waist/"neck".)
+    x_taper_start = x0 + FUS_TAIL_FRAC * L
+    x_end = lay.tail_x_ac_mm + 15.0
+    tip_sy, tip_sz = TAIL_BOOM_TIP_R_MM / ry, TAIL_BOOM_TIP_R_MM / rz
+    faces = []
+    for i in range(25):                      # nose + mid (up to FUS_TAIL_FRAC)
+        f = i / 24.0
+        if x0 + f * L > x_taper_start:
+            break
+        faces.append(_ellipse_face(x0 + f * L, max(ry * scale(f), 1.0),
+                                   max(rz * scale(f), 1.0)))
+    n = 14                                   # single smooth aft taper to the tail
+    for i in range(1, n + 1):
+        t = i / n
+        x = x_taper_start + t * (x_end - x_taper_start)
+        h = _haack(1.0 - t)                  # 1 -> 0 smoothly (Haack curve)
+        sy = tip_sy + (1.0 - tip_sy) * h
+        sz = tip_sz + (1.0 - tip_sz) * h
+        faces.append(_ellipse_face(x, max(ry * sy, 1.0), max(rz * sz, 1.0)))
+    # CLOSED tail tip: the loft used to STOP at the boom radius — a chopped-off flat
+    # 8 mm disc at the very end. Continue past the tail with a short Haack closure
+    # down to ~1 mm so the body ends in a smooth rounded point.
+    x_close = x_end + 5.0 * TAIL_BOOM_TIP_R_MM
+    for i in range(1, 7):
+        t = i / 6.0
+        h = _haack(1.0 - t)
+        r_mm = 1.0 + (TAIL_BOOM_TIP_R_MM - 1.0) * h
+        faces.append(_ellipse_face(x_end + t * (x_close - x_end), r_mm, r_mm))
+    return bd.loft(faces)
+
+
+BOOM_CARBON_OD_MM = 20.0      # carbon motor-boom tube outer diameter (hidden inside)
+BOOM_WALL_MM = 2.5            # printed sleeve wall around the carbon tube
+
+
+def _booms(lay: Layout):
+    """Printed ROUND boom sleeve with a hidden internal channel for a carbon tube.
+
+    The carbon tube (BOOM_CARBON_OD_MM) is the real structure, fully enclosed by a
+    thin ROUND printed sleeve (outer diameter = OD + 2*wall) so the boom reads as an
+    actual carbon rod, not a boxy prism — you slide the tube into the channel and
+    nothing carbon shows on the outside."""
+    xs = sorted({x for x, _ in lay.rotors_xy_mm})
+    x_center = (xs[0] + xs[1]) / 2
+    od = BOOM_CARBON_OD_MM
+    outer_r = od / 2 + BOOM_WALL_MM
+    solids = []
+    for s in (1, -1):
+        # round sleeve lying along the boom (X) axis
+        body = bd.Rot(0, 90, 0) * bd.Cylinder(radius=outer_r, height=lay.boom_len_mm)
+        # BLIND channel: capped ~15 mm each end so the carbon tube never shows outside
+        channel = (bd.Rot(0, 90, 0)
+                   * bd.Cylinder(radius=od / 2 + 0.2, height=max(lay.boom_len_mm - 30, 10)))
+        try:
+            boom = body - channel                 # hidden carbon channel (both ends closed)
+        except Exception:
+            boom = body
+        solids.append(bd.Pos(x_center, s * lay.boom_y_mm, 0) * boom)
+    return bd.Compound(solids)
+
+
+LEG_LEN_MM = 175.0            # carbon landing-leg length (ground clearance)
+LEG_OD_MM = 10.0             # carbon leg tube outer diameter
+LEG_WALL_MM = 2.5            # printed socket wall around the leg
+FOOT_R_MM = 10.0
+
+
+def _landing_gear(lay: Layout):
+    """4 fixed carbon legs (bought) + printed sockets & feet.
+
+    A leg drops straight down from each boom corner (wide, stable stance that also
+    keeps the props well clear of the ground). Each printed socket has a channel to
+    insert & fix the carbon leg; feet are printed caps. Returns (printed, carbon)."""
+    z_top = -(BOOM_CARBON_OD_MM / 2 + BOOM_WALL_MM)      # boom underside (~-12.5)
+    down = (0, 0, -1)
+    legs, mounts = [], []
+    for (x, y) in lay.rotors_xy_mm:
+        legs.append(bd.Solid.make_cylinder(
+            LEG_OD_MM / 2, LEG_LEN_MM, bd.Plane(origin=(x, y, z_top), z_dir=down)))
+        # socket sleeve straddling the boom underside, bored for the leg
+        sleeve = bd.Solid.make_cylinder(
+            LEG_OD_MM / 2 + LEG_WALL_MM, 60, bd.Plane(origin=(x, y, z_top + 20), z_dir=down))
+        chan = bd.Solid.make_cylinder(
+            LEG_OD_MM / 2 + 0.3, 80, bd.Plane(origin=(x, y, z_top + 25), z_dir=down))
+        try:
+            sleeve = sleeve - chan
+        except Exception:
+            pass
+        mounts.append(sleeve)
+        # printed foot cap at the leg end
+        z_foot = z_top - LEG_LEN_MM
+        mounts.append(bd.Solid.make_cylinder(
+            FOOT_R_MM, 12, bd.Plane(origin=(x, y, z_foot - 6), z_dir=(0, 0, 1))))
+    return bd.Compound(mounts), bd.Compound(legs)
+
+
+def _motor_cans(lay: Layout):
+    cans = []
+    for (x, y) in lay.rotors_xy_mm:
+        cans.append(bd.Pos(x, y, 0) * bd.Cylinder(radius=17, height=34))
+    return bd.Compound(cans)
+
+
+def _rotors(lay: Layout, blades: int = 2):
+    """Proprotor blades at each hub, shown in the hover pose (disk horizontal).
+
+    Makes the defining tiltrotor feature visible: <blades> tapered blades per
+    rotor sweeping radius R, sitting just above the motor can. Off-the-shelf
+    (not printed) — like the motors."""
+    R = lay.rotor_radius_mm
+    z = 24.0                                   # just above the 34 mm motor can
+    root_w, tip_w, thick = 44.0, 24.0, 8.0     # readable blade planform
+    out = []
+    for (x, y) in lay.rotors_xy_mm:
+        out.append(bd.Pos(x, y, z) * bd.Cylinder(radius=11, height=18))   # spinner
+        for k in range(blades):
+            ang = k * 360.0 / blades
+            root = _ellipse_face(6.0, root_w / 2, thick / 2, smooth=False)              # near hub
+            tipf = _ellipse_face(R - 8.0, tip_w / 2, thick / 2, smooth=False)  # at tip
+            blade = bd.loft([root, tipf])                                 # tapered blade
+            out.append(bd.Pos(x, y, z) * bd.Rot(0, 0, ang) * blade)
+    return bd.Compound(out)
+
+
+TAIL_TAPER = 0.6   # stabiliser taper ratio (typical 0.4-0.7: lower root bending +
+                   # elliptic-ish loading, while staying above tip-stall-prone low taper)
+
+
+def _taper_chords(mean_chord: float, taper: float = TAIL_TAPER):
+    """Root/tip chords keeping the mean chord (area) fixed, + quarter-chord LE sweep."""
+    c_root = 2 * mean_chord / (1 + taper)
+    c_tip = taper * c_root
+    return c_root, c_tip, 0.25 * (c_root - c_tip)   # sweep_off keeps 1/4-chord straight
+
+
+def _tail(dv: DesignVars, inp: DesignInputs, lay: Layout):
+    if lay.tail is None:
+        return None
+    t = lay.tail
+    parts = []
+    # horizontal stab (tapered, lofted, mirrored)
+    ch_r, ch_t, ch_sw = _taper_chords(t.c_h_mm)
+    xh = lay.tail_x_ac_mm - 0.25 * ch_r
+    parts.append(_lofted_surface(_TAIL_AF, ch_r, ch_t, t.b_h_mm / 2, xh, ch_sw))
+    # vertical stab (tapered fin standing in the X-Z plane)
+    cv_r, cv_t, cv_sw = _taper_chords(t.c_v_mm)
+    xv = lay.tail_x_ac_mm - 0.25 * cv_r
+    root = _vertical_section(cv_r, 0.0, xv)
+    tip = _vertical_section(cv_t, t.b_v_mm, xv + cv_sw)
+    parts.append(bd.loft([root, tip]))
+    return bd.Compound(parts)
+
+
+def _vertical_section(chord_mm: float, z_mm: float, x_le_mm: float) -> bd.Face:
+    """Airfoil section in the X-Y plane at height z (vertical fin) — SMOOTH B-spline.
+
+    This was the ONE section left as a Polyline after the smoothing pass (wing,
+    H-stab, fuselage, booms all got splines) — so the fin alone showed flat
+    faceted bands. Same treatment as _section_face: <=80 spline points, sharp
+    trailing edge closed with a straight segment, Polyline fallback."""
+    coords = asb.Airfoil(_TAIL_AF).coordinates
+    pts = [(float(x * chord_mm + x_le_mm), float(zt * chord_mm), float(z_mm))
+           for x, zt in coords]
+    if len(pts) > 80:
+        step = max(1, len(pts) // 80)
+        pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
+    try:
+        spline = bd.Spline(*pts)
+        edges = [spline]
+        if (abs(pts[0][0] - pts[-1][0]) > 1e-9 or abs(pts[0][1] - pts[-1][1]) > 1e-9):
+            edges.append(bd.Line(pts[-1], pts[0]))     # sharp TE closure
+        return bd.make_face(bd.Wire(edges) if len(edges) > 1 else spline)
+    except Exception:
+        return bd.make_face(bd.Polyline(*pts, close=True))   # robust fallback
+
+
+def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
+                lay: Layout | None = None) -> dict:
+    """Each part as its own watertight solid (for per-part 3D printing / CAD)."""
+    if lay is None:
+        lay = compute_layout(dv, inp, res)
+    # Full model, every element as its OWN body so STEP imports them separately
+    # (Fusion can hide/delete any of them): printed airframe + carbon members + props.
+    fuselage = _fuselage(lay)
+    parts = {"fuselage": fuselage, "booms": _booms(lay),
+             "motors": _motor_cans(lay), "rotors": _rotors(lay, inp.rotor_blades)}
+    if getattr(inp, "landing_gear", False):
+        gm, gl = _landing_gear(lay)
+        parts["gear_mount"], parts["gear_leg"] = gm, gl
+    sc = inp.wing_spar_channel
+    if inp.n_wings == 1:
+        # CLEAN aerodynamic shape: one continuous wing through the pod (the buried
+        # carbon spar is the only internal feature). No plug-in split, no mount lugs,
+        # no external bolt/pin hardware — the model shows the optimal OML, not joinery.
+        wing = _wing(dv, dv.wing_area_m2, 0.0, spar_channel=sc, lay=lay)
+        # Control surfaces are NOT cut here (user direction 2026-07-21: "내가 자를게" —
+        # the user cuts ailerons/elevator/rudder themselves in CAD). The wing and tail
+        # ship as WHOLE smooth bodies; sizing guidance stays in flight.control_surfaces
+        # and the drawings. (The cut seams were also part of the visual roughness.)
+        parts["wing"] = wing
+        if sc:
+            parts["spar"] = _spar_rod(dv, dv.wing_area_m2, 0.0)   # carbon rod (separate)
+        # Fairing REMOVED (user decision 2026-07-21): analysis never saw it (VLM thin
+        # surface), interference drag lives in the global drag_margin; the user prefers
+        # the clean junction. _wing_root_fairings stays available if wanted later.
+        parts["fuselage"] = fuselage
+    else:
+        half_area = dv.wing_area_m2 / 2
+        c_r = _trapezoid_chords(half_area, dv.span_m, dv.taper)[0] * MM
+        parts["wing_front"] = _wing(dv, half_area, 0.0, spar_channel=sc, lay=lay)
+        parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r, spar_channel=sc, lay=lay)
+    tail = _tail(dv, inp, lay)
+    if tail is not None:
+        # The tail boom is part of the continuous fuselage loft (_fuselage). Elevator/
+        # rudder are NOT cut (user cuts control surfaces themselves) — whole smooth tail.
+        parts["tail"] = tail
+    return parts
+
+
+def build_solid(dv: DesignVars, inp: DesignInputs, res: Result,
+                lay: Layout | None = None, fuse: bool = False) -> bd.Compound:
+    """Assemble the full outer-mould-line solid.
+
+    fuse=False (default): fast connected multi-body (parts overlap/touch) — good
+    for CAD (separate bodies) and quick preview.
+    fuse=True: boolean-union into ONE watertight solid (~30 s) — a single complete
+    mesh, at the cost of speed.
+    """
+    parts = build_parts(dv, inp, res, lay)
+    comp = bd.Compound(list(parts.values()), label="tiltrotor")
+    if fuse:
+        import functools
+        import operator
+        try:
+            return functools.reduce(operator.add, comp.solids())
+        except Exception:
+            return comp     # fall back to connected multi-body
+    return comp
+
+
+def export_step_bytes(compound: bd.Compound) -> bytes:
+    tmp = Path(__file__).with_name("_tmp_export.step")
+    bd.export_step(compound, str(tmp))
+    data = tmp.read_bytes()
+    tmp.unlink(missing_ok=True)
+    return data
+
+
+def export_stl_bytes(compound: bd.Compound, tolerance: float = 0.04,
+                     angular_tolerance: float = 0.035) -> bytes:
+    """Tessellation default 0.04 mm / 0.035 rad (2 deg), measured 2026-07-21:
+    the visible faceting was SOURCE geometry (polyline sections) — fixed by spline
+    sections (STEP now mathematically smooth). On the smooth NURBS source this
+    setting gives ~1.05M triangles / ~50 MB / ~29 s: no hard creases (the crease
+    source is gone), deviation 0.04 mm = 1/5 of a print layer. Finer settings sent
+    OCC's tessellator into pathological territory on the heavy fuselage loft
+    (147 MB / 195 s at 0.008/0.02; >9 min hangs below that). Note: OCC CACHES the
+    mesh on the shape — the first (finest) export in a session wins."""
+    tmp = Path(__file__).with_name("_tmp_export.stl")
+    bd.export_stl(compound, str(tmp), tolerance=tolerance,
+                  angular_tolerance=angular_tolerance)
+    data = tmp.read_bytes()
+    tmp.unlink(missing_ok=True)
+    return data

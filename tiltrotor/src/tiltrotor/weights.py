@@ -1,0 +1,162 @@
+"""Mass estimate (conceptual level).
+
+MTOW = payload + battery + structure + propulsion + avionics.
+
+Battery mass is set by the mission energy (cruise endurance + hover budget),
+and both power terms depend on MTOW, so mission.py closes this loop with a
+fixed-point iteration. This module only provides the component estimates.
+
+Coefficients are conceptual-design values with sources noted inline; they are
+the first thing to tune against a real airframe.
+"""
+from __future__ import annotations
+
+import math
+from functools import lru_cache
+
+import aerosandbox as asb
+import numpy as np
+
+from .config import DesignVars, MaterialSpec
+from .geometry import _trapezoid_chords
+
+WING_AREAL_DENSITY = 2.5     # kg/m^2 built wing mass (foam-composite small UAV)
+TAIL_AREAL_DENSITY = 2.0     # kg/m^2 built tail mass (thin stabiliser surfaces)
+FUSELAGE_MASS_FRACTION = 0.12  # LEGACY statistical fuselage fraction (Raymer/Roskam group
+#                                weight) — kept only as the fallback when pod dimensions are
+#                                unavailable; the physical build-up below supersedes it.
+AVIONICS_MASS_KG = 0.30      # FC, GPS, radio, wiring
+BATTERY_SPECIFIC_ENERGY_WH_KG = 180.0  # LiPo pack, usable (~150-200 typical)
+BATTERY_USABLE_FRACTION = 0.85          # don't drain below ~15%
+
+# --- physical printed-pod / boom build-up (supersedes the MTOW fraction) --------
+FUS_VOLUME_FULLNESS = 0.75   # streamlined Haack pod holds ~0.75 of its bounding ellipsoid
+BOOM_CARBON_OD_MM = 20.0     # mirrors solid.BOOM_CARBON_OD_MM (carbon motor-boom tube OD)
+BOOM_WALL_MM = 2.5           # mirrors solid.BOOM_WALL_MM (printed sleeve wall)
+STRUCT_NON_OPTIMUM_FACTOR = 1.4  # real fitted/fastened structure is heavier than the bare
+#                                  printed shell: motor mounts, wing/tail attach lugs, servo
+#                                  mounts, bulkheads, hatch, fasteners, wiring support, finish.
+#                                  1.2-1.5 is the standard airframe non-optimum band (Bruhn;
+#                                  Niu, Airframe Structural Design). Picked from that basis, NOT
+#                                  fitted to the legacy fraction — and shell*1.4 then cross-checks
+#                                  the old 0.12*MTOW group weight to within ~5% (independent agree).
+
+
+def _ellipsoid_area_m2(a: float, b: float, c: float) -> float:
+    """Thomsen approximation of a tri-axial ellipsoid surface area (<~1.1% error)."""
+    p = 1.6075
+    return 4.0 * math.pi * (((a * b) ** p + (a * c) ** p + (b * c) ** p) / 3.0) ** (1.0 / p)
+
+
+def printed_fuselage_mass_kg(fus_len_m: float, fus_w_m: float, fus_h_m: float,
+                             mat: MaterialSpec) -> float:
+    """Physical printed-pod mass = shell (wetted area * wall) + internal bulkheads/
+    mounts (enclosed volume * infill), same shell+infill model as the printed wing.
+
+    The pod is a streamlined body of revolution taken as ``FUS_VOLUME_FULLNESS`` of
+    its bounding ellipsoid (semi-axes L/2, W/2, H/2) — a Haack-like body is fuller
+    than a bare ellipsoid at mid-length but tapers at the ends, so the same factor
+    is applied to both the wetted area and the enclosed volume. Replaces the circular
+    ``FUSELAGE_MASS_FRACTION * MTOW`` estimate with one that RESPONDS to pod size."""
+    a, b, c = fus_len_m / 2.0, fus_w_m / 2.0, fus_h_m / 2.0
+    if min(a, b, c) <= 0:
+        return 0.0
+    S_wet = _ellipsoid_area_m2(a, b, c) * FUS_VOLUME_FULLNESS
+    V_encl = (4.0 / 3.0) * math.pi * a * b * c * FUS_VOLUME_FULLNESS
+    t_shell = mat.n_walls * mat.line_width_mm / 1000.0
+    shell_vol = S_wet * t_shell
+    infill_vol = max(V_encl - shell_vol, 0.0) * mat.infill_fraction   # bulkheads/mounts/trays
+    return (shell_vol + infill_vol) * mat.density_kg_m3
+
+
+def printed_boom_mass_kg(boom_len_m: float, n_booms: int, mat: MaterialSpec) -> float:
+    """Physical printed boom-SLEEVE mass: a ROUND annular sleeve (outer r = OD/2 + wall)
+    around the carbon-tube channel (r = OD/2). The 2.5 mm wall is essentially solid
+    printed PLA, so the mass is the annulus cross-section over the boom length."""
+    r_out = (BOOM_CARBON_OD_MM / 2.0 + BOOM_WALL_MM) / 1000.0     # m
+    r_in = (BOOM_CARBON_OD_MM / 2.0) / 1000.0
+    ann_area = math.pi * (r_out ** 2 - r_in ** 2)
+    return ann_area * boom_len_m * n_booms * mat.density_kg_m3
+
+
+def fuselage_group_mass_kg(fus_len_m: float, fus_w_m: float, fus_h_m: float,
+                           boom_len_m: float, n_booms: int, mat: MaterialSpec) -> float:
+    """Physical printed fuselage GROUP = pod shell + boom sleeves, times the airframe
+    non-optimum factor (mounts / attach lugs / bulkheads / fasteners / finish). This
+    supersedes the circular FUSELAGE_MASS_FRACTION * MTOW: it is a FIXED term that
+    responds to the actual pod and boom geometry."""
+    pod = printed_fuselage_mass_kg(fus_len_m, fus_w_m, fus_h_m, mat)
+    boom = printed_boom_mass_kg(boom_len_m, n_booms, mat)
+    return (pod + boom) * STRUCT_NON_OPTIMUM_FACTOR
+
+
+@lru_cache(maxsize=32)
+def _airfoil_props(name: str) -> tuple[float, float]:
+    """(enclosed area / c^2, perimeter / c) for a unit-chord airfoil."""
+    from .airfoils import resolve
+    c = resolve(name).coordinates
+    x, y = c[:, 0], c[:, 1]
+    area = 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))  # shoelace
+    perim = float(np.sum(np.hypot(np.diff(x), np.diff(y))))
+    return float(area), perim
+
+
+def printed_wing_mass_kg(dv: DesignVars, mat: MaterialSpec, area_m2: float | None = None) -> float:
+    """Estimate a 3D-printed wing's mass: shell walls + gyroid infill.
+
+    shell   = wetted surface area * (n_walls * line_width) * density
+    interior = airfoil section area integrated over span (trapezoid closed form:
+              integral c^2 dy = b*(Cr^2 + Cr*Ct + Ct^2)/3)
+    infill  = (interior - shell) * infill_fraction * density
+    Verified example (naca4412, S=0.152 m^2, b=1.46, taper 0.58, PLA 2 walls
+    0.4 mm, 5% gyroid): shell 0.31 kg + infill 0.07 kg = 0.38 kg total.
+    """
+    area_m2 = dv.wing_area_m2 if area_m2 is None else area_m2
+    af_area, af_perim = _airfoil_props(dv.airfoil)
+    c_root, c_tip = _trapezoid_chords(area_m2, dv.span_m, dv.taper)
+    b = dv.span_m
+
+    t_shell = mat.n_walls * mat.line_width_mm / 1000.0        # m
+    wetted = af_perim * area_m2                                # perim*c integ = perim_unit * S
+    shell_vol = wetted * t_shell
+    interior_vol = af_area * b * (c_root**2 + c_root * c_tip + c_tip**2) / 3.0
+    infill_vol = max(interior_vol - shell_vol, 0.0) * mat.infill_fraction
+    return (shell_vol + infill_vol) * mat.density_kg_m3
+
+
+def wing_mass_kg(dv: DesignVars, mat: MaterialSpec | None = None) -> float:
+    """Printed estimate when a material is given (and enabled), else areal density."""
+    if mat is not None and mat.use_printed:
+        if dv.wing_area_m2 <= 0:
+            return 0.0
+        # split across wings the same way geometry does (tandem = 2 x half-area)
+        return printed_wing_mass_kg(dv, mat)
+    return WING_AREAL_DENSITY * dv.wing_area_m2
+
+
+def battery_mass_kg(energy_Wh: float) -> float:
+    return energy_Wh / (BATTERY_SPECIFIC_ENERGY_WH_KG * BATTERY_USABLE_FRACTION)
+
+
+def tail_mass_kg(tail_area_m2: float) -> float:
+    return TAIL_AREAL_DENSITY * tail_area_m2
+
+
+def mtow_kg(dv: DesignVars, payload_kg: float, battery_kg: float,
+            rotor_mass_kg: float, mat: MaterialSpec | None = None,
+            tail_kg: float = 0.0, calibration: float = 1.0,
+            fuselage_kg: float | None = None) -> float:
+    """Close the weight buildup.
+
+    When ``fuselage_kg`` is given (the physical printed pod+boom group from
+    ``fuselage_group_mass_kg``) the fuselage is a FIXED term and no circular closure
+    is needed:  MTOW = payload + battery + cal*(wing + tail + fuselage) + prop + avionics.
+    Otherwise it falls back to the legacy statistical closure MTOW = fixed/(1 - cal*f),
+    where the fuselage scales with MTOW (``FUSELAGE_MASS_FRACTION``).
+    `calibration` scales printed structure to match a weighed build (see VALIDATION.md).
+    """
+    struct = calibration * (wing_mass_kg(dv, mat) + tail_kg)
+    fixed = payload_kg + battery_kg + struct + rotor_mass_kg + AVIONICS_MASS_KG
+    if fuselage_kg is not None:
+        return fixed + calibration * fuselage_kg          # physical pod+boom, no circularity
+    return fixed / (1.0 - calibration * FUSELAGE_MASS_FRACTION)

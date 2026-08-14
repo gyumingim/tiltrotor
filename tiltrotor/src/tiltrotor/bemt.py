@@ -1,0 +1,174 @@
+"""Radially-integrated Blade-Element Momentum Theory (BEMT) for the proprotor.
+
+propulsion.py sizes hover with momentum theory and a lumped figure-of-merit.
+This module integrates the blade station-by-station along the radius with the
+ACTUAL chord and twist distributions, solving the standard closed-form hover BEMT
+inflow with a Prandtl tip-loss factor at each station (Leishman, *Principles of
+Helicopter Aerodynamics*, ch. 3). Hover inflow:
+
+    sigma(x) = Nb * c(x) / (pi * R),     x = r / R
+    lambda(x) = (sigma*a / 16F) * (sqrt(1 + 32F*theta*x/(sigma*a)) - 1)   [iterate F]
+    dCT = 0.5 * sigma * a * (theta - lambda/x) * x^2 dx
+    CP  = integral( lambda*dCT + 0.5*sigma*cd0*x^3 dx )
+    FM  = (CT^1.5 / sqrt2) / CP
+
+It lets us (a) get FM from the real blade shape instead of a fixed 0.65, and
+(b) quantify how much the ideal Betz/Goldstein blade (hyperbolic chord + 1/x
+twist, which gives uniform inflow = minimum induced power) beats a naive
+linearly-tapered, linearly-twisted blade. A small real-propeller table anchors
+the disk-loading / FM range to hardware.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+CL_ALPHA = 5.75          # lift-curve slope (per rad), typical low-Re section
+BLADE_CD0 = 0.020        # blade profile drag coefficient
+ROOT_CUTOUT = 0.15       # blade starts at 15% R (hub)
+
+
+def _prandtl_F(x: float, phi: float, n_blades: int) -> float:
+    """Prandtl tip-loss factor at station x with inflow angle phi."""
+    if x >= 1.0 or phi <= 1e-6:
+        return 1.0
+    f = n_blades / 2 * (1 - x) / (x * phi)
+    return max(2 / math.pi * math.acos(min(1.0, math.exp(-f))), 1e-3)
+
+
+def bemt_hover(radius_m: float, n_blades: int, omega_rad_s: float, rho: float,
+               chord_over_R, pitch_rad, cl_alpha: float = CL_ALPHA,
+               cd0: float = BLADE_CD0, root: float = ROOT_CUTOUT, n: int = 80,
+               tip_loss: bool = True) -> dict:
+    """Hover thrust/power/FM by integrating BEMT along the blade.
+
+    chord_over_R(x) and pitch_rad(x) are callables of the normalized radius x=r/R.
+    """
+    xs = [root + (1.0 - root) * (i + 0.5) / n for i in range(n)]   # midpoint rule
+    dx = (1.0 - root) / n
+    CT = CP = 0.0
+    for x in xs:
+        sigma = n_blades * chord_over_R(x) / math.pi
+        th = pitch_rad(x)
+        a = cl_alpha
+        F = 1.0
+        lam = 0.0
+        for _ in range(20 if tip_loss else 1):
+            disc = 1 + 32 * F * th * x / (sigma * a) if sigma > 0 else 1.0
+            lam = (sigma * a / (16 * F)) * (math.sqrt(max(disc, 0.0)) - 1) if disc > 0 else 0.0
+            if not tip_loss:
+                break
+            newF = _prandtl_F(x, lam / x if x > 0 else 0.0, n_blades)
+            if abs(newF - F) < 1e-4:
+                F = newF
+                break
+            F = newF
+        phi = lam / x if x > 0 else 0.0
+        cl = a * (th - phi)
+        dCT = 0.5 * sigma * cl * x * x * dx
+        CT += dCT
+        CP += lam * dCT + 0.5 * sigma * cd0 * x ** 3 * dx
+    A = math.pi * radius_m ** 2
+    v_tip = omega_rad_s * radius_m
+    T = CT * rho * A * v_tip ** 2
+    P = CP * rho * A * v_tip ** 3
+    fm = (CT ** 1.5 / math.sqrt(2)) / CP if CP > 0 else 0.0
+    return {"CT": CT, "CP": CP, "FM": fm, "thrust_N": T, "power_W": P,
+            "tip_speed_ms": v_tip}
+
+
+def _solve_collective(target_thrust_N, radius_m, n_blades, omega, rho, chord_over_R,
+                      base_pitch, cl_alpha=CL_ALPHA, cd0=BLADE_CD0) -> dict:
+    """Bisection on a collective pitch offset so BEMT thrust hits the target."""
+    lo, hi = math.radians(-5), math.radians(35)
+    res = None
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        res = bemt_hover(radius_m, n_blades, omega, rho,
+                         chord_over_R, lambda x, m=mid: base_pitch(x) + m,
+                         cl_alpha, cd0)
+        if res["thrust_N"] < target_thrust_N:
+            lo = mid
+        else:
+            hi = mid
+    res["collective_deg"] = math.degrees(mid)
+    return res
+
+
+def ideal_vs_linear_blade(dv, inp, res) -> dict:
+    """Run BEMT on THIS rotor for two blades of equal solidity — a naive linear one
+    and the ideal Betz/Goldstein one (hyperbolic chord + 1/x twist = uniform inflow,
+    minimum induced power) — both trimmed to the hover thrust. The FM gap is the
+    payoff of using the physically-optimal blade the tool already draws."""
+    from .propulsion import hover_download_factor
+    R = dv.rotor_radius_m
+    Nb = inp.rotor_blades
+    v_tip = inp.rotor_tip_speed_ms
+    omega = v_tip / R
+    import aerosandbox as asb
+    rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
+    download = hover_download_factor(dv, inp)
+    thrust_per_rotor = res.mtow_kg * 9.81 * download / inp.n_rotors
+
+    # equal thrust-weighted solidity for a fair comparison
+    sigma = inp.rotor_solidity
+    c_bar_over_R = sigma * math.pi / Nb                    # constant-chord equivalent
+    # linear taper 0.7 about the same mean; ideal ~ 1/x (Betz), clamped near root/tip
+    def linear_chord(x):
+        return c_bar_over_R * (1.3 - 0.6 * x)              # mild taper, same mean ~1
+    def ideal_chord(x):
+        return c_bar_over_R * min(2.0, 0.5 / max(x, 0.2))  # hyperbolic, capped
+    def linear_twist(x):
+        return math.radians(20 - 12 * x)                   # simple washout
+    def ideal_twist(x):
+        return math.atan(0.10 / x) if x > 0 else math.radians(30)  # theta_tip/x
+
+    lin = _solve_collective(thrust_per_rotor, R, Nb, omega, rho, linear_chord, linear_twist)
+    idl = _solve_collective(thrust_per_rotor, R, Nb, omega, rho, ideal_chord, ideal_twist)
+    return {
+        "thrust_per_rotor_N": thrust_per_rotor,
+        "linear_FM": lin["FM"], "linear_power_W": lin["power_W"] * inp.n_rotors,
+        "ideal_FM": idl["FM"], "ideal_power_W": idl["power_W"] * inp.n_rotors,
+        "FM_gain_pct": (idl["FM"] / lin["FM"] - 1) * 100 if lin["FM"] > 0 else 0.0,
+        "power_saved_W": (lin["power_W"] - idl["power_W"]) * inp.n_rotors,
+        "rho": rho,
+    }
+
+
+@dataclass
+class Prop:
+    name: str
+    diameter_in: float
+    pitch_in: float
+    blades: int
+
+
+# Representative small-UAV propellers (real APC/T-Motor model designations). Used
+# to sanity-check that our rotor's disk loading and BEMT FM land in the hardware
+# range — geometry specs are the manufacturers'; thrust/FM come from BEMT.
+PROP_DB = [
+    Prop("APC 10x5E", 10, 5, 2),
+    Prop("APC 12x6E", 12, 6, 2),
+    Prop("APC 14x7E", 14, 7, 2),
+    Prop("T-Motor 15x5", 15, 5, 2),
+    Prop("APC 18x8", 18, 8, 2),
+]
+
+
+def prop_bemt(prop: Prop, rpm: float, rho: float = 1.225) -> dict:
+    """Static-hover BEMT of a catalogue prop: pitch/diameter sets the twist
+    (theta(x) = atan(pitch / (2*pi*x*R))), chord from a representative taper."""
+    R = prop.diameter_in * 0.0254 / 2
+    pitch_m = prop.pitch_in * 0.0254
+    omega = rpm * 2 * math.pi / 60
+    # activity-typical chord ~ 8% D constant-ish, mild taper
+    def chord_over_R(x):
+        return 0.16 * (1.1 - 0.5 * x)
+    def pitch_rad(x):
+        return math.atan(pitch_m / (2 * math.pi * max(x, 0.15) * R))
+    r = bemt_hover(R, prop.blades, omega, rho, chord_over_R, pitch_rad)
+    A = math.pi * R ** 2
+    r["disk_loading_Nm2"] = r["thrust_N"] / A
+    r["diameter_in"] = prop.diameter_in
+    r["rpm"] = rpm
+    return r

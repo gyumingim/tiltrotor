@@ -1,0 +1,11 @@
+! components -------------------
+comp_name = Wing
+geo_file = wing.in
+ref_tag = WingRef
+
+comp_name = Rotor
+geo_file = ll_blade.in
+ref_tag = Hub
+
+! .hdf5 geometry file ----------
+file_name = ./geo_input.h5
