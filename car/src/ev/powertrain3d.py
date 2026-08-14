@@ -1115,9 +1115,8 @@ def tire_report(dia=TIRE_OD, width=TIRE_WIDTH, export=True, out_dir="car/outputs
     m_rim = rim.volume * 1.24e-3 / 1000.0
     print("     [참고] 림도 Ø366->Ø300, 폭 108->%.0f 로 줄어 %.0f mm3 = %.3f kg/개 "
           "(PLA 100%%)" % (sz["G"]["w_rim"], rim.volume, m_rim))
-    print("     [정직] vehicle.INFILL_TIRE = 0.35 는 이 설계에 **더 이상 맞지 않는다**")
-    print("            (V스포크는 형상으로 비우므로 100% 채움이 전제다). 소유 밖이라")
-    print("            수정하지 않았다 - BOM 은 현재 타이어 질량을 0.35배로 낮게 본다.")
+    print("     [주] V스포크는 형상으로 비우므로 100% 채움이 전제다"
+          " (vehicle.INFILL_TIRE 는 1.00, 박벽 부츠는 TPU_THINWALL 로 분리).")
 
     # ---------------- 8) 프린트 가이드 ----------------
     print("-" * 78)

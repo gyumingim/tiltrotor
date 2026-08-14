@@ -38,6 +38,19 @@ from femtools.ccxtools import FemToolsCcx
 
 
 # ----------------------------------------------------------------------------
+# Single-source-of-truth reader (must come before the constants below)
+# ----------------------------------------------------------------------------
+# This file runs under freecadcmd's OWN Python, which has no build123d/numpy,
+# so `from ev.frame3d import AL_YIELD` cannot work here. const_value() parses
+# ONE module with ast and evaluates it statically -- no import, no execution.
+# It RAISES when the source of truth is missing; it must never fall back to a
+# literal, because a silent fallback is exactly how `MASS_KG = 337.0` survived
+# a design-mass change for a week (see car/PDG.md gate G3).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from ev.pdg.scan import const_value          # noqa: E402  (stdlib-only, no import of ev)
+
+
+# ----------------------------------------------------------------------------
 # Problem definition
 # ----------------------------------------------------------------------------
 L   = 2100.0      # beam length / wheelbase [mm]
@@ -47,7 +60,19 @@ H   = 80.0        # section height [mm]
 E_MPa   = 69000.0     # Young's modulus 6063-T5 [MPa = N/mm^2]
 NU      = 0.33        # Poisson ratio
 RHO_SI  = 2700.0      # density [kg/m^3]  (static solve => does not affect result)
-YIELD   = 145.0       # yield stress [MPa] (for margin reporting)
+
+# --- allowable: SINGLE SOURCE OF TRUTH (frame3d.AL_YIELD), was `YIELD = 145.0`
+# 145 MPa is the MatWeb/Gabrian *typical* yield of 6063-T5. A typical value is
+# not a design allowable: no mill certifies it and half the population is below
+# it. The specified MINIMUM is 110 MPa, and two independent standards agree --
+#   KS D 6759   A6063-T5, t <= 12 mm : yield >= 110 N/mm^2
+#   ASTM B221   6063-T5, up thru 0.500 in : 16.0 ksi = 110.3 MPa
+# Our profile walls are ~5.6 mm, inside both brackets. Reporting margins against
+# 145 inflated every frame FoS by 145/110 = 1.32 in the OPTIMISTIC direction on
+# the primary occupant-carrying structure. Evidence + citation grades:
+#   car/research/04-al-yield-single-source.md
+#   car/PDG.md gate G2 (the graph check that caught the split)
+YIELD = const_value("frame3d", "AL_YIELD")   # [MPa] 6063-T5 specified minimum
 
 # --- design mass: SINGLE SOURCE OF TRUTH, not a local re-declaration ---------
 # This was hardcoded `MASS_KG = 337.0` -- the aluminium/steel-era total mass.
@@ -56,18 +81,9 @@ YIELD   = 145.0       # yield stress [MPa] (for margin reporting)
 # 337 kg car for a week. Nothing flagged it because a plain text grep for
 # "337" is drowned in false positives -- see car/PDG.md gate G3, which scopes
 # the search to module-level constants and finds exactly the two real sites.
-#
-# We read the canonical constant with ast (NO import): freecadcmd runs a
-# different Python that has no build123d/numpy, so `from ev.driveline_pla
-# import M_TOTAL_KG` cannot work here. const_value() raises if the source of
-# truth is missing -- it must never fall back to a literal silently, because a
-# silent fallback is exactly how 337.0 survived.
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from ev.pdg.scan import const_value          # noqa: E402  (stdlib-only, no import of ev)
-
 MASS_KG = const_value("driveline_pla", "M_TOTAL_KG")   # [kg] incl. occupant
-G       = 9.81        # gravity [m/s^2]
-DYN     = 2.0         # dynamic factor
+G       = const_value("driveline_pla", "G_ACC")        # gravity [m/s^2]
+DYN     = const_value("suspension3d", "DYN")           # bump dynamic factor
 W_TOTAL = MASS_KG * G * DYN            # total load [N]
 w_line  = W_TOTAL / L                  # equivalent UDL [N/mm]
 PRESS   = W_TOTAL / (L * B)            # pressure on top face [MPa]
@@ -262,8 +278,14 @@ def main():
              "PASS" if pass_disp else "FAIL"))
     print("  OVERALL VALIDATION : %s" % overall)
     print(line)
-    print("  Yield margin: sigma_vm %.1f MPa vs yield %.0f MPa  (FoS = %.1f)"
-          % (fea_stress, YIELD, YIELD / fea_stress))
+    fos = YIELD / fea_stress
+    print("  Yield margin: sigma_vm %.1f MPa vs yield %.0f MPa  (FoS = %.1f)  %s"
+          % (fea_stress, YIELD, fos, "OK" if fos >= 2.0 else "*** BELOW 2.0 ***"))
+    print("  Allowable source: frame3d.AL_YIELD (single source of truth, read")
+    print("    with pdg.scan.const_value -- no literal here). %.0f MPa is the" % YIELD)
+    print("    SPECIFIED MINIMUM yield of 6063-T5 (KS D 6759 t<=12mm; ASTM B221")
+    print("    up thru 0.500in = 16.0 ksi), NOT the 145 MPa typical value this")
+    print("    script used until 2026-08-07 -- see car/research/04-al-yield-*.md")
     print("  NOTE: solid-section model. Real T-slot 8080 I ~= 1.54e6 mm^4")
     print("        (~45%% of solid) => real spine deflects ~2.2x these values.")
     print(line)

@@ -14,13 +14,13 @@
 | req (requirements.json) | 39 | retires (quantity→폐기값) | 2 |
 | check (checks + result_probe) | 9 | verifies (req→check) | 46 |
 | quantity (registry 등가클래스) | 7 | evidences (req→const\|module\|artifact) | 137 |
-| artifact (매니페스트 등재 / 실재) | 5 / 240 | ran (check→validation_runs) | 9 |
+| artifact (매니페스트 등재 / 실재) | 19 / 240 | ran (check→validation_runs) | 9 |
 
 정적평가 커버리지 **91.6%** (568/620) — `ast.literal_eval` 단독 77.9% 대비 +13.7%p. 그중 수치 스칼라 442개.
 
-실행 1.268s (파싱 0.454s + 평가 0.002s). 무거운 패키지 임포트: **0개** — OCC 가 OOM 으로 죽어도 이 게이트는 돈다.
+실행 1.429s (파싱 0.499s + 평가 0.003s). 무거운 패키지 임포트: **0개** — OCC 가 OOM 으로 죽어도 이 게이트는 돈다.
 
-`content_sha256` = `59834e8cc17dacf09a1162dd0652ee76c69bb4e5417a6fdd7bcd3e109483db92`
+`content_sha256` = `f528657b2f59c64d0c85cac6cbb30b5baa100910fb48cb5738f3153b02737810`
 
 이 문서에서 **벽시계(위 실행시간 줄)를 뺀 전량**이 저 해시로 잠겨 있다. 캐시를
 지우고 다시 돌리면 해시가 같아야 한다 — 그것이 '이 문서는 진실원천이 아니라

@@ -30,7 +30,8 @@ Load case (identical to the hand-calc)
   W = driveline_pla.M_TOTAL_KG * 9.81 * 2.0 dyn as a UDL over span L = 2100 mm,
   applied as uniform pressure on the top face; simply supported at the two axle
   cross-member lines (pin at x=0, roller at x=L). 6063-T5: E=69000, nu=0.33,
-  yield 110 MPa (ASTM B221 min, conservative).
+  yield = frame3d.AL_YIELD (single source of truth; specified minimum, not the
+  typical value -- see car/research/04-al-yield-single-source.md).
 
 Units: mm-N-tonne (CalculiX consistent) => stress in MPa. ASCII-only prints (cp949).
 """
@@ -45,6 +46,18 @@ import Part
 import ObjectsFem
 from femmesh.gmshtools import GmshTools
 from femtools.ccxtools import FemToolsCcx
+
+
+# ----------------------------------------------------------------------------
+# Single-source-of-truth reader (must come before the constants below)
+# ----------------------------------------------------------------------------
+# This file runs under freecadcmd's OWN Python, which has no build123d/numpy,
+# so `from ev.frame3d import AL_YIELD` cannot work here. const_value() parses
+# ONE module with ast and evaluates it statically -- no import, no execution.
+# It RAISES rather than falling back to a literal: a silent fallback is how
+# `MASS_KG = 337.0` survived a design-mass change (car/PDG.md gate G3).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from ev.pdg.scan import const_value          # noqa: E402  (stdlib-only)
 
 
 # ----------------------------------------------------------------------------
@@ -63,21 +76,25 @@ R_FILLET = 0.0    # interior hole corners left SHARP: filleting the 2100 mm-long
 E_MPa   = 69000.0     # Young's modulus 6063-T5 [MPa]
 NU      = 0.33        # Poisson ratio
 RHO_SI  = 2700.0      # density [kg/m^3] (static solve => irrelevant to result)
-YIELD   = 110.0       # 6063-T5 min yield [MPa] (matches frame3d AL_YIELD)
+
+# --- allowable: SINGLE SOURCE OF TRUTH (frame3d.AL_YIELD) --------------------
+# Was `YIELD = 110.0` with the comment "matches frame3d AL_YIELD" -- a comment
+# claiming a link the code did not have. It happened to hold the right number
+# while its companion fea_frame.py held 145.0, so the two FEA scripts reported
+# safety factors against DIFFERENT allowables for the same alloy. 110 MPa is the
+# SPECIFIED MINIMUM yield of 6063-T5 (KS D 6759 A6063-T5 t<=12 mm: 110 N/mm^2;
+# ASTM B221 6063-T5 up thru 0.500 in: 16.0 ksi = 110.3 MPa). Evidence and
+# citation grades: car/research/04-al-yield-single-source.md
+YIELD = const_value("frame3d", "AL_YIELD")   # [MPa] 6063-T5 specified minimum
 
 # --- design mass: SINGLE SOURCE OF TRUTH, not a local re-declaration ---------
 # Was hardcoded `MASS_KG = 337.0` (aluminium/steel-era mass). The constitution
 # moved to 150 kg incl. occupant on 2026-07-31 (commit 4abf65a); this file kept
-# solving a 337 kg car. Read the canonical constant with ast (NO import) --
-# freecadcmd's Python has no build123d/numpy. const_value() raises rather than
-# falling back to a literal: a silent fallback is how 337.0 survived.
+# solving a 337 kg car.
 # See car/PDG.md gate G3 (scoped literal search; exactly 2 real sites).
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from ev.pdg.scan import const_value          # noqa: E402  (stdlib-only)
-
 MASS_KG = const_value("driveline_pla", "M_TOTAL_KG")   # [kg] incl. occupant
-G       = 9.81
-DYN     = 2.0
+G       = const_value("driveline_pla", "G_ACC")        # gravity [m/s^2]
+DYN     = const_value("suspension3d", "DYN")           # bump dynamic factor
 W_TOTAL = MASS_KG * G * DYN
 w_line  = W_TOTAL / L                  # UDL [N/mm]
 PRESS   = W_TOTAL / (L * B)            # top-face pressure [MPa]
@@ -368,9 +385,16 @@ def main():
              "PASS" if pass_disp else "FAIL"))
     print("  OVERALL VALIDATION  : %s" % overall)
     print(line)
-    print("  FEA-based safety factor: yield %.0f / fiber %.1f MPa = %.2f"
-          % (YIELD, cmp_stress, YIELD / cmp_stress))
-    print("  Hand-calc SF (%.1f MPa)  = %.2f" % (an_stress, YIELD / an_stress))
+    sf_fea = YIELD / cmp_stress
+    sf_hand = YIELD / an_stress
+    print("  FEA-based safety factor: yield %.0f / fiber %.1f MPa = %.2f  %s"
+          % (YIELD, cmp_stress, sf_fea,
+             "OK" if sf_fea >= 2.0 else "*** BELOW 2.0 ***"))
+    print("  Hand-calc SF (%.1f MPa)  = %.2f  %s"
+          % (an_stress, sf_hand, "OK" if sf_hand >= 2.0 else "*** BELOW 2.0 ***"))
+    print("  Allowable source: frame3d.AL_YIELD via pdg.scan.const_value (no")
+    print("    literal here). %.0f MPa = 6063-T5 SPECIFIED MINIMUM yield" % YIELD)
+    print("    (KS D 6759 t<=12mm; ASTM B221 up thru 0.500in = 16.0 ksi).")
     print(line)
     print("  HONEST NOTE: the hand-calc models the spine as an isolated simply-")
     print("  supported beam. The real frame also has the two 4080 axle cross-")
