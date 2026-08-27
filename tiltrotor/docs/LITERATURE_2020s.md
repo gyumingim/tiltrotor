@@ -454,3 +454,91 @@ CEAS 2026 훨플러터 논문은 **ATTILA 실험에서 설명되지 않던 감�
 
 착륙장치 설계, 조류충돌, UTM/교통관리, 복합재 제조공정 상세, 재료 데이터베이스,
 풍동 벽간섭 보정 상세(Glauert 보정 언급만 확보), 스와시플레이트 기구 상세.
+
+---
+# 3차 수집 (검색 20회 추가 — 누적 68회)
+
+## 32. VLM 자체의 개선 (우리 공력 엔진 직결)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| Improvements in vortex lattice method for supersonic wings: V&V (CEAS) | 2026 | https://link.springer.com/article/10.1007/s13272-026-00982-y |
+| Improved VLM for drag prediction using shock cone modelling | 2025 | https://link.springer.com/article/10.1007/s00366-025-02192-2 |
+| **Appropriate Lift Slope Model for Nonlinear Vortex Lattice Method** (J. Aircraft) | 2025 | https://doi.org/10.2514/1.C038299 |
+| Advancements in VLM for Improved Low-order Supersonic (박사논문 PDF) | 2025 | https://uhra.herts.ac.uk/id/eprint/26212/1/17031189%20JOSHI%20Hemant%20Final%20submission%20October%202025.pdf |
+| A non-linear unsteady VLM for aeroelastic analysis (ERF PDF) | - | https://dspace-erf.nlr.nl/server/api/core/bitstreams/75cf2c4b-c26d-483c-ab58-bb9cc49db303/content |
+| Viscous extension of the Unsteady Vortex Lattice Method | - | https://www.researchgate.net/publication/338879914 |
+
+`[검색확인]`: **비선형 VLM(양력기울기 모델)·점성확장 UVLM**이 실속 근처 정확도를 올린다.
+우리는 AeroSandbox VLM + NeuralFoil 극선 결합 — 같은 계열의 개선이 문헌에 정리돼 있다.
+
+## 33. 코액시얼/반전 로터 BEMT
+
+| Iterative BEMT extended to model coaxial rotor performance in hover | 2025 | https://www.sciencedirect.com/science/article/pii/S1270963825001932 |
+| Rotor Performance Predictions for UAM: Single vs. Coaxial Rigid Rotors (오픈) | 2024 | https://doi.org/10.3390/aerospace11030244 |
+| A Reformulated-VPM-Based Multi-Objective Design Optimization for Proprotor in Hover and High-Altitude Cruise (오픈) | 2024 | https://doi.org/10.3390/aerospace11110906 |
+
+`[검색확인]`: 하이브리드 BEMT-URANS로 단일로터 추력·토크 **평균 4% 이내**, 코액시얼 **5% 이내** 예측.
+
+## 34. 안전성·신뢰도·인증 (정량 목표치 확보)
+
+| Functional Hazard Assessment for the eVTOL (NASA/TM-20210024234, PDF) | 2022 | https://ntrs.nasa.gov/api/citations/20210024234/downloads/NASA-TM-20210024234.pdf |
+| Design Concepts to Meet EASA SC-VTOL-01 Single Failure Criteria (NTRS PDF) | 2022 | https://ntrs.nasa.gov/api/citations/20220005985/downloads/20220422a%20Propulsion_Committee-Single_Failures_06.pdf |
+| A comprehensive review of reliability factors in all-electric aviation (CEAS) | 2026 | https://link.springer.com/article/10.1007/s13272-026-00964-0 |
+| System dynamics analysis of development risks in emerging eVTOL | 2025 | https://www.sciencedirect.com/science/article/abs/pii/S0957417425039788 |
+| Crashworthiness analysis and optimization for eVTOL vehicles (CJA) | 2024 | https://www.sciopen.com/article/10.7527/S1000-6893.2024.31282 |
+
+`[검색확인]`: 추진계 고장률 **10^-4/비행시간 급**, 쿼드콥터 구성이 **7.97x10^-4/hr로 최악**.
+EASA SC-VTOL는 **단일고장 무재앙 + 재앙사건 10^-9/hr 미만**을 요구 — 멀티로터가 이를 만족하기 어렵다는 것이
+문헌의 공통 지적. **공통원인고장(CCF) 정량화는 미해결**.
+
+## 35. 착륙·해상운용
+
+| Composite Skid Landing Gear Optimal Design for Light VTOL UAV | 2020 | https://www.researchgate.net/publication/344015528 |
+| A Review on VTOL Autonomous Landing Strategies on Naval Dynamic Surfaces (PDF) | 2024 | https://eurognc.ceas.org/archive/EuroGNC2024/pdf/CEAS-GNC-2024-048.pdf |
+| Visual Servoing MPC for Autonomous Shipboard Rotorcraft Landing in High Sea States (JGCD) | 2025 | https://arc.aiaa.org/doi/10.2514/1.G009512 |
+| An Active Flow Control over the Ship Deck for Helicopter Shipboard Operations (오픈) | 2024 | https://doi.org/10.3390/aerospace11020119 |
+
+`[검색확인]`: **착륙 단계가 전 항공사고의 44.4%**, 무인기 사고 중 착륙 관련이 **최대 80%**.
+KARI TR-60이 해경 함정(10kt 항주) 이착함 시험을 완료한 것과 직결되는 영역.
+
+## 36. 도시 풍환경
+
+| Towards Safer UAV Operations in UAM: 3D Automated Modelling for CFD-Based Microweather (오픈) | 2025 | https://doi.org/10.3390/drones9110730 |
+| High-Resolution Urban Wind Risk Assessment Using UAV-CFD Integrated Modeling (오픈) | 2026 | https://doi.org/10.3390/su18073268 |
+| Integrating wind field analysis in UAV path planning (CJA) | 2025 | https://www.sciencedirect.com/science/article/pii/S1000936125002110 |
+| Research on Impact of Urban Extreme Wind Fields on UAV Flight Stability (오픈) | 2026 | https://www.mdpi.com/2076-3417/16/1/145 |
+| Hazardous flight region prediction for small UAV in urban area using DNN | 2021 | https://www.sciencedirect.com/science/article/abs/pii/S1270963821005708 |
+
+## 37. 소음 설치효과 · 재료 인증 · 기타
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| Aeroacoustic Optimization of Installed Propellers (NTRS PDF) | 2024 | https://ntrs.nasa.gov/api/citations/20240004643/downloads/Aeroacoustics_2024_paper-15.pdf |
+| Aeroacoustic installation effects in multi-rotorcraft: small drone model | 2022 | https://www.sciencedirect.com/science/article/abs/pii/S1270963822004369 |
+| Aerodynamic and aeroacoustic design optimization of UAVs using a surrogate model (JSV) | 2024 | https://www.sciencedirect.com/science/article/pii/S0022460X2400302X |
+| Acoustic and aerodynamic installation effect on phase-... (ERF 2025 PDF) | 2025 | https://elib.dlr.de/218434/1/ERF2025_626.pdf |
+| Rotor Blade Airfoil Design for High-Altitude Long-Endurance VTOL UAVs (ERF PDF) | - | https://dspace-erf.nlr.nl/server/api/core/bitstreams/293cde0a-eca3-45bb-b6c4-a192b51b798c/content |
+| Multi-objective Optimization for Propeller and Motor Size Selection in Electric UAV | 2024 | https://link.springer.com/chapter/10.1007/978-981-97-4010-9_66 |
+| Rapid Optimal Matching Design of Heterogeneous Propeller Propulsion (오픈) | 2025 | https://doi.org/10.3390/drones9100718 |
+| Impact of the Ceiling Effect on Thrust in Quadcopters (ASCE) | 2026 | https://ascelibrary.org/doi/10.1061/JAEEEZ.ASENG-6567 |
+| Materials and Energy-Centric Life Cycle Assessment for Drones: A Review (오픈) | 2025 | https://doi.org/10.3390/jcs9040169 |
+| Life-cycle sustainability assessment of eVTOL propulsion pathways | 2026 | https://www.sciencedirect.com/science/article/abs/pii/S0195925526003094 |
+| Bird strike damage and analysis of UAV airframe | 2019 | https://www.sciencedirect.com/science/article/pii/S245232161930054X |
+| Bird Strike-Induced Damage in Bio-Inspired Corrugated Helicoidal Laminates (AIAA J) | 2025 | https://arc.aiaa.org/doi/10.2514/1.J066182 |
+| Design and Control of a Coaxial Dual-rotor Tailsitter Based on **Swashplateless** Mechanism (arXiv) | 2025 | https://arxiv.org/html/2511.04251v1 |
+| Cyclic Blade Pitch Control **Without a Swashplate** for Small Helicopters (PDF) | 2018 | https://www.modlabupenn.org/wp-content/uploads/2018/05/paulos_cyclic_blade_pitch_JGCD_2018.pdf |
+| Wind tunnel blockage corrections for propellers (DTIC PDF) | - | https://apps.dtic.mil/sti/tr/pdf/AD1005600.pdf |
+| An Experimental Evaluation of Wind Tunnel Wall Correction (NASA PDF) | 1996 | https://rotorcraft.arc.nasa.gov/Publications/files/Langer_AHS96.pdf |
+
+`[검색확인]` 요점:
+- **설치 산란효과**로 드론 소음이 증폭 또는 차폐된다 — 로터 장착 위치가 음향 설계 변수.
+- 풍동 보정: **Glauert는 고정익용이라 로터에 부적합** → **Heyson 보정**이 로터 후류 모델과 호환.
+- 재료: FDM 폴리머의 **NCAMP B-basis 설계허용치**가 ULTEM 9085·HexPEKK에 존재
+  (우리 PLA는 이런 통계적 허용치가 없다 — 정직 한계로 기록할 항목).
+- **스와시플레이트리스**(모터 토크 변조로 사이클릭 생성)가 소형 로터에서 실증 — 기구 단순화 경로.
+
+## 38. 3차 수집 후 남은 미탐색
+
+UTM/교통관리 상세, 복합재 제조공정(RTM·필라멘트 와인딩), 블레이드 침식·보호,
+전자기 적합성(EMC)·낙뢰, 제조원가 추정, 페이로드 짐벌 통합.
