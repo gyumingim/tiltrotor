@@ -46,13 +46,26 @@ def _flap_margin(opt):
     return whirl_flutter_flap(opt.design, INP, opt.result)["margin_vs_required"]
 
 
-def test_default_path_unchanged_and_feasible():
-    """robust=False must stay the original feasible ~4.377 kg deterministic optimum
-    (the flap floor is applied ONLY under robust=True)."""
-    base, _ = _designs()
+def test_default_path_untouched_by_the_robust_option():
+    """robust=False must be a feasible deterministic optimum, and the flap floor
+    must NOT leak into it (that floor is a robust-only device).
+
+    What this test does NOT do any more is pin the mass to a literal. It used to
+    assert 4.377 kg, which quietly turned every legitimate design change into a
+    test failure: on 2026-08-07 the fuselage sizing was corrected (the pod had been
+    solved as a box while being built as a body of revolution, so it held only 75%
+    of its own payload+battery+avionics) and the mass moved to ~5.2 kg — a real
+    aircraft instead of an impossible one. The invariant worth protecting here is
+    the RELATIONSHIP between the two paths, not a snapshot of one of them.
+    """
+    base, rob = _designs()
     assert base.result.feasible
     assert base.result.cruise_LD > 3
-    assert abs(base.result.mtow_kg - 4.377) < 0.05     # unchanged deterministic design
+    assert 2 < base.result.mtow_kg < 20                 # buildable, not a snapshot
+    # The deterministic path must be the lighter/more efficient one: robustness is
+    # bought with mass, so if these ever cross, the flap floor has leaked.
+    assert base.result.mtow_kg <= rob.result.mtow_kg + 1e-9, (
+        "robust=True should cost mass; the deterministic path looks contaminated")
 
 
 def test_robust_returns_feasible_design():

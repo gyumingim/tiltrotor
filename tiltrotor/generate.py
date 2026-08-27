@@ -89,6 +89,23 @@ def main():
         w(f"fuselage {lay.fus_len_mm:.0f}x{lay.fus_width_mm:.0f}x{lay.fus_height_mm:.0f}mm | "
           f"static margin {r.static_margin*100:.0f}%")
         w("-" * 60)
+        # Configuration proportions: each component is sized by its own physics, so
+        # nothing else checks whether the ASSEMBLY reads as one aircraft. Out-of-band
+        # ratios must be fixed or written into proportions.ACCEPTED with a reason.
+        try:
+            from tiltrotor import proportions as _prop
+            _checks = _prop.from_layout(lay, dv, body_len_mm=lay.total_length_mm)
+            _bad = [c for c in _checks if not c.ok]
+            _acc = [c for c in _checks if c.accepted]
+            w(f"CONFIGURATION PROPORTIONS: {len(_checks)-len(_bad)-len(_acc)}/{len(_checks)} in band, "
+              f"{len(_acc)} accepted w/ reason, {len(_bad)} unexplained")
+            for _c in _checks:
+                if not _c.in_band:
+                    w(f"  {_c.verdict} {_c.key} {_c.value:.3f} (band {_c.lo:.2f}-{_c.hi:.2f})"
+                      + (f" — {_prop.ACCEPTED[_c.key].split('.')[0]}." if _c.accepted else ""))
+        except Exception as _e:                     # never let the gate break delivery
+            w(f"CONFIGURATION PROPORTIONS: unavailable ({_e})")
+        w("-" * 60)
         w("FLIGHT-WORTHINESS (all folded into the optimizer):")
         w(f"  feasible={r.feasible}  hover_ok={fc['hover_ok']}  controllable={fc['controllable']}")
         w(f"  battery: {bp['pack_voltage_V']:.0f}V {bp['capacity_Ah']:.1f}Ah, need >={bp['req_C_peak']:.0f}C  ok={bp['ok']}")

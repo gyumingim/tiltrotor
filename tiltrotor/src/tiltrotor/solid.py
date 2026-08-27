@@ -119,25 +119,13 @@ def _wing_with_channel(dv: DesignVars, wing, area_m2: float, x_le_root_mm: float
 # the right objective for a pod that must hold payload+battery. Applied as a
 # Haack nose (front FUS_NOSE_FRAC) + cylindrical mid + Haack boat-tail closing to
 # FUS_BASE_SCALE at the rear (where the tapered tail cone emerges).
-FUS_NOSE_FRAC = 0.30
-FUS_TAIL_FRAC = 0.55
-FUS_BASE_SCALE = 0.10
-
-
-def _haack(u: float, C: float = 1.0 / 3.0) -> float:
-    """Haack-series radius r/R at u in [0,1] (tip u=0 -> base r=R at u=1)."""
-    th = math.acos(max(-1.0, min(1.0, 1.0 - 2.0 * u)))
-    return math.sqrt(max(0.0, th - math.sin(2 * th) / 2.0
-                         + C * math.sin(th) ** 3)) / math.sqrt(math.pi)
-
-
-def _fus_scale(xi: float) -> float:
-    """Cross-section scale (0..1) along the fuselage fraction xi (0 nose, 1 tail)."""
-    if xi <= FUS_NOSE_FRAC:
-        return _haack(xi / FUS_NOSE_FRAC)
-    if xi >= FUS_TAIL_FRAC:
-        return FUS_BASE_SCALE + (1.0 - FUS_BASE_SCALE) * _haack((1.0 - xi) / (1.0 - FUS_TAIL_FRAC))
-    return 1.0
+# [2026-08-07] The profile moved to layout.py so that the VOLUME SIZING and the
+# BUILT SOLID share one definition. They used to be independent, and the sizing
+# solved for a box while the builder made a body of revolution filling 54% of it
+# — the pod came out 25% too small to hold its own contents. Importing here keeps
+# them from drifting again; test_proportions asserts the two agree.
+from .layout import (FUS_NOSE_FRAC, FUS_TAIL_FRAC, FUS_BASE_SCALE,  # noqa: F401
+                     haack as _haack, fus_scale as _fus_scale)
 
 
 # (x/L, width_scale, height_scale) sampled from the Haack formula (body of revolution:

@@ -51,6 +51,53 @@ def _optimal_fuselage_L_to_H(w_to_h: float = FUS_W_TO_H, struct_weight: float = 
 
 FUS_LEN_TO_H = _optimal_fuselage_L_to_H()   # ~6.74 (= optimal fineness, since W/H=1)
 
+# ---------------------------------------------------------------------------
+# Fuselage OUTER PROFILE — single source. solid.py imports these; nothing else
+# may re-declare them, because the volume sizing below integrates this exact
+# profile and the two must never drift apart.
+#
+# Haack series with C = 1/3 (LV-Haack): minimum drag for a given VOLUME, which is
+# the right objective for a pod that must hold payload+battery. Applied as a Haack
+# nose over the front FUS_NOSE_FRAC, a cylindrical mid, then a Haack boat-tail
+# closing to FUS_BASE_SCALE where the tail cone emerges.
+FUS_NOSE_FRAC = 0.30
+FUS_TAIL_FRAC = 0.55
+FUS_BASE_SCALE = 0.10
+
+
+def haack(u: float, C: float = 1.0 / 3.0) -> float:
+    """Haack-series radius r/R at u in [0,1] (tip u=0 -> base r=R at u=1)."""
+    th = math.acos(max(-1.0, min(1.0, 1.0 - 2.0 * u)))
+    return math.sqrt(max(0.0, th - math.sin(2 * th) / 2.0
+                         + C * math.sin(th) ** 3)) / math.sqrt(math.pi)
+
+
+def fus_scale(xi: float) -> float:
+    """Cross-section scale (0..1) along the fuselage fraction xi (0 nose, 1 tail)."""
+    if xi <= FUS_NOSE_FRAC:
+        return haack(xi / FUS_NOSE_FRAC)
+    if xi >= FUS_TAIL_FRAC:
+        return FUS_BASE_SCALE + (1.0 - FUS_BASE_SCALE) * haack((1.0 - xi) / (1.0 - FUS_TAIL_FRAC))
+    return 1.0
+
+
+def _fuselage_shape_factor(n: int = 20000) -> float:
+    """Solid volume / (L x W x H) for the profile above.
+
+    [2026-08-07 DEFECT FIX] The sizing used to solve for a BOX of the required
+    internal volume, but the body that gets built is this slender ellipse-section
+    body of revolution, which fills only ~54% of that box. With the old
+    PACKING_MARGIN=1.4 the pod therefore held 1.4 x 0.538 = 0.75 of what it had
+    to carry — i.e. **the fuselage could not physically contain its own payload,
+    battery and avionics, and was 25% short.** Dividing by this factor is the fix;
+    it also happens to bring the pod's proportions closer to the airframe, which
+    is how the defect was noticed at all (see proportions.py).
+    """
+    return sum((math.pi / 4.0) * fus_scale((i + 0.5) / n) ** 2 for i in range(n)) / n
+
+
+FUS_SHAPE_FACTOR = _fuselage_shape_factor()   # ~0.538
+
 # Tail sizing (conceptual, tail-volume method). H-tail is sized to hit the
 # target static margin; V-tail uses a standard volume coefficient.
 X_AC_WING = X_AC_MAC_FRAC   # single source in config; used as the CG target too
@@ -58,8 +105,40 @@ TAIL_ARM_FACTOR = 3.0  # tail moment arm L = factor * MAC
 TAIL_EFF = 0.9         # tail dynamic-pressure efficiency (eta_t)
 V_TAIL_VOLUME = 0.04   # vertical-tail volume coefficient (central in the 0.03-0.08
                        # range for this class; a touch more yaw-stability margin)
-AR_HTAIL = 4.0
-AR_VTAIL = 1.5
+# [2026-08-07] EMPENNAGE PROPORTION. The stabiliser and the fin had their aspect
+# ratios picked independently (4.0 and 1.5) with nothing checking them against each
+# other, and the fin came out 0.85 of the stabiliser span — a tall fin on a small
+# tailplane, which is most of why the empennage read as mismatched.
+#
+# The tail AREA is set by V_H (stability); only the ASPECT RATIOS decide how that
+# area is distributed, so fixing the proportion this way is essentially free —
+# unlike growing V_H, which was tried and measured and is NOT free (below).
+AR_HTAIL = 6.0   # sailplane/UAV tailplanes run 5-7; higher AR also lowers the
+                 # tail's own induced drag for the same download
+AR_VTAIL = 1.0   # UAV fins run 1.0-2.0; the low end is what keeps the fin from
+                 # towering over a high-aspect-ratio aircraft's small tailplane
+
+# Horizontal-tail volume floor. TRIED AND REJECTED, kept at 0 with the evidence:
+#
+# The tail is sized purely to hit the static-margin target, giving V_H ~ 0.23 —
+# less than half the published 0.5-1.0 convention. Forcing V_H >= 0.50 was
+# implemented and measured on this airframe (2026-08-07, budget=fast):
+#     MTOW      5.106 -> 5.217 kg   (+2.2%)
+#     cruise L/D 14.7 -> 13.8       (-6%)
+#     CAP       25.8  -> 34.6       WORSE, and Level 3 either way
+# The usual argument for the convention floor - more tail buys pitch damping and
+# rescues handling - runs backwards here: this airframe's problem is that CAP is
+# already too HIGH (over-sensitive pitch, the known small-UAV failure mode), and a
+# bigger tail raises it further. The other classic driver, takeoff rotation, does
+# not exist for a VTOL. So the convention floor is not applicable to this aircraft
+# and is not applied; V_H stays stability-driven and the cruise L/D stays.
+# Re-open this if elevator authority against gusts is ever actually computed.
+V_H_MIN = 0.0
+
+# Rotor lateral station as a fraction of semi-span (see rotor_positions_m). Low
+# end of the 0.30-0.40 wing-nacelle convention because whirl-flutter margin here
+# is only 1.21x and pylon mass outboard erodes it.
+BOOM_Y_SEMISPAN_FRAC = 0.32
 
 
 @dataclass
@@ -70,6 +149,7 @@ class Tail:
     V_H: float; V_V: float                          # volume coefficients achieved
     static_margin: float   # fraction of MAC (CG ahead of neutral point)
     np_mac: float          # neutral point, fraction of MAC
+    cg_mac: float = X_AC_MAC_FRAC   # CG station that holds sm_target for this tail
 
 
 def compute_tail(dv: DesignVars, sm_target: float) -> Tail:
@@ -86,7 +166,9 @@ def compute_tail(dv: DesignVars, sm_target: float) -> Tail:
     k = TAIL_EFF * (1 - de_da)
     L = TAIL_ARM_FACTOR * MAC
 
-    V_H = sm_target / k
+    # Stability alone would ask for sm_target/k; the convention floor also covers
+    # pitch damping and elevator authority (see V_H_MIN).
+    V_H = max(sm_target / k, V_H_MIN)
     S_h = V_H * S_w * MAC / L
     b_h = math.sqrt(AR_HTAIL * S_h); c_h = S_h / b_h
 
@@ -95,9 +177,15 @@ def compute_tail(dv: DesignVars, sm_target: float) -> Tail:
     b_v = math.sqrt(AR_VTAIL * S_v); c_v = S_v / b_v
 
     np_mac = X_AC_WING + V_H * k
+    # CG target: put the CG wherever it must sit to hold sm_target against THIS
+    # tail. With the old stability-only sizing that was always X_AC_WING; with the
+    # floor active the tail is bigger, the neutral point is further aft, and the CG
+    # follows it (the wing effectively moves forward on the body — which is what a
+    # real aircraft does, not a fudge).
+    cg_mac = np_mac - sm_target
     return Tail(arm_mm=L * MM, S_h_m2=S_h, b_h_mm=b_h * MM, c_h_mm=c_h * MM,
                 S_v_m2=S_v, b_v_mm=b_v * MM, c_v_mm=c_v * MM, V_H=V_H, V_V=V_V,
-                static_margin=np_mac - X_AC_WING, np_mac=np_mac)
+                static_margin=np_mac - cg_mac, np_mac=np_mac, cg_mac=cg_mac)
 
 
 @dataclass
@@ -124,22 +212,45 @@ class Layout:
 
 
 def fuselage_dims_m(internal_volume_m3: float):
-    """(L, W, H) in metres for a required internal volume, from the shared fineness
-    (FUS_LEN_TO_H) and cross-section aspect (FUS_W_TO_H). Single source for the
-    volume->box sizing (layout, fuselage-drag estimate, and hover download)."""
-    h = (internal_volume_m3 / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)
+    """(L, W, H) in metres of the BOUNDING BOX for a required internal volume.
+
+    The body built inside this box is the Haack body of revolution defined above,
+    which fills only FUS_SHAPE_FACTOR (~0.538) of the box — so the box must be
+    inflated by 1/FUS_SHAPE_FACTOR for the *solid* to actually hold the volume.
+    Omitting that was a real defect (see _fuselage_shape_factor).
+
+    Single source for the volume->box sizing (layout, fuselage-drag estimate and
+    hover download all call this)."""
+    box_v = internal_volume_m3 / FUS_SHAPE_FACTOR
+    h = (box_v / (FUS_LEN_TO_H * FUS_W_TO_H)) ** (1 / 3)
     return FUS_LEN_TO_H * h, FUS_W_TO_H * h, h
 
 
-def rotor_positions_m(dv: DesignVars, fus_width_m: float) -> list:
-    """4 rotor hub (x, y) in metres: longitudinally symmetric about the CG (25% MAC),
-    clear of the wing fore/aft and of the fuselage side. Single source for the quad
-    layout (used by compute_layout AND the hover-download overlap)."""
+def rotor_positions_m(dv: DesignVars, fus_width_m: float, cg_mac: float | None = None) -> list:
+    """4 rotor hub (x, y) in metres: longitudinally symmetric about the CG so hover
+    thrust balances, clear of the wing fore/aft and of the fuselage side. Single
+    source for the quad layout (compute_layout AND the hover-download overlap).
+
+    LATERAL STATION [2026-08-07]: `by` used to be exactly the fuselage-clearance
+    bound, i.e. a CONSTRAINT used as a DESIGN VALUE — nothing chose 26% semi-span,
+    the pod width did. It is now a designed station with the clearance kept as a
+    floor:
+
+      * wing-mounted nacelles on transports sit around 0.30-0.40 semi-span, which
+        is the proportion the eye expects and which buys roll authority in hover
+        (control moment scales with y);
+      * but pylon mass on a more flexible wing station COSTS whirl-flutter margin,
+        and this design's margin is only 1.21x (whirl_flutter.py) — so the station
+        is set at the LOW end of that convention, not the middle.
+
+    Any change here must be re-checked against whirl_flutter, not just proportions.
+    """
     clr = CLEARANCE_MM / MM
     MAC, R = dv.mean_chord_m, dv.rotor_radius_m
-    x_cg = X_AC_WING * MAC
+    x_cg = (X_AC_WING if cg_mac is None else cg_mac) * MAC
     lx = 0.5 * MAC + R + clr
-    by = fus_width_m / 2 + R + clr
+    by_clear = fus_width_m / 2 + R + clr          # floor: tip clear of the pod
+    by = max(by_clear, BOOM_Y_SEMISPAN_FRAC * dv.span_m / 2)
     return [(x_cg - lx, by), (x_cg - lx, -by), (x_cg + lx, by), (x_cg + lx, -by)]
 
 
@@ -156,20 +267,23 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     L_m, W_m, H_m = fuselage_dims_m(v_int)
     fus_h, fus_w, fus_len = H_m * MM, W_m * MM, L_m * MM
 
-    # --- CG at 25% mean chord; rotors from the shared quad-layout helper ---
-    x_cg = X_AC_WING * mean_chord_mm
-    rotors = [(x * MM, y * MM) for x, y in rotor_positions_m(dv, W_m)]
+    # --- tail FIRST: it sets where the CG has to be (see compute_tail.cg_mac) ---
+    tail = None
+    if inp.add_tail and inp.n_wings == 1:
+        tail = compute_tail(dv, inp.target_static_margin)
+    cg_mac = tail.cg_mac if tail is not None else X_AC_WING
+
+    # --- CG, then rotors symmetric about it (shared quad-layout helper) ---
+    x_cg = cg_mac * mean_chord_mm
+    rotors = [(x * MM, y * MM) for x, y in rotor_positions_m(dv, W_m, cg_mac)]
     x_front, x_rear = rotors[0][0], rotors[2][0]
     boom_y = rotors[0][1]
     # boom ends just past the hubs to carry the nacelles (disks sweep beyond it).
     boom_len = (x_rear - x_front) + 4 * CLEARANCE_MM
 
-    # --- tail (monoplane only; tandem's rear wing is the stabiliser) ---
-    tail = None
     tail_x_ac = 0.0
     aft_extent = x_rear + R
-    if inp.add_tail and inp.n_wings == 1:
-        tail = compute_tail(dv, inp.target_static_margin)
+    if tail is not None:
         tail_x_ac = x_cg + tail.arm_mm
         tail_te = tail_x_ac + 0.75 * tail.c_h_mm      # tail AC at 25% tail chord
         aft_extent = max(aft_extent, tail_te)

@@ -104,12 +104,20 @@ def test_limiting_condition_fires_on_c_rate():
     inp = DesignInputs()
     r = evaluate(DV, inp)
     full = da.hot_day_performance(DV, inp, r)
-    # req_C_peak spans ~9.6..11.1 over the grid; a 10.5C pack fails the thin-air corner.
+    # Pick the C-rating FROM the grid rather than pinning a number: the demanded
+    # C-rate moves whenever the airframe changes (the 2026-08-07 fuselage-volume
+    # fix shifted it from ~9.3-10.7 to ~9.1-10.4 by growing the pod, the mass and
+    # therefore the battery). A hardcoded 10.5C silently stopped straddling the
+    # range and the test failed for a reason that had nothing to do with the
+    # behaviour under test. Straddle it by construction instead.
+    cs = [g["req_C_peak"] for g in full["grid"]]
+    c_pick = 0.5 * (min(cs) + max(cs))          # inside the grid by construction
+    assert min(cs) < c_pick < max(cs)
     inp_lowC = DesignInputs()
-    inp_lowC.battery_c_rating = 10.5
+    inp_lowC.battery_c_rating = c_pick
     out = da.hot_day_performance(DV, inp_lowC, r)
     lc = out["limiting_condition"]
-    assert lc is not None, "limiting condition should fire with a 10.5C pack"
+    assert lc is not None, f"limiting condition should fire with a {c_pick:.2f}C pack"
     assert not lc["c_rate_ok"]
     failing = [g for g in out["grid"] if (g["hover_margin"] < 1.0 or not g["c_rate_ok"])]
     assert lc["hover_power_W"] == min(g["hover_power_W"] for g in failing)

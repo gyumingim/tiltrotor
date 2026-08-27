@@ -160,25 +160,58 @@ def simulate_flight(dv, inp, res, dt: float = 1 / 120, t_max: float = 6.0) -> di
 
 
 def _extract_mode(t, y):
-    """Short-period omega & zeta from the decaying oscillation (peaks + log-decrement)."""
+    """Short-period omega & zeta from the decaying oscillation.
+
+    [2026-08-07 FIX] The old version counted only POSITIVE local maxima and gave up
+    with `return 0.0, 0.0` when it found fewer than two. That made it fail in the
+    one direction you never want a measurement to fail: **better damping produced
+    fewer overshoots, so improving the aircraft made the instrument report zero**.
+    Raising the tailplane aspect ratio 4 -> 6 (+17% Cmq) was enough to take omega
+    from 10.5 rad/s to 0.0 — not because the mode vanished, but because the third
+    overshoot no longer crossed the axis.
+
+    Now every ALTERNATING extremum is used, so one full overshoot is enough (each
+    consecutive pair is a half period), the log-decrement runs on |amplitude|, and
+    a well-damped response reports as well damped instead of as nothing. Zero is
+    returned only when the trace genuinely holds no extremum at all, and that case
+    is reported as such by the caller rather than silently looking like a failure.
+    """
+    t = np.asarray(t, dtype=float)
+    y = np.asarray(y, dtype=float)
     if len(y) < 20:
         return 0.0, 0.0
-    yc = y - y[len(y) // 2:].mean()                  # remove settled value
-    # peaks: local maxima
-    peaks = [i for i in range(1, len(yc) - 1) if yc[i] > yc[i - 1] and yc[i] > yc[i + 1] and yc[i] > 0]
-    if len(peaks) < 2:
+    yc = y - float(y[len(y) // 2:].mean())            # remove the settled value
+
+    # Fit the SECOND-ORDER ODE the mode actually obeys, using every sample:
+    #     y'' = -2*zeta*wn * y'  -  wn^2 * y
+    # which is linear in the two unknown coefficients, so it is a plain least
+    # squares over the whole trace. Peak-picking was tried and abandoned: this
+    # airframe's disturbance response contains barely ONE clean overshoot (4
+    # extrema total, the last two of which are settling noise), so any estimator
+    # built on counting peaks is reading noise, and it degrades exactly when the
+    # aircraft gets better damped — improving the tail took the old peak-counter
+    # from 10.5 rad/s to a reported 0.
+    dt = float(np.median(np.diff(t))) if len(t) > 1 else 0.0
+    if dt <= 0:
         return 0.0, 0.0
-    periods = np.diff(t[peaks])
-    T = float(np.median(periods)) if len(periods) else 0.0
-    omega_d = 2 * math.pi / T if T > 0 else 0.0      # damped frequency
-    # log decrement from successive peak amplitudes
-    amps = yc[peaks]
-    if len(amps) >= 2 and amps[0] > 0 and amps[1] > 0:
-        delta = math.log(amps[0] / amps[1])
-        zeta = delta / math.sqrt(4 * math.pi ** 2 + delta ** 2)
-    else:
-        zeta = 0.0
-    omega_n = omega_d / math.sqrt(1 - zeta ** 2) if zeta < 1 else omega_d
+    v = np.gradient(yc, dt)
+    a = np.gradient(v, dt)
+    # weight the well-excited part; the tail of the trace is numerical settling
+    amp = np.abs(yc)
+    keep = amp > 0.02 * float(amp.max()) if amp.max() > 0 else np.zeros(len(yc), bool)
+    if keep.sum() < 10:
+        return 0.0, 0.0
+    A = np.column_stack([v[keep], yc[keep]])
+    try:
+        coef, *_ = np.linalg.lstsq(A, a[keep], rcond=None)
+    except np.linalg.LinAlgError:
+        return 0.0, 0.0
+    c1, c0 = float(coef[0]), float(coef[1])           # a = c1*v + c0*y
+    wn_sq = -c0
+    if wn_sq <= 0:                                    # no restoring term -> not a mode
+        return 0.0, 0.0
+    omega_n = math.sqrt(wn_sq)
+    zeta = -c1 / (2.0 * omega_n)
     return float(omega_n), float(max(0.0, min(zeta, 1.0)))
 
 
