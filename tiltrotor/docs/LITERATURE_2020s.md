@@ -254,3 +254,203 @@ rVPM은 **큰 틸트각에서 정확도 저하** → Truong 딥스톨 해석식�
 착빙, 착륙장치, 스와시플레이트·조종기구 상세, 구조건전성 모니터링(SHM), 수소·하이브리드 상세,
 군집·교통관리(UTM), 풍동 벽간섭 보정 상세, 복합재 제조공정, 재료 데이터베이스,
 지상공진 최신(2025 inerter 기반 흡진기 1건만 확인).
+
+---
+# 2차 수집 (2026-08-07 후반, 검색 24회 추가 — 누적 48회)
+
+§16 "안 판 영역"을 소진하는 방향으로 24회 더 돌렸다. 아래는 **1차에 없던 것만**.
+
+## 17. 전환 트림 — 1차보다 더 직접적인 것들
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| **Minimum-Power Trim of Overactuated Multi-Tiltrotor Aircraft in Transition** (J. Aircraft) | 2024 | https://arc.aiaa.org/doi/10.2514/1.C038007 |
+| Optimal Performance Trim Procedure for Multirotor VTOL Vehicles (J. Aircraft) | 2023 | https://arc.aiaa.org/doi/10.2514/1.C037486 |
+| Experimental Dynamic Characterization of a Standalone Tilt-Rotor for VTOL UAV Transition Flight | 2025 | https://www.researchgate.net/publication/401496050 |
+| Effect of Dynamic Tilting Speed on Flow Field of Distributed Multi-Propeller Tilt-Wing in Transition | 2025 | https://doi.org/10.3390/machines13121130 |
+| Subscale Tiltrotor eVTOL Aircraft Dynamic Modeling and Flight Control (**NTRS PDF**) | 2025 | https://ntrs.nasa.gov/api/citations/20250003662/downloads/SimmonsEtAl_RS_FDC_Software_VFS81_v04282025.pdf |
+| A Learning-based Control Methodology for Transitioning VTOL UAVs (**arXiv**) | 2025 | https://arxiv.org/pdf/2512.03548 |
+| Trim and stability analysis of tiltrotor based on numerical continuation method | 2018 | http://www.jasp.com.cn/hkdlxb/en/article/doi/10.13224/j.cnki.jasp.2018.01.029 |
+
+**최우선 후보**: 최소동력 트림 논문은 **3자유도 종방향 모델 + 경사도 기반 최적화로 전환 코리도 내
+등속·상승률별 동력최적 트림점**을 푼다. 우리 `conversion_corridor.py`가 필요로 하는 바로 그 정식이다.
+
+## 18. NASA 참조기체 · 사이징 코드 (전부 무료 — 무게모델 캘리브레이션 직결)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| **NDARC Theory Vol 1** (NASA/TP-20220000355) | 2022 | https://rotorcraft.arc.nasa.gov/Publications/files/Johnson%20TP-20220000355_v1.pdf |
+| **NDARC Theory Vol 2** | 2022 | https://rotorcraft.arc.nasa.gov/Publications/files/Johnson%20TP-20220000355_v2.pdf |
+| Design of a Multi-Tiltrotor Concept Vehicle for UAM (**NTRS PDF**) | 2023 | https://ntrs.nasa.gov/api/citations/20230007698/downloads/202305-Multi-Tiltrotor-Publication.pdf |
+| Design of a **Six**-Tiltrotor Concept Vehicle for UAM (**NTRS PDF**) | 2024 | https://ntrs.nasa.gov/api/citations/20240008060/downloads/1724_Jeong_Final_062524.pdf |
+| Design of a Tiltwing Concept Vehicle for UAM (NASA/TM-20210017971, **PDF**) | 2021 | https://ntrs.nasa.gov/api/citations/20210017971/downloads/NASA-TM-20210017971.pdf |
+| NASA concept vehicles and engineering of advanced air mobility (**PDF**) | 2021 | https://ntrs.nasa.gov/api/citations/20210026170/downloads/1521_Johnson%20&%20Silva_122721%20.pdf |
+| Aerodynamic Limits on Large Civil Tiltrotor Sizing and Efficiency (**PDF**) | — | https://rotorcraft.arc.nasa.gov/Publications/files/AHSAcreeFinal_Tiltrotor_1039_12696.pdf |
+| Configuration-Based Airframe Weight Estimation of Lift+Cruise UAV (**한국 IJASS**) | 2025 | https://link.springer.com/article/10.1007/s42405-025-00951-5 |
+| Low Fidelity VTOL UAV Design Optimization Using an Open Source Framework (**arXiv**) | 2021 | https://arxiv.org/pdf/2101.05672 |
+
+**NDARC 검증 대상 기체에 XV-15가 포함**돼 있다 `[검색확인]`. 우리 `weights.py`가 "실측 캘리브레이션 미완"으로
+남긴 항목을 NDARC 무게모델·RVLT 참조기체와 대조하면 정량 근거가 생긴다. 전부 무료.
+
+## 19. 오픈소스 설계 프레임워크 (우리 도구의 이웃)
+
+| 도구 | 성격 | URL |
+|---|---|---|
+| **Aviary** (NASA, OpenMDAO 기반, 해석적 gradient) | 항공기 MDO | https://github.com/OpenMDAO/Aviary · https://arc.aiaa.org/doi/10.2514/6.2024-4219 |
+| OpenMDAO | MDO 프레임워크 | https://openmdao.org/ |
+| SUAVE (Stanford) | 개념설계 | https://suave.stanford.edu |
+| OpenConcept | 전기추진 저비용 최적화 | https://pypi.org/project/openconcept/ |
+| **DUST + MBDyn (preCICE 결합)** — Politecnico di Milano | 중충실도 공탄성 | https://www.dust.polimi.it/applications/ |
+
+`[검색확인]`: **DUST-MBDyn Campbell 선도가 CAMRAD II·RCAS와 대조 검증됨** — 우리가 이미 DUST를
+도입해둔 것이 정당화된다. Aviary는 GASP·FLOPS 사이징식을 계승.
+
+## 20. 소음 — 실측 앵커와 신형 블레이드
+
+| 문헌/자료 | 연도 | URL |
+|---|---|---|
+| **NASA–Joby 실기 음향 비행시험** (45.2 dBA @ 1640ft, 100kt) | 2021~ | https://verticalmag.com/features/nasa-first-published-evtol-acoustic-test-data-set-stage-future/ |
+| **NASA–Pivotal BlackFly 24마이크 어레이 공개 데이터셋** | 2026 | https://www.electricairmobility.news/2026/03/10/nasa-pivotal-acoustic-study-evtol-noise/ |
+| Individual Propeller Source Noise from Full-Scale eVTOL Flight Test (J. Aircraft) | — | https://doi.org/10.2514/1.C038487 |
+| Multi-fidelity assessment of eVTOL propeller noise in ground-effect | 2026 | https://journals.sagepub.com/doi/10.1177/1475472X261419107 |
+| **Acoustic Analysis of Uneven Blade Spacing and Toroidal Geometry** (**arXiv 무료**) | 2025 | https://arxiv.org/pdf/2504.12554 |
+| Aeroacoustic response of propellers with unequal blade spacing | 2025 | https://www.sciencedirect.com/science/article/pii/S1270963825008971 |
+| Low-Noise Propeller Optimization Via Blade Sweep (**PDF**) | 2025 | https://dael.euracoustics.org/confs/fa2025/data/articles/000537.pdf |
+| A new blade tip geometry to improve aerodynamics and acoustics in hover | 2023 | https://www.sciencedirect.com/science/article/abs/pii/S1270963823000949 |
+| Experimental investigation of tip anhedral effects on model rotor in hover | 2021 | https://www.sciencedirect.com/science/article/abs/pii/S1270963821001814 |
+
+`[검색확인]`: **부등 블레이드 간격**은 톤을 광대역으로 분산 → **A가중 최대 −2 dBA**.
+**팁 아니헤드럴**은 팁와류 강도↓ → SPL 소폭↓ + FoM↑. 최적화된 팁으로 **BVI 소음 −7%, 성능 +7%**.
+**지면효과에서 로터 아래 SPL 약 +5 dB.**
+
+## 21. 다운로드 — 우리 모델의 외부 검증
+
+| The XV-15 Tiltrotor Download Reduction (NATO STO, **PDF**) | — | https://publications.sto.nato.int/publications/STO%20Meeting%20Proceedings/RTO-MP-AVT-111/MP-AVT-111-29.pdf |
+| Proprotor–wing interaction in the first stages of conversion | 2016 | https://www.sciencedirect.com/science/article/abs/pii/S127096381630462X |
+| Analysis of aerodynamic interaction of tilting wing aircraft in helicopter mode | 2024 | http://www.jasp.com.cn/hkdlxb/en/article/doi/10.13224/j.cnki.jasp.20240473 |
+
+`[검색확인]`: **현행 틸트로터 다운로드는 총추력의 약 10%** — 우리 `download_model.py`의 XV-15 앵커
+**11.4%**와 정합. 플랩 편향 **75~80°에서 다운로드 최소**(up-inboard 회전), 다만 항력 페널티 동반.
+플랩 40% 시위로 **11% → 4.7%**, 소요동력 **−8%**. 우리 clean 0.65 / flap 0.50 CD 가정의 상한 근거.
+
+## 22. 로터 rpm — 미모델 영역
+
+`[검색확인]`: 프롭로터 효율 **0.6079 @3200rpm → 0.7733 @2000rpm = +27%**.
+현대 시스템은 순항에서 **호버 최대 rpm의 40~70%**로 운전(구형은 83~100%).
+우리 도구는 rpm 고정 — **전환·순항 rpm 스케줄이 통째로 빠져 있다.** 사이징에 직접 영향.
+
+## 23. 후실속 익형 모델 · 자유후류
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| An analytical model for airfoil characteristics over the entire 360 deg AoA | 2020 | https://pubs.aip.org/aip/jrse/article/12/3/033303/284568/ |
+| Wind Turbine Post-Stall Airfoil Performance Characteristics (NREL, PDF) | 2005 | https://docs.nrel.gov/docs/fy05osti/36900.pdf |
+| An open database of high-fidelity, multi-Reynolds airfoil polars (WES, 오픈) | 2026 | https://wes.copernicus.org/articles/11/1123/2026/ |
+| A deep neural network physics-based ROM for dynamic stall (arXiv) | 2024 | https://arxiv.org/pdf/2401.14728 |
+| Higher-Order Free-Wake Method for Propeller-Wing Systems (J. Aircraft) | - | https://arc.aiaa.org/doi/10.2514/1.C034720 |
+| Rotor Wake Modelling Using the Vortex-Lattice Method (PDF) | - | https://publications.polymtl.ca/3059/1/208_CarloFerlisi.pdf |
+
+Truong 2-D 동적실속(Hopf 분기) 19th ERF 1993 / 3-D 비정상 22nd ERF 1996 = 2026 rVPM 하이브리드가 인용하는 딥스톨 정식.
+
+`[검색확인]`: 후실속 외삽은 **Viterna-Corrigan / Spera / Montgomerie / Lindenburg / Battisti(2020)**가 경쟁하며
+**최선의 단일 방법은 없다**. 최근 시험은 양력=Montgomerie, 항력=Battisti 조합으로 수렴.
+딥스톨에서 익형은 **평판처럼 거동**. 우리 NeuralFoil은 실속 근처가 한계 - 전환 큰 받음각엔 외삽 필수.
+
+## 24. 지면효과 (IGE)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| Impact of surface roughness on quasi-steady in-ground effect | 2025 | https://doi.org/10.1177/17568293251350056 |
+| Ground Effect on the Thrust Performance of Staggered Rotor System (오픈) | 2024 | https://doi.org/10.3390/drones8040118 |
+| An Experimental Investigation of Ground Effect on a **Quad Tilt Rotor** in Hover | - | https://www.researchgate.net/publication/313559088 |
+| Experimental Investigation of Rotorcraft Outwash in Ground Effect (NTRS PDF) | 2016 | https://ntrs.nasa.gov/api/citations/20160006428/downloads/20160006428.pdf?attachment=true |
+
+`[검색확인]`: **고전 헬리콥터 IGE 모델은 멀티로터에서 과소평가** - 실측상 추력 증대가 **로터반경 5배 높이까지** 지속
+(단일로터 예측은 1~2배). 거친 노면일수록 IGE 추력 증가. 모델 RMSE 0.90%.
+
+## 25. 착빙 (우리 도구 미모델 - 운용 리스크)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| UAV Icing: Performance Impact of Ice Accretion on a Propeller (오픈) | 2025 | https://www.mdpi.com/2504-446X/10/3/166 |
+| In-cloud ice accretion and performance degradation in forward flight | 2025 | https://www.sciencedirect.com/science/article/pii/S0165232X2500182X |
+| Influence of Atmospheric Ice Accretion on UAV Propellers (AIAA J) | 2025 | https://arc.aiaa.org/doi/10.2514/1.J065708 |
+| Ice Accretion on Rotary-Wing UAVs - A Review (오픈) | 2023 | https://www.mdpi.com/2226-4310/10/3/261 |
+
+`[검색확인]`: 착빙 1분 후 추력 **20um에서 -25% / 40um에서 -100% / 60um에서 -120%(항력 발생)**.
+**첫 50초가 가장 심각**. UAV는 유인기보다 착빙에 훨씬 취약.
+
+## 26. 프로펠러 유발 진동 · 피로
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| Unsteady Propeller Wake Interference on Wing in Tractor Config at Low Re (J. Aircraft) | - | https://arc.aiaa.org/doi/10.2514/1.C037736 |
+| Structural Vibration Analysis of UAVs Under Ground Engine Test (PMC) | 2026 | https://pmc.ncbi.nlm.nih.gov/articles/PMC12845824/ |
+| Mechanical structure design of UAV propeller blades with aero+structural optimization | 2025 | https://www.researchgate.net/publication/403769248 |
+| FAA AC 20-66 Propeller Vibration and Fatigue (PDF) | 2011 | https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC%2020-66.pdf |
+
+`[검색확인]`: **1xP 하중**(경사유입에 의한 회전주파수 조화가진)이 피로를 지배.
+날개 1/2차 굽힘 12.3 / 17.5 Hz, 추진계 가진 45 Hz의 부조화 23 Hz 성분 관측 - **공진 회피 확인이 설계 항목**.
+
+## 27. 구성 비교 (틸트로터 vs 리프트+크루즈 vs 틸트윙)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| Electric VTOL design exploration and configurations comparison for UAM (오픈) | 2026 | https://www.frontierspartnerships.org/journals/aerospace-research-communications/articles/10.3389/arc.2026.16513/full |
+| Effects of propulsion type on cruise aerodynamics and stability of eVTOL | 2025 | https://link.springer.com/article/10.1007/s42401-025-00421-6 |
+| Mission-Focused MDO of Tilt-Rotor eVTOL Propulsion System (J. Aircraft) | 2026 | https://arc.aiaa.org/doi/10.2514/1.C038445 |
+| Tilt-Wing eVTOL Takeoff Trajectory Optimization (J. Aircraft) | - | https://arc.aiaa.org/doi/10.2514/1.C035476 |
+
+`[검색확인]`: **틸트로터가 리프트+크루즈보다 MTOW/순항 L-D/미션 에너지 전부 우세**
+(순항 중 비작동 리프트계가 없어서). 대가는 **추진계 복잡도와 전환 난이도**.
+개방로터는 순항 L/D 유리, 덕트팬은 측풍 안정성 유리.
+
+## 28. AI/ML 인증 · 대리모델 신뢰성
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| ML meets aerospace: challenges of certifying airborne AI (Frontiers 오픈) | 2024 | https://www.frontiersin.org/journals/aerospace-engineering/articles/10.3389/fpace.2024.1475139/full |
+| MODEL-SI: Multi-fidelity surrogate model of an eVTOL for certification (EASA/Horizon) | 2024 | https://arc.aiaa.org/doi/abs/10.2514/6.2024-1624 |
+| Towards Deep Learning Certification in Safety-Critical Applications (arXiv) | 2024 | https://arxiv.org/pdf/2403.14678 |
+
+우리는 **NeuralFoil**(학습 대리모델)을 공력 핵심에 쓴다 - 위 문헌이 그 신뢰성 논증 틀을 제공한다.
+`[검색확인]`: EASA는 신경망 설계보증 개념과 Level 1 ML 지침을 발간, MODEL-SI는 **디지털트윈으로
+비행시험 비용 절감 가능성**을 평가 중.
+
+## 29. 구조건전성 모니터링
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| Real-Time Damage Detection in an Airplane Wing During WT Testing (오픈) | 2025 | https://doi.org/10.3390/s25144423 |
+| Advanced Sensors for SHM in Aerospace Composites (Wiley) | 2024 | https://advanced.onlinelibrary.wiley.com/doi/10.1002/adem.202401745 |
+| In-flight wireless damage detection in a UAV composite wing (FBG + strain pattern) | - | https://www.sciencedirect.com/science/article/abs/pii/S0888327019307472 |
+
+## 30. 기구 · 단면해석 · 스케일링 · UQ · 한국
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| Design Investigation of an Engine-Nacelle Tilting Mechanism on Tiltrotor Aeromechanics | 2024 | https://www.researchgate.net/publication/377793541 |
+| Design, Analysis, Testing of a Hybrid VTOL Tilt-Rotor UAV for Increased Endurance (PMC) | 2021 | https://pmc.ncbi.nlm.nih.gov/articles/PMC8468980/ |
+| VABS 단면해석(변분점근법) - 로터 블레이드 빔 물성 표준도구 | - | https://analyswift.com/vabs-cross-sectional-analysis-tool-for-composite-beams/ |
+| **Whirl flutter in a tiltrotor WT model: mid-fidelity + mechanical friction** (무료 미러) | 2026 | https://re.public.polimi.it/retrieve/cd59d5f3-e132-42e8-95b0-0bfbc9b736c3/DEVIP01-26.pdf |
+| 같은 논문 NLR 미러 | 2026 | https://reports.nlr.nl/server/api/core/bitstreams/6b95f260-0b7c-48ff-bab3-d89bc940572f/content |
+| Correlation of High-Speed Tiltrotor Stability Predictions with Test Data (J. Aircraft) | 2024 | https://arc.aiaa.org/doi/10.2514/1.C037807 |
+| Interval UQ and design optimization of rotor system (Legendre PCE-Kriging) | 2025 | https://www.sciencedirect.com/science/article/abs/pii/S0307904X25007504 |
+| UQ of Unsteady Loading Noise of a Hovering Rotor Using PCE | 2025 | https://www.researchgate.net/publication/392268226 |
+| Envelop expansion flight test of FCS for **TR-60** tilt-rotor UAV (KARI) | - | https://www.researchgate.net/publication/261340348 |
+| Flight test of flying qualities for helicopter mode of **Smart UAV** (KARI) | - | https://www.researchgate.net/publication/254012835 |
+| Fatigue Assessment of Electro-mechanical Actuator for IBC (한국 IJASS) | 2025 | https://link.springer.com/article/10.1007/s42405-025-00999-3 |
+| 3D printed UAV propellers: performance and sound footprint (TPU/PETG/resin, PMC) | 2025 | https://pmc.ncbi.nlm.nih.gov/articles/PMC12158054/ |
+| Effect of popular AM technologies on propeller performance (ICAS 2024, PDF) | 2024 | https://www.icas.org/icas_archive/icas2024/data/papers/icas2024_0896_paper.pdf |
+| Design of a Real-Time Test Bench for UAV Servo Actuators | - | https://www.researchgate.net/publication/325962522 |
+
+`[검색확인]`: **KARI가 TR-100(2002~)과 TR-60(200kg, 5시간, 250km/h)을 실제로 비행시험**했고
+헬기/전환/항공기 모드 제어성능 시험을 완료했다 - **국내 선례이자 한국어 자료 접근 가능**.
+CEAS 2026 훨플러터 논문은 **ATTILA 실험에서 설명되지 않던 감쇠 거동을 중충실도 공력 + 관절 마찰로 재현** -
+우리 훨플러터 모듈의 다음 단계 지도. 무료 미러 2곳 확보.
+3D 프린트 프로펠러는 상용품과 **공력/음향 성능이 대등**하나 **표면조도가 추력과 소음을 크게 좌우**.
+
+## 31. 2차 수집 후 남은 미탐색 영역
+
+착륙장치 설계, 조류충돌, UTM/교통관리, 복합재 제조공정 상세, 재료 데이터베이스,
+풍동 벽간섭 보정 상세(Glauert 보정 언급만 확보), 스와시플레이트 기구 상세.
