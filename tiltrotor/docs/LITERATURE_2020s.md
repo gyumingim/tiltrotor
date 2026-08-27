@@ -638,3 +638,46 @@ Pitt-Peters 3상태(균일/좌우/전후)로 보완하는 것이 표준 대응.
 
 UTM/교통관리 상세, 페이로드·짐벌 통합, EMC·낙뢰, 제조원가 추정,
 복합재 제조공정(RTM·와인딩) 상세, 블레이드 침식(헬기 자료는 확보, UAV 전용은 희박).
+
+---
+# 5차 수집 (검색 8회 추가 — 누적 92회)
+
+## 47. 로터 사이징 정량 앵커 (우리 hover 모델 직접 대조)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| **Parametric Study of eVTOL Rotor Acoustic Design Trades** (OpenVSP + PSU-WOPWOP) | 2021 | https://arc.aiaa.org/doi/10.2514/6.2021-1987 |
+| Conceptual Design Trade Studies for Acoustic Predictions (NASA NTRS PDF) | 2024 | https://ntrs.nasa.gov/api/citations/20240000889/downloads/1690_Radotich_Final_Revised_021324.pdf |
+| Optimum Hover Conditions for Reduced Noise From a Notional eVTOL Rotor | 2025 | https://arc.aiaa.org/doi/10.2514/6.2025-3136 |
+| Estimation of eVTOL Flight Performance Using Rotorcraft Theory (ICAS 2022 PDF) | 2022 | https://www.icas.org/icas_archive/ICAS2022/data/papers/ICAS2022_0408_paper.pdf |
+| Independent Effects of Blade Number and Solidity on Cyclorotor Hover (오픈) | 2026 | https://www.mdpi.com/2226-4310/13/9/765 |
+
+**핵심 앵커** `[검색확인]`:
+- **호버 FoM: 헬리콥터 0.74~0.77 / 틸트로터 0.78~0.81** (높은 비틀림 + 높은 디스크로딩 덕). 우리 FM 가정 검증용.
+- **블레이드 수는 공력이 아니라 진동하중(동역학) 기준으로 정한다**. 호버 성능은 **솔리디티가 지배**, 블레이드 수는 부차적.
+- 팁속도별 블레이드 수는 **블레이드 세장비 9~14** 유지로 정해진다.
+- 저소음 로터: 테이퍼·비틀림 조합으로 **최대 -7 dB 가능하나 동력하중 -15%**. 디스크로딩 감소만이 소음·성능 양쪽에 이득.
+- 2025년 결과: **솔리디티가 높은 쪽이 같은 추력에서 더 조용할 수 있다**(기존 통념과 반대).
+- 자동회전 안전 강하율을 위해서는 **디스크로딩 <= 10 lb/ft^2**, 그리고 **콜렉티브 제어 필수**.
+
+## 48. 틸트로터 날개 두께 — 우리 날개 설계의 문헌 기준
+
+`[검색확인]`: **V-22는 t/c 23%의 예외적으로 두꺼운 날개**를 쓴다 — **비틀림 강성**(훨플러터 지배 인자) 때문.
+복합재 탄성 테일러링을 쓰면 **같은 무게·안정성으로 23% → 18%까지** 낮출 수 있다.
+날개 **플랩방향 굽힘강성과 비틀림 강성이 훨플러터 안정성을 크게 좌우**한다.
+
+| Aeroelastic Tailoring of the NGCTR-TD Composite Wing (오픈) | 2022 | https://doi.org/10.3390/aerospace9070335 |
+| Rotor Design for Whirl Flutter: An Examination of Options (NASA PDF) | 1999 | https://rotorcraft.arc.nasa.gov/Publications/files/Acree_AHS99.pdf |
+| A Multidisciplinary Mid-fidelity Approach for Tiltrotor Wing Aeroelastic Design (VFS 80th) | 2024 | https://proceedings.vtol.org/80/dynamics/a-multidisciplinary-mid-fidelity-approach-for-tiltrotor-wing-aeroelastic-design-based-on-structural-mesh-morphing |
+
+## 49. 꼬리날개 — 틸트로터는 헬리콥터와 부호가 반대다
+
+`[검색확인]`: 일반 헬리콥터는 꼬리날개가 주로터 **다운워시** 안에서 작동하지만,
+**틸트로터는 말린 팁와류가 꼬리날개에 순 업워시(upwash)를 유도**한다 — 부호가 반대.
+전진비행에서 날개 후류가 하류로 실려가 **꼬리날개 다운워시가 피칭모멘트에 큰 영향**을 준다.
+우리 `oas`/꼬리 사이징이 이 부호를 반영하는지 점검 필요.
+
+## 50. 5차 수집 후 남은 미탐색
+
+페이로드·짐벌 통합, EMC·낙뢰, 제조원가 상세(모델 개념은 확보: EWH/SCE/HRF),
+복합재 제조공정(RTM·와인딩) 상세, UAV 전용 블레이드 침식.
