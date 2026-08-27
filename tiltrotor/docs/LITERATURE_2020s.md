@@ -681,3 +681,65 @@ UTM/교통관리 상세, 페이로드·짐벌 통합, EMC·낙뢰, 제조원가 
 
 페이로드·짐벌 통합, EMC·낙뢰, 제조원가 상세(모델 개념은 확보: EWH/SCE/HRF),
 복합재 제조공정(RTM·와인딩) 상세, UAV 전용 블레이드 침식.
+
+---
+# 6차 수집 (검색 12회 추가 — 누적 104회)
+
+## 51. NDARC 2025 개정판 · 로터크래프트 설계 리뷰 (무료)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| **NDARC Theory — NASA/TP-20250010468** (2022판보다 최신) | 2025 | https://rotorcraft.arc.nasa.gov/ndarc/media/Files/reportsAndPapers/Johnson%20TP-202510468.pdf |
+| **Progress in Rotorcraft Design: 1974-2024** (50년 리뷰) | 2025 | https://www.researchgate.net/publication/385743651 |
+| **Recent Studies about Rotorcraft and Advanced Air Mobility** (JSASS, 무료 PDF) | 2025 | https://www.jstage.jst.go.jp/article/tjsass/68/1/68_T-24-23/_pdf |
+| A Survey of Recent Developments in Rotorcraft Design Optimization (J. Aircraft) | - | https://arc.aiaa.org/doi/abs/10.2514/1.58 |
+| NASA Reference Motor Designs for eVTOL (NTRS PDF) | 2021 | https://ntrs.nasa.gov/api/citations/20210017935/downloads/UAM%20Motor%20Design%207_7_2021%20(1).pdf |
+| ADS-27A-SP 로터크래프트 진동 설계표준 (무료 PDF) | - | https://www.avmc.army.mil/Portals/51/Documents/TechData%20PDF/ADS27ASP.pdf |
+
+`[검색확인]`: **모터 중량은 출력보다 토크에 더 강하게 비례**한다. eVTOL 사이징에서 **피크 출력은 덜 중요**
+(피크 지속시간이 호버 소요시간보다 짧기 때문) — 연속 정격이 사이징을 지배.
+진동 기준(ADS-27A): 샤프트 마운트 **0.5 ips 이하**, 테일로터/기체 접합부 **0.3 ips 이하**.
+
+## 52. 저레이놀즈 로터 — 화성 헬리콥터가 최전선이다
+
+| Mars Helicopter Ingenuity Rotor Geometry (NASA/TM-20240001510, PDF) | 2024 | https://rotorcraft.arc.nasa.gov/Publications/files/1699_Koning_TM_020224.pdf |
+| Mars Science Helicopter Rotor Geometry (NASA/TM-20240013701, PDF) | 2024 | https://ntrs.nasa.gov/api/citations/20240013701/downloads/msh-airfoil-rotor-geom-20250203.pdf |
+| Conceptual Design of the Next Generation of Mars Rotorcraft (PDF) | - | https://rotorcraft.arc.nasa.gov/Publications/files/MSH_summary_AIAA_ASCEND_final.pdf |
+| Aeromechanical Analysis of a Next-Generation Mars Hexacopter Rotor (UMD PDF) | 2022 | https://faculty.eng.umd.edu/sites/faculty.eng.umd.edu/files/CLJD_JA2022.pdf |
+| Rotor Design for Mars Helicopters (NASA NAS) | 2025 | https://www.nas.nasa.gov/pubs/ams/2025/03-27-25.html |
+| Long-Range Mars Rotorcraft Design Optimization using ML (PDF) | - | https://rotorcraft.arc.nasa.gov/Publications/files/Cornelius_LRMR_f81.pdf |
+
+**왜 우리와 관련 있나** `[검색확인]`: 화성 로터는 **Re 11,000(Ingenuity) ~ 15,000-25,000(MSH)** 에
+**팁 마하 0.7~0.9**라는 극단 조합이다. 우리 소형 프롭로터도 저Re 영역이라 **저Re 압축성 익형 연구의
+최전선이 여기**다. NASA **ROAMX** 프로젝트가 저Re·압축성 익형과 신형 로터를 전산·실험으로 개발 중이고,
+진화알고리즘 **ELISA**로 호버 성능을 최적화한다.
+설계 지침: **저Re에서 최고 L/D 익형은 얇다**, 그리고 **얇은 단면은 압축성 발현이 늦다** — 두 요구가 같은 방향.
+
+## 53. 유입 난류 흡입 소음 (우리 소음 모델의 누락 소스)
+
+| Numerical simulations of large-scale turbulence ingestion by a forward flight propeller (JASA) | 2025 | https://pubs.aip.org/asa/jasa/article/158/1/826/3356338/ |
+| Experimental study of the turbulence ingestion noise of rotor blades | 2024 | https://www.researchgate.net/publication/379705674 |
+| Numerical study of rotor unsteady forces and noise due to grid-generated turbulence (PoF) | 2023 | https://pubs.aip.org/aip/pof/article/35/1/015141/2868183/ |
+| Turbulence distortion matters in predicting inflow turbulence noise (WES, 오픈) | 2026 | https://wes.copernicus.org/articles/11/299/2026/ |
+
+`[검색확인]`: **앞전이 톤 소음과 저·중주파 광대역을 지배**, 뒷전은 고주파에서 유의해진다.
+**소규모 난류는 진폭변조**, **대규모 난류는 haystacking과 광대역 혹**을 만든다.
+eVTOL 소음 분류: 비결정론적 협대역(난류 흡입) + 비결정론적 광대역(블레이드-후류 간섭·자체소음·난류흡입).
+
+## 54. 하이브리드 동력 · 가변속 구동계
+
+| **Deterministic hybrid power system considering failure modes in generic quad tiltrotor** (Aero J) | 2025 | https://www.cambridge.org/core/journals/aeronautical-journal/article/abs/deterministic-hybrid-power-system-considering-various-failure-modes-in-generic-quad-tiltrotor-aircraft/1BEF1D37AB405B55227DACB476A303F1 |
+| Optimization of Electrified, Variable Speed Drivetrain Concepts (VFS 80th) | 2024 | https://proceedings.vtol.org/80/aircraft-design/optimization-of-electrified-variable-speed-drivetrain-concepts-for-enhanced-vehicle-performance |
+| Sizing and Performance of an Electrically-Augmented Gearbox for EAP (AIAA) | 2024 | https://arc.aiaa.org/doi/10.2514/6.2024-4179 |
+| Comparison of Energy Sources for Electric Powertrain in Tilt-Rotor UAM (오픈) | 2025 | https://doi.org/10.3390/engproc2025090069 |
+| A battery dataset for eVTOL aircraft (Nature Sci Data, **오픈 데이터셋**) | 2023 | https://www.nature.com/articles/s41597-023-02180-5 |
+| Lithium-Ion Battery Modeling for Aerospace (SUAVE PDF) | 2021 | https://suave.stanford.edu/publications/2021_Battery_Degradation_Modeling.pdf |
+
+`[검색확인]`: 쿼드 틸트로터 고장모드는 **OEI(엔진1)·OBI(배터리팩1)·OPI(프롭로터1)** 3종으로 정리된다.
+**eVTOL 배터리 듀티는 시작·끝에 고전류, 중간에 중간부하, 휴지 없음** — 22셀 21,392사이클 공개 데이터셋 존재.
+가변 로터속도는 전기모터로 **터빈속도와 독립적으로** 구현 가능(우리 rpm 스케줄 미모델 항목과 연결).
+
+## 55. 6차 수집 후 남은 미탐색
+
+페이로드·짐벌 통합, EMC·낙뢰, 복합재 제조공정 상세, UAV 전용 블레이드 침식,
+제조원가 상세(EWH/SCE/HRF 개념만 확보).
