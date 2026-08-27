@@ -169,7 +169,21 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
 
         hover_P = hover_P_of(download * weight_N)
         drag_N = q * s_ref * cruise_CD
-        cruise_P = propulsion.cruise_power_W(drag_N, m.cruise_speed_ms)
+        # Fore/aft rotor-pair interference in cruise (rotor_interference). The
+        # longitudinal hub separation follows from the same rule the layout uses
+        # (lx = MAC/2 + R + clearance) and needs no fuselage, so it is available here
+        # without a layout call.
+        k_int = 1.0
+        try:
+            from . import rotor_interference as _ri
+            from .layout import CLEARANCE_MM as _CLR
+            _R = dv.rotor_radius_m
+            _dx = 2.0 * (0.5 * dv.mean_chord_m + _R + _CLR / 1000.0)
+            _vi = math.sqrt(max(1e-9, weight_N / (2.0 * rho * math.pi * _R * _R * inp.n_rotors)))
+            k_int = _ri.quad_thrust_factor(m.cruise_speed_ms, _vi, 0.0, _dx, _R)
+        except Exception:
+            k_int = 1.0
+        cruise_P = propulsion.cruise_power_W(drag_N, m.cruise_speed_ms, k_int)
 
         # (8) climb: extra power to gain height at ROC
         climb_P = cruise_P + weight_N * m.climb_rate_ms / (

@@ -254,7 +254,25 @@ def transition_corridor(dv, inp, res, n: int = 25) -> dict:
     cruise_CD = res.cruise_CL / res.cruise_LD if res.cruise_LD > 0 else 0.05
     cd0 = max(cruise_CD - res.cruise_CL ** 2 / (math.pi * TRANSITION_E * AR), 0.01)
 
-    speeds, thrust, tilt, power = [], [], [], []
+    # [2026-08-28] The four rotors are two FORE/AFT pairs, so in forward flight the
+    # trailing rotor of each pair flies in the leading one's wake and does NOT make
+    # isolated-rotor thrust. This budget used to assume it did (loss = 0), which is
+    # optimistic exactly where the corridor is tightest. rotor_interference supplies
+    # the measured loss schedule vs nacelle angle; the installed thrust is derated
+    # by the resulting fleet average at each point of the sweep.
+    from . import rotor_interference as _ri
+    from .layout import compute_layout as _cl
+    try:
+        _lay = _cl(dv, inp, res)
+        _dx = _lay.rotor_long_sep_mm / 1000.0
+        _R = dv.rotor_radius_m
+        _vi = math.sqrt(max(1e-9, W / (2.0 * rho * math.pi * _R * _R * inp.n_rotors)))
+        _interf_ok = True
+    except Exception:                                   # never let this break flight
+        _dx = _R = _vi = 0.0
+        _interf_ok = False
+
+    speeds, thrust, tilt, power, tfac = [], [], [], [], []
     corridor, min_tm, min_pm = True, 1e9, 1e9
     for i in range(n):
         V = v_top * i / (n - 1)
@@ -266,18 +284,27 @@ def transition_corridor(dv, inp, res, n: int = 25) -> dict:
         T_vert = max(0.0, W - L)
         T_req = math.hypot(T_vert, D)
         phi = math.degrees(math.atan2(D, T_vert)) if T_vert > 1e-6 else 90.0
+        # nacelle angle: 90 deg = rotors vertical (all lift), 0 deg = all thrust fwd
+        beta = 90.0 - phi
+        k_int = (_ri.quad_thrust_factor(V, _vi, beta, _dx, _R) if _interf_ok else 1.0)
+        T_avail = T_max * k_int
+        P_avail_i = P_avail * k_int
         P_req = P_hover * (T_req / W) ** 1.5 if W > 0 else 0.0
-        if T_req > T_max * 1.001 or P_req > P_avail * 1.001:
+        if T_req > T_avail * 1.001 or P_req > P_avail_i * 1.001:
             corridor = False
-        min_tm = min(min_tm, T_max / T_req if T_req > 0 else 1e9)
-        min_pm = min(min_pm, P_avail / P_req if P_req > 0 else 1e9)
+        min_tm = min(min_tm, T_avail / T_req if T_req > 0 else 1e9)
+        min_pm = min(min_pm, P_avail_i / P_req if P_req > 0 else 1e9)
         speeds.append(V); thrust.append(T_req); tilt.append(phi); power.append(P_req)
+        tfac.append(k_int)
     return {
         "v_stall_ms": v_stall, "v_cruise_ms": v_cruise,
         "T_max_N": T_max, "P_avail_W": P_avail,
         "corridor_exists": corridor,
         "min_thrust_margin": min_tm, "min_power_margin": min_pm,
         "speeds": speeds, "thrust_req_N": thrust, "tilt_deg": tilt, "power_req_W": power,
+        "interference_factor": tfac,
+        "worst_interference_factor": (min(tfac) if tfac else 1.0),
+        "interference_modelled": _interf_ok,
     }
 
 

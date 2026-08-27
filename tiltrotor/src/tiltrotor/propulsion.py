@@ -60,9 +60,18 @@ def hover_power_W(thrust_total_N: float, rotor_radius_m: float, n_rotors: int,
     return n_rotors * p_shaft / ETA_MOTOR
 
 
-def cruise_power_W(drag_N: float, speed_ms: float) -> float:
-    """Total electrical power in cruise for a given trimmed drag."""
-    return drag_N * speed_ms / (ETA_PROP_CRUISE * ETA_MOTOR)
+def cruise_power_W(drag_N: float, speed_ms: float, interference_factor: float = 1.0) -> float:
+    """Total electrical power in cruise for a given trimmed drag.
+
+    `interference_factor` (<=1) is the fleet-average thrust multiplier from
+    rotor_interference: on this airframe the four rotors are two FORE/AFT pairs, so
+    in cruise each trailing rotor sits in its leader's wake and makes measurably less
+    thrust for the same power. Making the SAME total thrust therefore costs more
+    power, by 1/factor. Leaving it out (the old behaviour, factor = 1) flattered
+    cruise power - and range with it - by ~12% on this layout.
+    """
+    k = max(1e-3, min(1.0, float(interference_factor)))
+    return drag_N * speed_ms / (ETA_PROP_CRUISE * ETA_MOTOR * k)
 
 
 DOWNLOAD_CD = 0.5   # wing-in-downwash drag coefficient (partial, not full bluff)
