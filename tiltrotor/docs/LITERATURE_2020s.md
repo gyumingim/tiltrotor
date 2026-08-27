@@ -743,3 +743,65 @@ eVTOL 소음 분류: 비결정론적 협대역(난류 흡입) + 비결정론적 
 
 페이로드·짐벌 통합, EMC·낙뢰, 복합재 제조공정 상세, UAV 전용 블레이드 침식,
 제조원가 상세(EWH/SCE/HRF 개념만 확보).
+
+---
+# 7차 수집 (검색 8회 추가 — 누적 112회)
+
+## 56. 위상 동기화 — 소프트웨어만으로 얻는 소음 저감 (쿼드 구성 직결)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| **Aeroacoustic Study of Synchronized Rotors** (오픈) | 2025 | https://doi.org/10.3390/aerospace12020162 |
+| Numerical Study on Dual-Rotor Phase Synchronization for Tonal Noise Counteraction (오픈) | 2025 | https://www.frontierspartnerships.org/journals/aerospace-research-communications/articles/10.3389/arc.2025.15262/full |
+| **An Experimental Evaluation of an Electronic Rotor Phase Synchronization System** (DOT 무료 PDF) | 2025 | https://rosap.ntl.bts.gov/view/dot/88012/dot_88012_DS1.pdf |
+| Experimental study on noise reduction of multi-rotor by phase synchronization (JSV) | 2022 | https://www.sciencedirect.com/science/article/abs/pii/S0022460X22003947 |
+| Phase Synchronisation for Tonal Noise Reduction in a Multi-Rotor UAV (Bristol) | - | https://research-information.bris.ac.uk/en/publications/phase-synchronisation-for-tonal-noise-reduction-in-a-multi-rotor-/ |
+| Broadband noise modulation of multirotor aircraft (JASA) | 2025 | https://pubs.aip.org/asa/jasa/article/157/2/924/3334479/ |
+
+**정량** `[검색확인]`: 로터 간 방위 위상차를 맞추면 상쇄간섭으로 BPF 소음이 줄어든다.
+2엽 **위상차 90°에서 1차 BPF −19 dB**, 5엽 **36°에서 −15 dB**. 다른 연구는 1차 BPF **−24 dB**,
+전체 음압 **−6 dB**. 실증(헥사콥터 무향실)에서는 **20° 방위 구간에 −10 dB**, 타 방향 증가는 제한적.
+**프로펠러 간격은 위상동기화를 적용하면 영향이 거의 없다.** 최대 성가심은 동위상일 때.
+→ **형상 변경 없이 제어만으로 얻는 저감**이라 우리 쿼드 구성에 즉시 검토 가치가 있다.
+
+## 57. 로터 허브 항력 — 우리 항력 빌드업의 큰 누락 가능성
+
+| A review of 60 years of rotor hub drag and wake physics: 1954-2014 | 2016 | https://www.researchgate.net/publication/301678986 |
+| An Experimental Investigation of Helicopter Rotor Hub Fairing Drag (NTRS PDF) | 1990 | https://ntrs.nasa.gov/archive/nasa/casi.ntrs.nasa.gov/19900002385.pdf |
+| Investigation of drag and wake turbulence of a rotor hub (AST) | 2012 | https://www.sciencedirect.com/science/article/abs/pii/S1270963812001629 |
+| Rotor Hub Flows — Penn State Rotary Wing Aero Group | - | https://www.rotoraero.psu.edu/rotor-hub-flows/ |
+
+`[검색확인]`: **로터 허브 조립체가 헬리콥터 기생항력의 최대 30%**, 구성에 따라 **허브+파일런이 최대 40%**.
+페어링은 **상면 원호 + 하면 평면**이 최대 저감, 허브-파일런 간극은 상호간섭항력을 키운다.
+Clean Sky 2 **FURADO**가 RACER용 풀페어링 로터헤드를 CFD 최적화 중.
+→ 우리 항력 빌드업에 **나셀/허브 항력이 이 비중으로 들어가 있는지 점검 항목**.
+
+## 58. 저Re 압축성 익형 실험 데이터 (ROAMX)
+
+| **Experimental Results for Mars Rotorcraft Airfoils (NASA/TM-20240004230, PDF)** | 2024 | https://rotorcraft.arc.nasa.gov/Publications/files/NASA-TM-20240004230.pdf |
+| Overview and Introduction of the ROAMX Project | 2023 | https://www.researchgate.net/publication/374544392 |
+| Optimization of Low Reynolds Number Airfoils for Martian Rotor Using Evolutionary Algorithm | 2020 | https://www.researchgate.net/publication/338399960 |
+| Optimized Airfoil Design for Low-Reynolds Flight (NASA 특허 TOP2-333) | - | https://technology.nasa.gov/patent/TOP2-333 |
+
+`[검색확인]`: **roamx-0201 / clf5605 익형을 M=0.60, Re=20,000에서 도호쿠대 화성풍동으로 실측**.
+저Re + 고아음속 조합의 **공개 실험 데이터**는 희소하다 — 우리 NeuralFoil 저Re 신뢰도 점검에 쓸 수 있다.
+
+## 59. 블레이드 손상 · 기타
+
+| Performance and Damage Study of Composite Rotor Blades under Impact (PMC 무료) | 2024 | https://pmc.ncbi.nlm.nih.gov/articles/PMC10934056/ |
+| Risk severity evaluation of UAM rotor blades towards impact events (AST) | 2025 | https://www.sciencedirect.com/science/article/abs/pii/S1270963825016190 |
+| Investigation of the autogyro main rotor blade failure after flight tests | 2025 | https://www.sciencedirect.com/science/article/pii/S1350630725008775 |
+| Design and Performance Study of Small Multirotor UAVs with Folding-Wing Range Extender (오픈) | 2025 | https://www.mdpi.com/2504-446X/9/12/877 |
+| Aerodynamic Shape Optimization of Wing-Fuselage Intersection for Minimum Interference Drag (오픈) | 2025 | https://doi.org/10.3390/aerospace12050369 |
+
+`[검색확인]`: 복합재 블레이드 충격 손상은 **박리·섬유파단·폼 붕괴** 3종이 주.
+접합면 간섭항력은 잘 설계된 기체에서도 **기생항력의 6~10%**를 더하는 것이 개념설계 관례
+(설계가 나쁘면 훨씬 크고, 5~6% 미만은 드물다).
+
+## 60. 포화 판정 (정직)
+
+7차 수집에서 **페이로드·짐벌 통합, 항력 빌드업 일반론, V-n 선도, Sobol 민감도, 탄소튜브 붐**은
+**교과서·상업 콘텐츠만 반환** — 해당 영역은 우리가 이미 정통 방법을 쓰고 있어 새 문헌이 없다는 뜻이다.
+**아직 얇게라도 나오는 영역**: 전환 공력(중국 주도), 소음(위상동기화·광대역 저충실도), 저Re 익형(화성),
+중충실도 공탄성(DUST/MBDyn), 인증(EASA MOC 개정 진행 중).
+**사실상 고갈된 영역**: 고전 정식(교체 불필요), 풍동 벽보정, 기본 구조해석, 기본 최적화 알고리즘.
