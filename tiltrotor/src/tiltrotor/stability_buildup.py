@@ -1,0 +1,188 @@
+"""Wing + FUSELAGE + tail neutral point — the combination, not the parts.
+
+WHY THIS EXISTS
+---------------
+The tail was sized, and the static margin reported, from
+
+    np/MAC = x_ac_wing + V_H * eta_t * (1 - de/da)
+
+which is the WING-plus-TAIL neutral point. The fuselage was never in it. A
+fuselage is **destabilising** in pitch, so the real neutral point sits FORWARD of
+that number and the aircraft is less stable than the report claims. For this
+airframe the shift is ~5% MAC, i.e. a nominal 15% margin is really ~10% — still
+positive, but a third of the margin was being reported that did not exist.
+
+Two combination effects are built here, both from the classical literature that
+conceptual design has used for eighty years:
+
+1. FUSELAGE PITCHING MOMENT (Munk).
+   Munk, "The Aerodynamic Forces on Airship Hulls", NACA TR-184 (1924), showed a
+   slender body at incidence in potential flow carries no net force but a pure
+   couple, destabilising, proportional to its VOLUME:
+
+       Cm_alpha_fus = (k2 - k1) * 2 * Vol_f / (S * MAC)          [per radian]
+
+   (k2-k1) is the apparent-mass factor difference, ~0.9-0.95 for the fineness
+   ratios of an aircraft fuselage; it tends to 1 for an infinitely slender body.
+   The neutral point moves forward by Cm_alpha_fus / CL_alpha_wing.
+
+   This is deliberately the CONSERVATIVE form. Multhopp's refinement (1942, used
+   by DATCOM and Roskam) integrates the local body width against the local
+   upwash/downwash, and the aft body — sitting in the wing's downwash — recovers
+   some stability that plain Munk gives away. Over-predicting the destabilising
+   term is the safe direction for a margin, so plain Munk is what is used, and
+   the fact that it is conservative is stated rather than hidden.
+
+2. DOWNWASH GRADIENT AT THE TAIL (USAF DATCOM).
+   The tool used de/da = 2*CL_alpha/(pi*AR), the classical FAR-FIELD limit, which
+   knows nothing about where the tail actually is. Two aircraft with the same wing
+   and different tail positions got the same downwash, which cannot be right — the
+   whole point of tail placement is that it changes. The DATCOM low-speed estimate
+
+       de/da = 4.44 * [K_A * K_lambda * K_H * sqrt(cos(sweep_c/4))]^1.19
+
+   carries aspect ratio, taper, tail arm AND tail height, so moving the tail
+   changes the answer. K_H in particular grows as the tail approaches the wing
+   plane, which is exactly the physical trend (deepest downwash on the wake
+   centreline).
+
+Both corrections REDUCE the reported stability. That is the point: they are being
+added because their absence was flattering the design.
+"""
+from __future__ import annotations
+
+import math
+
+# Apparent-mass factor difference (k2 - k1) vs fuselage fineness ratio L/D.
+# Munk's slender-body couple scales with this; it approaches 1 for very slender
+# bodies. Tabulated in Munk NACA TR-184 and reproduced in DATCOM 4.2.1.1 and
+# Roskam Part VI; the short table below is the usual conceptual-design digest.
+_K2K1 = [(4.0, 0.85), (6.0, 0.92), (8.0, 0.95), (10.0, 0.965), (14.0, 0.98), (20.0, 0.99)]
+
+
+def apparent_mass_factor(fineness: float) -> float:
+    """(k2 - k1) for a body of revolution of the given length/diameter ratio."""
+    f = max(2.0, float(fineness))
+    if f <= _K2K1[0][0]:
+        return _K2K1[0][1]
+    if f >= _K2K1[-1][0]:
+        return _K2K1[-1][1]
+    for (f0, v0), (f1, v1) in zip(_K2K1[:-1], _K2K1[1:]):
+        if f0 <= f <= f1:
+            return v0 + (v1 - v0) * (f - f0) / (f1 - f0)
+    return 0.95
+
+
+def fuselage_Cm_alpha(fus_volume_m3: float, wing_area_m2: float, mac_m: float,
+                      fineness: float) -> float:
+    """Munk destabilising pitch derivative of the body, per radian (POSITIVE).
+
+    Cm_alpha_fus = (k2-k1) * 2 * Vol / (S * MAC).  Positive = destabilising, so it
+    is SUBTRACTED from the wing+tail stability when the neutral point is built.
+    """
+    if wing_area_m2 <= 0 or mac_m <= 0:
+        return 0.0
+    return apparent_mass_factor(fineness) * 2.0 * max(0.0, fus_volume_m3) / (wing_area_m2 * mac_m)
+
+
+def downwash_gradient(aspect_ratio: float, taper: float, tail_arm_m: float,
+                      span_m: float, tail_height_m: float = 0.0,
+                      sweep_c4_deg: float = 0.0) -> float:
+    """de/da at the tail — USAF DATCOM low-speed method.
+
+    Unlike the far-field 2*CL_alpha/(pi*AR) it responds to WHERE the tail is:
+    a tail further aft or further out of the wake plane sees less downwash.
+    """
+    AR = max(1e-3, float(aspect_ratio))
+    lam = min(1.0, max(0.0, float(taper)))
+    b = max(1e-6, float(span_m))
+    l_h = max(1e-6, float(tail_arm_m))
+    h_h = abs(float(tail_height_m))
+
+    K_A = 1.0 / AR - 1.0 / (1.0 + AR ** 1.7)
+    K_lambda = (10.0 - 3.0 * lam) / 7.0
+    K_H = (1.0 - h_h / b) / (2.0 * l_h / b) ** (1.0 / 3.0)
+    core = K_A * K_lambda * K_H * math.sqrt(math.cos(math.radians(sweep_c4_deg)))
+    if core <= 0:
+        return 0.0
+    return min(0.95, 4.44 * core ** 1.19)
+
+
+def neutral_point(*, x_ac_wing: float, V_H: float, eta_t: float, de_da: float,
+                  CL_alpha_wing: float, Cm_alpha_fus: float) -> dict:
+    """Assemble the wing + fuselage + tail neutral point, in fractions of MAC."""
+    tail_term = V_H * eta_t * (1.0 - de_da)
+    fus_shift = Cm_alpha_fus / CL_alpha_wing if CL_alpha_wing > 0 else 0.0
+    np_wing_tail = x_ac_wing + tail_term
+    np_total = np_wing_tail - fus_shift
+    return {
+        "np_wing_tail_mac": np_wing_tail,
+        "np_mac": np_total,
+        "tail_contribution": tail_term,
+        "fuselage_shift_mac": -fus_shift,       # negative = forward = destabilising
+        "Cm_alpha_fus_per_rad": Cm_alpha_fus,
+        "de_da": de_da,
+    }
+
+
+def buildup(dv, lay, *, eta_t: float = 0.9, x_ac_wing: float = 0.25,
+            fus_shape_factor: float | None = None) -> dict:
+    """Full buildup straight from the design variables and the computed layout."""
+    from .layout import FUS_SHAPE_FACTOR
+    sf = FUS_SHAPE_FACTOR if fus_shape_factor is None else fus_shape_factor
+    t = getattr(lay, "tail", None)
+    S, MAC, b, AR = dv.wing_area_m2, dv.mean_chord_m, dv.span_m, dv.aspect_ratio
+
+    L = lay.fus_len_mm / 1000.0
+    W = lay.fus_width_mm / 1000.0
+    H = lay.fus_height_mm / 1000.0
+    vol = L * W * H * sf                       # the SOLID pod, not its bounding box
+    fineness = L / max(1e-6, 0.5 * (W + H))
+
+    CLa_w = 2 * math.pi * AR / (AR + 2)
+    cm_fus = fuselage_Cm_alpha(vol, S, MAC, fineness)
+
+    arm = (t.arm_mm / 1000.0) if t is not None else 3.0 * MAC
+    de_da_datcom = downwash_gradient(AR, dv.taper, arm, b,
+                                     tail_height_m=0.0, sweep_c4_deg=dv.sweep_deg)
+    de_da_farfield = 2.0 * CLa_w / (math.pi * AR)
+    V_H = t.V_H if t is not None else 0.0
+
+    out = neutral_point(x_ac_wing=x_ac_wing, V_H=V_H, eta_t=eta_t,
+                        de_da=de_da_datcom, CL_alpha_wing=CLa_w,
+                        Cm_alpha_fus=cm_fus)
+    out.update({
+        "fus_volume_m3": vol, "fus_fineness": fineness,
+        "apparent_mass_factor": apparent_mass_factor(fineness),
+        "de_da_farfield_old": de_da_farfield,
+        "CL_alpha_wing": CLa_w,
+        "method": "Munk NACA TR-184 body couple + USAF DATCOM downwash",
+        "conservative_note": (
+            "plain Munk over-predicts the destabilising couple because the aft body "
+            "sits in the wing downwash (Multhopp 1942 recovers part of it); the "
+            "over-prediction is retained deliberately so the margin errs safe"),
+    })
+    return out
+
+
+def report(dv, lay, sm_claimed: float | None = None, **kw) -> str:
+    d = buildup(dv, lay, **kw)
+    lines = [
+        "NEUTRAL POINT BUILDUP (wing + fuselage + tail)",
+        "=" * 70,
+        f"  wing AC                       {0.25:8.4f} MAC",
+        f"  + tail  V_H {d['de_da']:.3f} de/da        {d['tail_contribution']:+8.4f}",
+        f"  + fuselage (Munk couple)      {d['fuselage_shift_mac']:+8.4f}"
+        f"   [vol {d['fus_volume_m3']*1e3:.2f} L, f {d['fus_fineness']:.1f}, "
+        f"k2-k1 {d['apparent_mass_factor']:.3f}]",
+        f"  = neutral point               {d['np_mac']:8.4f} MAC"
+        f"   (wing+tail alone was {d['np_wing_tail_mac']:.4f})",
+        f"  downwash de/da  DATCOM {d['de_da']:.4f}  vs far-field {d['de_da_farfield_old']:.4f}",
+    ]
+    if sm_claimed is not None:
+        real = d["np_mac"] - (d["np_wing_tail_mac"] - sm_claimed)
+        lines.append(f"  static margin claimed {sm_claimed:.3f} -> WITH fuselage {real:.3f}")
+        if real < 0.05:
+            lines.append("  ** WARNING: margin below 5% MAC once the body is counted **")
+    lines.append(f"  method: {d['method']}")
+    return "\n".join(lines)

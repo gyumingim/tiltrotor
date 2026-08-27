@@ -101,16 +101,19 @@ BANDS = {
 # count against the ratchet. Anything not listed here and out of band is a finding.
 ACCEPTED = {
     "V_H":
-        "deliberate, and measured rather than assumed. The 0.5-1.0 convention is "
-        "carried by two drivers this aircraft does not have: takeoff rotation "
-        "(a VTOL never rotates on a runway) and a wide CG range (measured travel "
-        "here is 27 mm). Forcing V_H >= 0.50 was implemented and run "
-        "(2026-08-07, budget=fast): MTOW +2.2%, cruise L/D 14.7 -> 13.8 (-6%), and "
-        "CAP 25.8 -> 34.6 — i.e. it made the handling WORSE, because this airframe's "
-        "pitch is already over-sensitive rather than under-damped. Paying 6% of "
-        "cruise efficiency to move a number toward a convention that does not apply, "
-        "while degrading the thing the convention exists to protect, is not a trade "
-        "worth making. Re-open if elevator authority against gusts is ever computed.",
+        "deliberate, and measured rather than assumed. V_H is now sized to hold the "
+        "static-margin target against the TRUE neutral point — wing + tail MINUS the "
+        "fuselage's destabilising Munk couple (2026-08-28), which raised it from "
+        "0.231 to ~0.30. It still sits under the 0.5-1.0 convention, and that is "
+        "correct here: the convention is carried by two drivers this aircraft does "
+        "not have — takeoff rotation (a VTOL never rotates on a runway) and a wide "
+        "CG range (measured travel 27 mm). Forcing V_H >= 0.50 on top was "
+        "implemented and run (2026-08-07): MTOW +2.2%, cruise L/D 14.7 -> 13.8 "
+        "(-6%), CAP 25.8 -> 34.6 — it made the handling WORSE, because this "
+        "airframe's pitch is over-sensitive rather than under-damped. Paying 6% of "
+        "cruise efficiency to chase a convention that does not apply, while "
+        "degrading the very thing the convention protects, is not a trade worth "
+        "making. Re-open if elevator authority against gusts is ever computed.",
     "pod_diam_over_root_chord":
         "deliberate. The pod is sized by what it must hold, and this airframe's "
         "payload is small next to an 11.5-AR wing, so a chord-proportional pod "

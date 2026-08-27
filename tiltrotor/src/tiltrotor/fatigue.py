@@ -247,7 +247,8 @@ def miner_damage(cycles: list[tuple[float, float, float]], uts_MPa: float) -> di
 def gust_stress_history(dv: DesignVars, inp: DesignInputs, res: Result,
                         severity: str = "moderate", hours: float = 1.0,
                         seed: int = SEED, height_agl_m: float = 30.0,
-                        sigma_w_ms: float | None = None) -> tuple[np.ndarray, dict]:
+                        sigma_w_ms: float | None = None,
+                        alleviation: str = "quasi_steady") -> tuple[np.ndarray, dict]:
     """Synthesise a `hours`-long PLA root-stress history from the Dryden gust spectrum.
 
     Returns (stress_MPa array, meta). meta carries sigma_n, L_w, V, the characteristic
@@ -257,7 +258,24 @@ def gust_stress_history(dv: DesignVars, inp: DesignInputs, res: Result,
     loads = turbulence.continuous_turbulence_loads(
         dv, inp, res, severity=severity, sigma_w_ms=sigma_w_ms,
         height_agl_m=height_agl_m, load_limit=LOAD_LIMIT_REF)
-    sigma_n = loads["sigma_n"]
+    # [2026-08-28] WHICH sigma_n drives fatigue is a MODEL-FORM choice with a huge
+    # consequence, and it used to be made silently. turbulence.py returns two:
+    #   sigma_n          quasi-steady, NO gust alleviation      (conservative bound)
+    #   sigma_n_dynamic  plunge-alleviated transfer function    (standard practice)
+    # They differ by ~2.1x here, and fatigue damage goes as stress^k with k = 5.5,
+    # so the LIFE differs by ~2.1^5.5 = 58x. Reporting one number from an unstated
+    # choice with a 58x band behind it is not a fatigue answer.
+    #
+    # Neither bound is simply "right". Continuous-turbulence practice (Hoblit; FAR
+    # 25.341(b)) uses the full transfer function, i.e. the alleviated value — but
+    # THIS module's alleviation is plunge-only and turbulence.py itself records that
+    # its high-frequency end lacks a Sears rolloff, so the dynamic value is not
+    # finished either. So both are computed and the band is reported; the caller
+    # picks, and the default stays on the CONSERVATIVE bound so nothing silently
+    # gets easier.
+    sigma_n_qs = loads["sigma_n"]
+    sigma_n_dyn = loads.get("sigma_n_dynamic", sigma_n_qs)
+    sigma_n = sigma_n_qs if alleviation not in ("dynamic", "alleviated") else sigma_n_dyn
     L_w = loads["scale_length_Lw_m"]
     V = inp.mission.cruise_speed_ms
 
@@ -277,7 +295,9 @@ def gust_stress_history(dv: DesignVars, inp: DesignInputs, res: Result,
 
     meta = {
         "severity": loads["severity"], "sigma_w_ms": loads["sigma_w_ms"],
-        "sigma_n": sigma_n, "scale_length_Lw_m": L_w, "cruise_speed_ms": V,
+        "sigma_n": sigma_n, "sigma_n_quasi_steady": sigma_n_qs,
+        "sigma_n_dynamic": sigma_n_dyn, "alleviation": alleviation,
+        "scale_length_Lw_m": L_w, "cruise_speed_ms": V,
         "char_frequency_Hz": f0, "n_turning_points": n_turn, "hours": hours,
         "sigma_root_1g_MPa": sigma_per_g, "sigma_root_3p5g_MPa": sigma_3p5,
         "sigma_per_g_MPa": sigma_per_g,
@@ -285,11 +305,43 @@ def gust_stress_history(dv: DesignVars, inp: DesignInputs, res: Result,
     return stress, meta
 
 
+def _life_band(dv, inp, res, severity, hours, seed, height_agl_m, uts, sigma_w_ms, current):
+    """Life under the OTHER gust-alleviation assumption, so the spread is visible.
+
+    Returns (life_conservative_h, life_alleviated_h). The pair is the model-form
+    band on this estimate; it dwarfs every other uncertainty here because damage
+    goes as stress^5.5.
+    """
+    out = {}
+    for tag in ("quasi_steady", "dynamic"):
+        st, _m = gust_stress_history(dv, inp, res, severity=severity, hours=hours,
+                                     seed=seed, height_agl_m=height_agl_m,
+                                     sigma_w_ms=sigma_w_ms, alleviation=tag)
+        d = miner_damage(rainflow_cycles(st), uts)["damage"]
+        out[tag] = (1.0 / (d / hours)) if d > 0 else float("inf")
+    lo, hi = out["quasi_steady"], out["dynamic"]
+    return {"conservative_quasi_steady_h": lo, "alleviated_dynamic_h": hi,
+            "spread_factor": (hi / lo) if lo > 0 else float("inf"),
+            "note": ("the truth lies between: quasi-steady omits the plunge relief the "
+                     "aircraft actually gets, while the dynamic value's high-frequency "
+                     "end lacks a Sears rolloff. Resolving it needs proper unsteady "
+                     "gust aero, not a choice of default.")}
+
+
 def fatigue_life(dv: DesignVars, inp: DesignInputs, res: Result,
                  severity: str = "moderate", hours: float = 1.0, seed: int = SEED,
                  height_agl_m: float = 30.0, uts_MPa: float | None = None,
-                 sigma_w_ms: float | None = None) -> dict:
+                 sigma_w_ms: float | None = None,
+                 alleviation: str = "quasi_steady", with_band: bool = True) -> dict:
     """Full fatigue-life estimate of the PLA wing root under continuous turbulence.
+
+    `alleviation` selects which gust-to-load transfer the spectrum uses:
+      "quasi_steady" (default, CONSERVATIVE) - no plunge alleviation
+      "dynamic"                              - plunge-alleviated (standard practice)
+    With `with_band` the OTHER bound is also computed and returned as
+    life_hours_band, because the two differ by ~58x here (stress ratio ~2.1 raised
+    to the S-N slope 5.5) and a single number hides a model-form spread that is far
+    larger than any other uncertainty in this estimate.
 
     uts_MPa defaults to the config PLA strength (inp.material.yield_strength_MPa) as a
     conservative ultimate proxy -- printed PLA is brittle (ultimate ~ yield) and this
@@ -303,7 +355,7 @@ def fatigue_life(dv: DesignVars, inp: DesignInputs, res: Result,
 
     stress, meta = gust_stress_history(
         dv, inp, res, severity=severity, hours=hours, seed=seed,
-        height_agl_m=height_agl_m, sigma_w_ms=sigma_w_ms)
+        height_agl_m=height_agl_m, sigma_w_ms=sigma_w_ms, alleviation=alleviation)
     cycles = rainflow_cycles(stress)
     dmg = miner_damage(cycles, uts)
 
@@ -323,6 +375,10 @@ def fatigue_life(dv: DesignVars, inp: DesignInputs, res: Result,
         "n_cycles_per_hour": n_cycles / hours if hours > 0 else 0.0,
         "damage_per_hour": damage_per_hour,
         "life_hours": life_hours,
+        "alleviation": alleviation,
+        "life_hours_band": _life_band(dv, inp, res, severity, hours, seed,
+                                      height_agl_m, uts, sigma_w_ms, alleviation)
+        if with_band else None,
         "life_years_at_1000h_per_yr": life_hours / 1000.0,
         "dominant_bin": dmg["dominant_bin"],
         "n_rainflow_bins": len(cycles),

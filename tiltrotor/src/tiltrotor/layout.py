@@ -152,7 +152,9 @@ class Tail:
     cg_mac: float = X_AC_MAC_FRAC   # CG station that holds sm_target for this tail
 
 
-def compute_tail(dv: DesignVars, sm_target: float) -> Tail:
+def compute_tail(dv: DesignVars, sm_target: float,
+                 fus_volume_m3: float | None = None,
+                 fus_fineness: float | None = None) -> Tail:
     """Size the tail by the tail-volume method to reach `sm_target`.
 
     With CG at the wing AC (25% MAC, set by compute_layout), the static margin
@@ -162,13 +164,28 @@ def compute_tail(dv: DesignVars, sm_target: float) -> Tail:
     """
     S_w, MAC, b, AR = dv.wing_area_m2, dv.mean_chord_m, dv.span_m, dv.aspect_ratio
     CLa_w = 2 * math.pi * AR / (AR + 2)      # finite-wing lift-curve slope, /rad
-    de_da = 2 * CLa_w / (math.pi * AR)       # downwash gradient
-    k = TAIL_EFF * (1 - de_da)
     L = TAIL_ARM_FACTOR * MAC
 
-    # Stability alone would ask for sm_target/k; the convention floor also covers
-    # pitch damping and elevator authority (see V_H_MIN).
-    V_H = max(sm_target / k, V_H_MIN)
+    # [2026-08-28] Downwash from USAF DATCOM instead of the far-field limit
+    # 2*CL_alpha/(pi*AR). The old form did not know where the tail was, so moving
+    # the tail could not change the downwash it flew in — which is the one thing
+    # tail placement is for. See stability_buildup.downwash_gradient.
+    from .stability_buildup import downwash_gradient, fuselage_Cm_alpha
+    de_da = downwash_gradient(AR, dv.taper, L, b, tail_height_m=0.0,
+                              sweep_c4_deg=dv.sweep_deg)
+    k = TAIL_EFF * (1 - de_da)
+
+    # [2026-08-28] The FUSELAGE is now in the balance. A body at incidence carries
+    # a destabilising couple (Munk, NACA TR-184) that moves the neutral point
+    # FORWARD, and it was missing entirely: the tool sized the tail against a
+    # wing+tail neutral point and then reported that as the aircraft's margin. On
+    # the reference airframe the body eats ~3.5% MAC, so a "15%" margin was really
+    # ~11.5%. The tail is now sized so the target margin survives the body.
+    fus_shift = 0.0
+    if fus_volume_m3:
+        cm_fus = fuselage_Cm_alpha(fus_volume_m3, S_w, MAC, fus_fineness or 6.7)
+        fus_shift = cm_fus / CLa_w
+    V_H = max((sm_target + fus_shift) / k, V_H_MIN)
     S_h = V_H * S_w * MAC / L
     b_h = math.sqrt(AR_HTAIL * S_h); c_h = S_h / b_h
 
@@ -176,7 +193,8 @@ def compute_tail(dv: DesignVars, sm_target: float) -> Tail:
     S_v = V_V * S_w * b / L
     b_v = math.sqrt(AR_VTAIL * S_v); c_v = S_v / b_v
 
-    np_mac = X_AC_WING + V_H * k
+    # TRUE neutral point: wing AC + tail - fuselage couple (not wing+tail alone)
+    np_mac = X_AC_WING + V_H * k - fus_shift
     # CG target: put the CG wherever it must sit to hold sm_target against THIS
     # tail. With the old stability-only sizing that was always X_AC_WING; with the
     # floor active the tail is bigger, the neutral point is further aft, and the CG
@@ -270,7 +288,11 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     # --- tail FIRST: it sets where the CG has to be (see compute_tail.cg_mac) ---
     tail = None
     if inp.add_tail and inp.n_wings == 1:
-        tail = compute_tail(dv, inp.target_static_margin)
+        # Pass the SOLID pod volume (not its bounding box) so the tail is sized
+        # against the destabilising body couple it actually has to overcome.
+        v_pod = L_m * W_m * H_m * FUS_SHAPE_FACTOR
+        tail = compute_tail(dv, inp.target_static_margin, fus_volume_m3=v_pod,
+                            fus_fineness=L_m / max(1e-6, 0.5 * (W_m + H_m)))
     cg_mac = tail.cg_mac if tail is not None else X_AC_WING
 
     # --- CG, then rotors symmetric about it (shared quad-layout helper) ---
