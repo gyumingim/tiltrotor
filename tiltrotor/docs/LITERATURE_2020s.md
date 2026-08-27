@@ -542,3 +542,99 @@ KARI TR-60이 해경 함정(10kt 항주) 이착함 시험을 완료한 것과 �
 
 UTM/교통관리 상세, 복합재 제조공정(RTM·필라멘트 와인딩), 블레이드 침식·보호,
 전자기 적합성(EMC)·낙뢰, 제조원가 추정, 페이로드 짐벌 통합.
+
+---
+# 4차 수집 (검색 16회 추가 — 누적 84회)
+
+## 39. 소음 — 저충실도로 바로 구현 가능한 것 (최대 수확)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| **Development of New Empirical Rotor Broadband Noise Prediction Models for UAM** (Li & Lee) | 2024 | https://arc.aiaa.org/doi/10.2514/6.2024-2473 |
+| **Noise Prediction and Mitigation for UAS and eVTOL Aircraft: A Survey** (Drones, 오픈) | 2025 | https://www.mdpi.com/2504-446X/9/8/577 |
+| Prediction and Control of Broadband Noise Associated with AAM - A Review (오픈) | 2024 | https://www.mdpi.com/2076-3417/14/18/8455 |
+| A Dual-Approach Framework for eVTOL Climb Noise Mitigation (NASA/TM-20250009012, PDF) | 2025 | https://ntrs.nasa.gov/api/citations/20250009012/downloads/NASA-TM-20250009012%20final.pdf |
+| Prediction-Based Auralization of a Multirotor UAM Vehicle (NTRS PDF) | 2021 | https://ntrs.nasa.gov/api/citations/20205010694/downloads/20205010694_ST21_Paper.pdf |
+| Comprehensive Rotorcraft Broadband Noise Prediction (박사논문, 오픈) | - | https://escholarship.org/content/qt0pp5r0x4/qt0pp5r0x4_noSplash_98efc3ced97302ce44ec080b006928cb.pdf |
+| On-field noise measurements and acoustic characterisation of multi-rotor sUAS | 2023 | https://www.sciencedirect.com/science/article/pii/S1270963823004340 |
+| The effects of eVTOL aircraft noise on humans (UK CAA, PDF) | - | https://www.caa.co.uk/publication/download/20247 |
+| NASA Aircraft Flyover Simulation 데이터 서버 | - | https://stabserv.larc.nasa.gov/flyover/ |
+
+**핵심** `[검색확인]`: 광대역 소음 표준모델은 **Pegg**와 **BPM(Brooks-Pope-Marcolini)** 두 계열.
+Li & Lee(2024)는 **팁 마하수·콜렉티브·비틀림·솔리디티·반경만으로** 후연 광대역 소음을 예측하는
+데이터기반 모델을 만들었다(BEMT+XFOIL+UCD-QuietFly로 학습셋 생성 → ANN/선형회귀).
+**우리는 이미 BEMT와 NeuralFoil을 갖고 있으므로 같은 입력이 이미 손에 있다** — 즉시 구현 후보 1순위.
+주의: BPM의 LBL-VS(층류경계층 와류흘림) 항은 **비트립 블레이드에서 중요하지만 임의 튜닝을 요구**한다.
+NASA는 **음향 반구(hemisphere) 선계산 + 대기전파** 방식으로 비행경로 소음을 만든다 — 관측자 모델 표준.
+
+## 40. 프로펠러 성능 데이터베이스 (무료)
+
+| 자료 | URL |
+|---|---|
+| **UIUC Propeller Data Site** (Vol 1~4, 저Re 소형 프로펠러 실측) | https://m-selig.ae.illinois.edu/props/propDB.html |
+| Performance Testing of APC Electric Fixed-Blade UAV Propellers (Vol 4, PDF) | https://m-selig.ae.illinois.edu/pubs/DantskerCaccamoDetersSelig-2022-AIAA-Paper-2022-4020-APCEPropTestsVol4.pdf |
+| Propeller Performance Data at Low Reynolds Numbers (Brandt & Selig, PDF) | https://m-selig.ae.illinois.edu/pubs/BrandtSelig-2011-AIAA-2011-1255-LRN-Propellers.pdf |
+| **PropFolio** — 현대화된 APC 성능 DB(검색 UI + OpenVSP 3D 기하) | 2026 | https://propfolio.live/ |
+| APC 공식 성능 데이터 | https://www.apcprop.com/technical-information/performance-data/ |
+
+## 41. 비축류(경사) 유입 — 전환 구간 정확도의 핵심
+
+| **Assessing the Fidelity of Steady-State MRF Modeling for UAV Propeller in Non-Axial Inflow** (오픈) | 2026 | https://doi.org/10.3390/aerospace13020198 |
+| Effect of disk angle-of-attack on aerodynamic performance of small propellers | 2019 | https://www.researchgate.net/publication/334412650 |
+| Evaluation of low fidelity and CFD methods for a small propeller | 2020 | https://www.researchgate.net/publication/347903878 |
+
+**정량 경계** `[검색확인]`: 축류·준축류에서 추진효율 오차 **5% 미만**. 비축류에서 **전진비 mu<=0.40이면
+추력·동력 오차 10% 이내로 정상 RANS(MRF)가 유효**하나, **mu=0.70의 극단 에지와이즈에서는 붕괴**
+(frozen-rotor 가정이 물리적 의미를 잃음). 우리 BEMT의 전환 구간 신뢰범위를 정할 때 참조할 경계.
+BEMT 계열은 **에지와이즈 비대칭 하중을 근본적으로 못 잡는다** → 방위각 분할 BEMT(azimuthal BEMT)나
+Pitt-Peters 3상태(균일/좌우/전후)로 보완하는 것이 표준 대응.
+
+## 42. 동적 전환 코리도
+
+| Dynamic conversion corridor of tiltrotor under accelerating and decelerating conditions (Acta Aero) | 2025 | https://hkxb.buaa.edu.cn/EN/10.7527/S1000-6893.2025.31377 |
+| Interaction effects on the conversion corridor (Manchester 무료 미러) | 2021 | https://research.manchester.ac.uk/files/195430043/interaction_effects_on_the_conversion_corridor_of_tiltrotor_aircraft.pdf |
+
+`[검색확인]`: 코리도 결정 원리는 **하한=날개 실속, 상한=로터 소요동력**(+블레이드 플래핑).
+**작은 가속도가 효율에 유리하나, 과한 가속은 소요동력 한계를 넘어 전략 자체를 불가능하게 만든다**
+→ 코리도는 정적 영역이 아니라 **가감속에 따라 변하는 동적 영역**이다.
+로터-날개 간섭은 **약 50 kt까지는 피치자세에 영향이 작고**, 그 이후 후류가 날개를 덮는다.
+
+## 43. 고장 대응 · 조종성 시뮬레이션
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| An Active Fault-Tolerant Online Control Allocation for a Dual-System UAV in Transition Flight (arXiv) | 2025 | https://arxiv.org/pdf/2510.04853 |
+| Active fault tolerant control for multirotor UAVs: controllability, design and experiment | 2025 | https://www.sciencedirect.com/science/article/abs/pii/S096706612500259X |
+| Nonlinear control of quadrotor under rotor failure for robust trajectory tracking (Sci Rep, 오픈) | 2025 | https://www.nature.com/articles/s41598-025-26264-x |
+| Co-design of a multirotor UAV with robust control considering handling qualities and motor failure | 2023 | https://www.sciencedirect.com/science/article/abs/pii/S1270963823006740 |
+| Hardware-in-the-Loop Validation of Fault-Tolerant Control for Quadcopter Motor Faults (오픈) | 2025 | https://doi.org/10.3390/fractalfract9110682 |
+| Outer-Loop Control Design and HQ Assessment for Coaxial-Compound Helicopter and Tiltrotor (PDF) | 2020 | https://www.sjsu.edu/researchfoundation/docs/VFS_2020_Berger2.pdf |
+| An Investigation of Large Tilt-Rotor Hover and Low Speed Handling Qualities (NASA PDF) | 2011 | https://rotorcraft.arc.nasa.gov/Publications/files/AHS2011_LowSpeedHQs_v4.1_Final_3346_874.pdf |
+| Pilot-in-the-loop framework for **tiltrotor ship operations** (AW609, VFS 81st) | 2025 | https://proceedings.vtol.org/81/modeling-and-simulation/development-of-a-comprehensive-simulation-framework-with-pilot-in-the-loop-for-tiltrotor-ship-operations-feasibility-assessment. |
+| Piloted Simulation Evaluation of Maneuver Optimization Control for a Tiltrotor (VFS 80th) | 2024 | https://proceedings.vtol.org/80/handling-qualities/piloted-simulation-evaluation-of-maneuver-optimization-control-for-a-tiltrotor-aircraft |
+
+`[검색확인]`: 틸트로터 **외루프 제어법칙이 Break Turn·고속 가감속에서 Level 1**을 받았고
+**피치자세 포착·정현합 추적에서는 Level 2** — 우리 `control_design.py`가 SAS로 Level 3→1을 만든 것과
+같은 계열의 결과. 중복 조종면 배분이 조종사 부하를 줄인다는 점도 일치.
+
+## 44. 대리모델·설계공간 탐색
+
+| Aerodynamic optimization of a coaxial rotor using deep learning multi-fidelity surrogate (오픈) | 2025 | https://www.tandfonline.com/doi/full/10.1080/19942060.2025.2528120 |
+| Optimization Design and Propulsion Sizing of Double-Layer Staggered Octocopter (오픈) | 2024 | https://onlinelibrary.wiley.com/doi/10.1155/2024/5562139 |
+| Aerodynamic/aeroacoustic variable-fidelity optimization of helicopter rotor via hierarchical Kriging (CJA) | 2019 | https://www.sciencedirect.com/science/article/pii/S1000936119303498 |
+| Surrogate-based robust design optimization by Chebyshev-transformed orthogonal grid (SMO) | 2024 | https://link.springer.com/article/10.1007/s00158-024-03839-2 |
+| Interpretable and Explainable Surrogate Modeling: state-of-the-art survey (arXiv) | 2026 | https://arxiv.org/pdf/2604.14240 |
+
+## 45. 소음 인증 지표
+
+| Application of Noise Certification Regulations within Conceptual Aircraft Design (오픈) | 2021 | https://www.mdpi.com/2226-4310/8/8/210 |
+| FAR Part 36 Noise Standards (eCFR) | - | https://www.ecfr.gov/current/title-14/chapter-I/subchapter-C/part-36 |
+| Guidance for Helicopter Community Noise Prediction (ACRP 02-44, PDF) | - | https://onlinepubs.trb.org/onlinepubs/acrp/docs/ACRP02-44_FR.pdf |
+
+`[검색확인]`: 회전익 인증은 **SEL·EPNL·LAmax** 3종을 직선 통과·모의 출발·접근에서 측정.
+우리 `acoustics.py`는 dBA 단일점만 낸다 — 인증 지표 체계와의 간극을 정직 항목으로 기록할 것.
+
+## 46. 4차 수집 후 남은 미탐색
+
+UTM/교통관리 상세, 페이로드·짐벌 통합, EMC·낙뢰, 제조원가 추정,
+복합재 제조공정(RTM·와인딩) 상세, 블레이드 침식(헬기 자료는 확보, UAV 전용은 희박).
