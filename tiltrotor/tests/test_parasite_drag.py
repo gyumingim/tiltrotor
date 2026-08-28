@@ -100,6 +100,35 @@ def test_bare_hubs_cost_more_than_faired_at_aircraft_level():
     assert bare.mtow_kg > faired.mtow_kg
 
 
+def test_the_drag_model_credits_the_fairing_the_cad_actually_builds():
+    """The CAD builds a multi-section cosine-blend wing-root fairing at 6% of root
+    chord — inside the 4-8% optimum — and its docstring says "geometry only, no drag
+    number claimed". The junction fraction meanwhile sat at the 6-10% band MIDPOINT no
+    matter what the aircraft looked like. The geometry knew something the drag build-up
+    refused to use.
+
+    The band is not a coin flip: it is "rarely less than 5-6% for a well-designed, clean
+    airplane" and "can be much higher" for a poorly designed one, and a 4-8%-of-chord
+    fillet is exactly what buys the low end.
+    """
+    from tiltrotor.solid import WING_FAIRING_FRAC
+    lo, hi = pdrag.JUNCTION_FILLET_OPTIMUM
+    assert lo <= WING_FAIRING_FRAC <= hi, (
+        f"the built fairing ({WING_FAIRING_FRAC:.3f} of chord) has left the optimal "
+        f"{lo:.2f}-{hi:.2f} band, so the drag credit below is no longer earned")
+
+    assert pdrag.junction_fraction(None) == pdrag.JUNCTION_FRACTION_UNFAIRED
+    assert pdrag.junction_fraction(WING_FAIRING_FRAC) == pdrag.JUNCTION_FRACTION_FAIRED
+    assert (pdrag.JUNCTION_FRACTION_FAIRED
+            < pdrag.junction_fraction(lo / 2)
+            < pdrag.JUNCTION_FRACTION_UNFAIRED), "partial fillets should interpolate"
+
+    inp = DesignInputs()
+    comp = pdrag.buildup(DV, inp, 20.0, _fus_width(inp))
+    assert comp["junction_fraction"] == pdrag.JUNCTION_FRACTION_FAIRED, (
+        "the build-up must use the faired value on an aircraft that is faired")
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

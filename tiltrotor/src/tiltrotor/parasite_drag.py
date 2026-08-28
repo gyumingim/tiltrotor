@@ -38,7 +38,36 @@ NU_AIR = 1.46e-5
 # bluff-body term; leaving the hub and blade roots exposed does not.
 CD_NOSE_SPINNER = 0.05        # faired spinner, attached flow
 CD_NOSE_EXPOSED = 0.35        # bare hub + blade roots, separated
-JUNCTION_FRACTION = 0.08      # 6-10% band (§60); midpoint, carried as an input
+# Junction interference, as a fraction of the summed component parasite drag. The
+# conceptual-design band is 6-10% and it is not a coin flip which end applies: it is
+# "rarely less than 5-6% for a well-designed, clean airplane" and "can be much higher"
+# for a poorly designed one. A wing-root fillet of 4-8% of chord is what buys the low
+# end, and it cuts junction drag by ~10% or more against an un-faired joint.
+#
+# This used to sit at the 0.08 midpoint no matter what the aircraft looked like — while
+# the CAD had already built a proper multi-section cosine-blend wing-root fairing at 6%
+# of root chord (`solid.WING_FAIRING_FRAC`), squarely inside the optimal band, whose
+# docstring says "geometry only, no drag number claimed". The geometry knew something
+# the drag build-up refused to use. It uses it now.
+JUNCTION_FRACTION_FAIRED = 0.06      # fillet inside the 4-8%-of-chord optimum
+JUNCTION_FRACTION_UNFAIRED = 0.10    # square joints, top of the band
+JUNCTION_FILLET_OPTIMUM = (0.04, 0.08)   # fraction of chord
+
+
+def junction_fraction(fairing_frac_of_chord: float | None = None) -> float:
+    """Interference fraction for a junction with this fillet size (fraction of chord)."""
+    if fairing_frac_of_chord is None:
+        return JUNCTION_FRACTION_UNFAIRED
+    lo, hi = JUNCTION_FILLET_OPTIMUM
+    if fairing_frac_of_chord >= lo:
+        return JUNCTION_FRACTION_FAIRED
+    # partially faired: interpolate between square and optimal
+    t = max(0.0, fairing_frac_of_chord / lo)
+    return JUNCTION_FRACTION_UNFAIRED + t * (JUNCTION_FRACTION_FAIRED
+                                             - JUNCTION_FRACTION_UNFAIRED)
+
+
+JUNCTION_FRACTION = JUNCTION_FRACTION_FAIRED   # this airframe is faired; see above
 
 # Motor/nacelle size scaling. A 0.168 m-radius (13 in) proprotor is driven by a
 # 2814/3110-class outrunner, ~35 mm can diameter -> ~0.21 * R. The nacelle adds a
@@ -114,10 +143,17 @@ def buildup(dv, inp, V_ms: float, fus_width_m: float,
     cda_hub = n_rotors * cd_nose * a_front
 
     subtotal = cda_boom + cda_nac + cda_hub
-    cda_junction = JUNCTION_FRACTION * subtotal
+    try:                                   # credit the fairing the CAD actually builds
+        from .solid import WING_FAIRING_FRAC as _ff
+    except Exception:
+        _ff = None
+    j_frac = junction_fraction(_ff)
+    cda_junction = j_frac * subtotal
     return {
         "boom_CDA": cda_boom, "nacelle_CDA": cda_nac, "hub_CDA": cda_hub,
-        "junction_CDA": cda_junction, "total_CDA": subtotal + cda_junction,
+        "junction_CDA": cda_junction, "junction_fraction": j_frac,
+        "wing_fairing_frac_of_chord": _ff,
+        "total_CDA": subtotal + cda_junction,
         "boom_length_m": l_boom, "boom_diameter_m": d_boom,
         "nacelle_diameter_m": d_nac, "hub_faired": hub_faired,
         "cd_nose": cd_nose,
