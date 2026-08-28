@@ -37,11 +37,24 @@ def binaries_available() -> bool:
     return XFOIL_CMD.exists() and AVL_CMD.exists()
 
 
-def _full_airplane(dv: DesignVars, inp: DesignInputs):
-    """Airplane for AVL: main wing (+ H/V tail when the monoplane has one)."""
+def _full_airplane(dv: DesignVars, inp: DesignInputs, x_cg_mac: float | None = None):
+    """Airplane for AVL: main wing (+ H/V tail when the monoplane has one).
+
+    `x_cg_mac` is the moment reference, in fractions of MAC from the wing leading edge.
+    It defaults to `X_AC_WING` (0.25), which is where a MONOPLANE's CG lands once the
+    tail is sized -- `compute_tail` returns cg_mac = 0.250 for the reference design, so
+    the default was right by construction there and wrong nowhere anyone looked.
+
+    It was wrong for a TANDEM. That configuration has no tail, its neutral point sits at
+    0.936 MAC, and its CG belongs at 0.786 for a 15% margin -- so pinning the AVL
+    reference at 0.25 asked AVL for the moments of an aircraft with a 69% static margin.
+    The short-period frequency came back at 64 rad/s against 10 for the same aircraft
+    with one wing, which is what sent us looking.
+    """
+    x_ref = (X_AC_WING if x_cg_mac is None else float(x_cg_mac)) * dv.mean_chord_m
     if not (inp.add_tail and inp.n_wings == 1):
         ap = build_airplane(dv, n_wings=inp.n_wings)
-        ap.xyz_ref = [X_AC_WING * dv.mean_chord_m, 0, 0]
+        ap.xyz_ref = [x_ref, 0, 0]
         return ap
 
     t = compute_tail(dv, inp.target_static_margin)

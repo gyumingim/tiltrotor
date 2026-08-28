@@ -73,9 +73,21 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
     Ixx = (m_wing * b ** 2 / 12 + (m_rotor + m_boom) * y_rotor ** 2
            + m_tail * (0.3 * b) ** 2
            + I_fus_roll)
-    # Iyy (pitch): fore/aft spread -> tail arm, rotors fore/aft, battery offset
+    # Iyy (pitch): fore/aft spread -> tail arm, rotors fore/aft, battery offset.
+    # A TANDEM carries half its wing mass ~2 MAC aft of the front panel, and putting all
+    # of it at the front station under-states Iyy badly -- which then inflates the
+    # short-period frequency, the same way the 0.25-MAC AVL reference did. Same total
+    # mass, two stations.
+    if int(getattr(inp, "n_wings", 1)) == 2:
+        from .layout import REAR_WING_X_LE_OVER_ROOT
+        from .geometry import _trapezoid_chords
+        c_root_half, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+        x_wing_rear = x_wing + REAR_WING_X_LE_OVER_ROOT * c_root_half
+        wing_pitch = 0.5 * m_wing * (x_wing ** 2 + x_wing_rear ** 2)
+    else:
+        wing_pitch = m_wing * x_wing ** 2
     Iyy = (m_tail * x_tail ** 2 + (m_rotor / len(rotor_x)) * sum(x ** 2 for x in rotor_x)
-           + m_batt * x_batt ** 2 + m_wing * x_wing ** 2)
+           + m_batt * x_batt ** 2 + wing_pitch)
     # Izz (yaw): fore/aft AND lateral spread (roughly Ixx + Iyy for a flat vehicle)
     Izz = (Iyy + (m_rotor + m_boom) * y_rotor ** 2 + m_wing * b ** 2 / 12
            + m_tail * (0.3 * b) ** 2)
@@ -168,7 +180,16 @@ def flight_modes(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     q = 0.5 * rho * V * V
     S, b, c = dv.wing_area_m2, dv.span_m, dv.mean_chord_m
 
-    ap = verify._full_airplane(dv, inp)
+    # Hand AVL the CG the LAYOUT computed, not the 0.25-MAC default. They agree for a
+    # monoplane (compute_tail puts the CG at the wing AC by construction) and they do
+    # not for a tandem, where the CG belongs at ~0.79 MAC.
+    _lay_cg = None
+    try:
+        from .layout import compute_layout as _cl
+        _lay_cg = _cl(dv, inp, res).x_cg_mm / (dv.mean_chord_m * 1000.0)
+    except Exception:
+        _lay_cg = None
+    ap = verify._full_airplane(dv, inp, x_cg_mac=_lay_cg)
     run = asb.AVL(airplane=ap, op_point=asb.OperatingPoint(atmosphere=atmo, velocity=V, alpha=3.0),
                   avl_command=str(verify.AVL_CMD), timeout=60).run()
     d = lambda k: float(run.get(k, 0.0))

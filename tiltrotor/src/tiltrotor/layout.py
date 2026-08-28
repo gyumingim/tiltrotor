@@ -102,6 +102,10 @@ FUS_SHAPE_FACTOR = _fuselage_shape_factor()   # ~0.538
 # Tail sizing (conceptual, tail-volume method). H-tail is sized to hit the
 # target static margin; V-tail uses a standard volume coefficient.
 X_AC_WING = X_AC_MAC_FRAC   # single source in config; used as the CG target too
+# Rear-wing leading edge of a tandem, in root chords of the HALF-area panel. Mirrors
+# geometry.build_airplane's `x_le=2.5 * c_root`; the two must not drift, so
+# `test_the_tandem_rear_wing_station_matches_the_geometry` checks them against each other.
+REAR_WING_X_LE_OVER_ROOT = 2.5
 TAIL_ARM_FACTOR = 3.0  # tail moment arm L = factor * MAC
 TAIL_EFF = 0.9         # tail dynamic-pressure efficiency (eta_t)
 V_TAIL_VOLUME = 0.04   # vertical-tail volume coefficient (central in the 0.03-0.08
@@ -294,7 +298,29 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
         v_pod = L_m * W_m * H_m * FUS_SHAPE_FACTOR
         tail = compute_tail(dv, inp.target_static_margin, fus_volume_m3=v_pod,
                             fus_fineness=L_m / max(1e-6, 0.5 * (W_m + H_m)))
-    cg_mac = tail.cg_mac if tail is not None else X_AC_WING
+    # A TANDEM has no tail because the rear wing is the stabiliser -- but until
+    # 2026-08-29 that meant it had no static margin either: `cg_mac` fell through to
+    # X_AC_WING, the single-wing aerodynamic centre, which is not a margin, it is the
+    # absence of one. (The tell was a short-period frequency of 68 rad/s against 10 for
+    # the same aircraft with one wing.) The tandem neutral point is a standard
+    # area-weighted result and `stability_buildup` already had every piece of it.
+    tandem_np = None
+    if tail is None and inp.n_wings == 2:
+        from .geometry import _trapezoid_chords
+        from .stability_buildup import tandem_neutral_point
+        c_root_half, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+        v_pod = L_m * W_m * H_m * FUS_SHAPE_FACTOR
+        tandem_np = tandem_neutral_point(
+            dv, x_le_rear_over_mac=REAR_WING_X_LE_OVER_ROOT * c_root_half / dv.mean_chord_m,
+            fus_volume_m3=v_pod,
+            fus_fineness=L_m / max(1e-6, 0.5 * (W_m + H_m)))
+
+    if tail is not None:
+        cg_mac = tail.cg_mac
+    elif tandem_np is not None:
+        cg_mac = tandem_np["np_mac"] - inp.target_static_margin
+    else:
+        cg_mac = X_AC_WING
 
     # --- CG, then rotors symmetric about it (shared quad-layout helper) ---
     x_cg = cg_mac * mean_chord_mm

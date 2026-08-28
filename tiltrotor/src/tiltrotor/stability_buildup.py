@@ -125,6 +125,65 @@ def neutral_point(*, x_ac_wing: float, V_H: float, eta_t: float, de_da: float,
     }
 
 
+def tandem_neutral_point(dv, *, x_le_rear_over_mac: float, eta_rear: float = 0.95,
+                         x_ac_frac: float = 0.25, fus_volume_m3: float | None = None,
+                         fus_fineness: float | None = None) -> dict:
+    """Neutral point of a TANDEM, where the rear wing is the stabiliser.
+
+    `layout.compute_tail` sizes a tail against a target static margin and only runs for
+    `n_wings == 1`. A tandem has no tail: the rear wing does that job, and until this
+    existed nothing computed where its neutral point sat. The tandem was structurally
+    and aerodynamically evaluated with its CG parked at the single-wing aerodynamic
+    centre, which is not a static margin, it is the absence of one. (The tell was a
+    short-period frequency of 68 rad/s against 10 for the same aircraft with one wing.)
+
+    Standard tandem result: each surface contributes its area x lift-curve slope x arm,
+    the rear one discounted by the downwash it flies in and its dynamic-pressure ratio,
+
+        np = SUM(S_i * CLa_i * eta_i * (1 - de/da_i) * x_i) / SUM(S_i * CLa_i * eta_i *
+             (1 - de/da_i))
+
+    with the fuselage's destabilising Munk couple subtracted exactly as in
+    `neutral_point`. `build_airplane` splits the same total planform evenly, so both
+    surfaces have the same area, aspect ratio and section; only the arm and the downwash
+    differ. The front wing sees no downwash from anything ahead of it.
+
+    Returns fractions of MAC measured from the FRONT wing's leading edge.
+    """
+    S_half = dv.wing_area_m2 / 2.0
+    ar_half = dv.span_m ** 2 / S_half            # each panel keeps the full span
+    CLa = 2.0 * math.pi * ar_half / (ar_half + 2.0)
+    mac = dv.mean_chord_m
+
+    x_front = x_ac_frac                                   # MAC from the front LE
+    x_rear = x_le_rear_over_mac + x_ac_frac
+
+    de_da = downwash_gradient(ar_half, dv.taper, (x_rear - x_front) * mac, dv.span_m,
+                              tail_height_m=0.0, sweep_c4_deg=dv.sweep_deg)
+
+    w_front = S_half * CLa * 1.0 * 1.0                    # clean air, full q
+    w_rear = S_half * CLa * eta_rear * (1.0 - de_da)
+    np_clean = (w_front * x_front + w_rear * x_rear) / (w_front + w_rear)
+
+    fus_shift = 0.0
+    if fus_volume_m3:
+        cm_fus = fuselage_Cm_alpha(fus_volume_m3, dv.wing_area_m2, mac,
+                                   fus_fineness or 6.7)
+        fus_shift = cm_fus / CLa
+    return {
+        "np_mac": np_clean - fus_shift,
+        "np_clean_mac": np_clean,
+        "fuselage_shift_mac": -fus_shift,
+        "de_da_rear": de_da,
+        "rear_weight_fraction": w_rear / (w_front + w_rear),
+        "x_ac_front_mac": x_front, "x_ac_rear_mac": x_rear,
+        "CL_alpha_panel": CLa, "panel_aspect_ratio": ar_half,
+        "method": ("tandem neutral point: area-weighted AC with the rear panel "
+                   "discounted by DATCOM downwash and eta_rear, minus the Munk "
+                   "fuselage couple (Nelson ch.2; Etkin & Reid ch.2)"),
+    }
+
+
 def buildup(dv, lay, *, eta_t: float = 0.9, x_ac_wing: float = 0.25,
             fus_shape_factor: float | None = None) -> dict:
     """Full buildup straight from the design variables and the computed layout."""
