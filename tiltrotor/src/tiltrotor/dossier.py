@@ -1623,17 +1623,12 @@ def _page_vv(dv, inp, res, D, overall):
         from .prop_forward import blade_ar_standing, fixed_pitch_fallback
         from .blade_structure import blade_material_consistent
         from .flightdynamics import inertia_tensor
-        # A tandem is not stability-sized. `layout.compute_layout` sizes the tail only
-        # when `n_wings == 1`, so for a tandem there is no tail, the CG is parked at the
-        # single-wing aerodynamic centre, and the rear wing's stabilising contribution
-        # never enters the static margin. The give-away is the short-period frequency:
-        # 68.4 rad/s against 10.2 for the same aircraft with one wing. Structure, drag,
-        # envelope and reliability ARE evaluated; pitch stability is not.
+        # A tandem IS stability-sized now (`stability_buildup.tandem_neutral_point`,
+        # added the same day the gap was found), but on assumptions a reader has to see.
         if int(getattr(inp, "n_wings", 1)) == 2:
-            caveats.append("- TANDEM: no tail is sized and the static margin is not "
-                           "computed for n_wings=2; the rear wing's stabilising "
-                           "contribution is unmodelled, so treat the handling numbers "
-                           "as absent rather than good")
+            caveats.append("- TANDEM: sized on an EVEN front/rear lift split and a "
+                           "rear-wing efficiency of 0.95; a real tandem carries more on "
+                           "the front wing, so the rear panel's true CL is lower")
 
         # Variable pitch carries four collective mechanisms the mass model does not
         # charge for. Said at the point where the architecture is being judged.

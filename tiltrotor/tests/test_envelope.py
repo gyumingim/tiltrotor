@@ -419,15 +419,21 @@ def test_the_tandem_says_which_analyses_do_not_run_for_it():
     inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
     lay = layout.compute_layout(dv, inp, mission.evaluate(dv, inp))
 
-    assert lay.tail is None, (
-        "a tandem now gets a sized tail. If `compute_tail` learned to size one against "
-        "the rear wing, that is the gap closed -- delete this test and put the static "
-        "margin back in the tandem comparison")
+    assert lay.tail is None, "a tandem has no tail; the rear wing is the stabiliser"
     assert inp.add_tail is True, (
         "this test is about n_wings, not about the user turning the tail off")
 
+    # The gap is CLOSED: the CG comes from the tandem neutral point, not from the
+    # single-wing aerodynamic centre it used to fall through to.
+    from tiltrotor.layout import X_AC_WING
+    cg_mac = lay.x_cg_mm / (dv.mean_chord_m * 1000.0)
+    assert cg_mac > X_AC_WING + 0.2, (
+        f"the tandem CG is back at {cg_mac:.3f} MAC, essentially the single-wing "
+        f"aerodynamic centre ({X_AC_WING}). That is not a static margin, it is the "
+        "absence of one -- `tandem_neutral_point` has stopped reaching `compute_layout`")
+
+    # ...and what it is sized ON must stay visible
     src = inspect.getsource(dossier)
-    assert "TANDEM" in src and "static margin is not" in src, (
-        "the dossier stopped warning that a tandem is not stability-sized. Its "
-        "reliability and envelope numbers are real; its handling numbers are absent, "
-        "and a reader cannot tell those apart without being told")
+    assert "TANDEM" in src and "lift split" in src, (
+        "the dossier stopped saying the tandem is sized on an even lift split. It is a "
+        "conceptual-design assumption and a reader cannot see it from the numbers")

@@ -123,3 +123,59 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_the_tandem_rear_wing_station_matches_the_geometry():
+    """Two files place the rear wing and they must not drift.
+
+    `geometry.build_airplane` puts the rear panel at `x_le = 2.5 * c_root`, and
+    `layout.REAR_WING_X_LE_OVER_ROOT` is what `tandem_neutral_point` uses to work out
+    the arm. If they disagree, the neutral point is computed for an aeroplane that is
+    not the one being drawn or run through AVL -- and nothing would raise, because both
+    halves are individually sensible.
+
+    This is the same defect class as the constants this repo has been un-duplicating all
+    session, with one difference: the number in `geometry` is a bare literal inside a
+    function, so an AST scan for module-level constants cannot see it. Hence the
+    hand-written check.
+    """
+    import inspect
+    import re
+
+    from tiltrotor import geometry
+    from tiltrotor.layout import REAR_WING_X_LE_OVER_ROOT
+
+    src = inspect.getsource(geometry.build_airplane)
+    m = re.search(r"x_le\s*=\s*([\d.]+)\s*\*\s*c_root", src)
+    assert m, ("`build_airplane` no longer places the rear wing as a multiple of the "
+               "root chord; `tandem_neutral_point`'s arm is derived from that form")
+    assert abs(float(m.group(1)) - REAR_WING_X_LE_OVER_ROOT) < 1e-9, (
+        f"geometry puts the rear wing at {m.group(1)} root chords and layout assumes "
+        f"{REAR_WING_X_LE_OVER_ROOT}. The tandem neutral point is then computed for a "
+        "different aeroplane than the one AVL is given")
+
+
+def test_the_tandem_neutral_point_behaves_like_a_tandem():
+    """Directions that would be invisible if the formula were wrong in sign or weight."""
+    from tiltrotor.config import DesignVars
+    from tiltrotor.stability_buildup import tandem_neutral_point
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    near = tandem_neutral_point(dv, x_le_rear_over_mac=1.0)
+    far = tandem_neutral_point(dv, x_le_rear_over_mac=3.0)
+    assert far["np_mac"] > near["np_mac"], (
+        "moving the rear wing aft must move the neutral point aft; if it does not, the "
+        "area-weighted sum has lost the arm")
+    assert far["de_da_rear"] < near["de_da_rear"], (
+        "a rear wing further back flies in less downwash")
+    assert 0.0 < near["rear_weight_fraction"] < 0.5, (
+        f"the rear panel carries {near['rear_weight_fraction']:.2f} of the stabilising "
+        "weight; equal areas discounted by downwash and eta must give it LESS than half")
+
+    # the fuselage moves it forward, exactly as in the monoplane build-up
+    clean = tandem_neutral_point(dv, x_le_rear_over_mac=2.0)
+    bodied = tandem_neutral_point(dv, x_le_rear_over_mac=2.0, fus_volume_m3=0.006)
+    assert bodied["np_mac"] < clean["np_mac"]
+    assert bodied["fuselage_shift_mac"] < 0.0
