@@ -25,6 +25,12 @@ OSWALD_E = 0.80
 # flight_envelope and optimize, two of them commented "matches aeroelasticity.py",
 # which does not define it.
 DIVE_FACTOR = 1.4
+# Rear-wing leading edge of a tandem, in root chords of the HALF-area panel. Three files
+# placed that wing and each carried its own `2.5`: `geometry.build_airplane` (what AVL
+# and the polars see), `export._wings` (what the CAD and the drawings see) and
+# `layout` (what the tandem neutral point measures its arm from). Drift between any two
+# means the aeroplane being analysed is not the one being drawn, and nothing would raise.
+REAR_WING_X_LE_OVER_ROOT = 2.5
 CARBON_SPAR_DIAMETER_MM = 8.0     # spanwise carbon spar rod (geometry AND structures)
 
 

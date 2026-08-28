@@ -102,10 +102,7 @@ FUS_SHAPE_FACTOR = _fuselage_shape_factor()   # ~0.538
 # Tail sizing (conceptual, tail-volume method). H-tail is sized to hit the
 # target static margin; V-tail uses a standard volume coefficient.
 X_AC_WING = X_AC_MAC_FRAC   # single source in config; used as the CG target too
-# Rear-wing leading edge of a tandem, in root chords of the HALF-area panel. Mirrors
-# geometry.build_airplane's `x_le=2.5 * c_root`; the two must not drift, so
-# `test_the_tandem_rear_wing_station_matches_the_geometry` checks them against each other.
-REAR_WING_X_LE_OVER_ROOT = 2.5
+from .config import REAR_WING_X_LE_OVER_ROOT   # single source; three files place this wing
 TAIL_ARM_FACTOR = 3.0  # tail moment arm L = factor * MAC
 TAIL_EFF = 0.9         # tail dynamic-pressure efficiency (eta_t)
 V_TAIL_VOLUME = 0.04   # vertical-tail volume coefficient (central in the 0.03-0.08

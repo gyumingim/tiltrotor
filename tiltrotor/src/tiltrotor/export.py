@@ -21,7 +21,7 @@ from matplotlib.backends.backend_pdf import PdfPages
 import numpy as np
 import aerosandbox as asb
 
-from .config import DesignInputs, DesignVars
+from .config import REAR_WING_X_LE_OVER_ROOT, DesignInputs, DesignVars
 from .geometry import _trapezoid_chords
 from .layout import Layout, compute_layout, compute_tail
 from .mission import Result
@@ -52,7 +52,8 @@ def _wings(dv: DesignVars, n_wings: int):
         return [("Main wing", dv.wing_area_m2, 0.0)]
     half = dv.wing_area_m2 / 2
     c_root, _ = _trapezoid_chords(half, dv.span_m, dv.taper)
-    return [("Front wing", half, 0.0), ("Rear wing", half, 2.5 * c_root)]
+    return [("Front wing", half, 0.0),
+            ("Rear wing", half, REAR_WING_X_LE_OVER_ROOT * c_root)]
 
 
 def geometry_dims(dv: DesignVars, inp: DesignInputs) -> dict:

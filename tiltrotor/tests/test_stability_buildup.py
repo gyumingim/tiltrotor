@@ -145,14 +145,23 @@ def test_the_tandem_rear_wing_station_matches_the_geometry():
     from tiltrotor import geometry
     from tiltrotor.layout import REAR_WING_X_LE_OVER_ROOT
 
-    src = inspect.getsource(geometry.build_airplane)
-    m = re.search(r"x_le\s*=\s*([\d.]+)\s*\*\s*c_root", src)
-    assert m, ("`build_airplane` no longer places the rear wing as a multiple of the "
-               "root chord; `tandem_neutral_point`'s arm is derived from that form")
-    assert abs(float(m.group(1)) - REAR_WING_X_LE_OVER_ROOT) < 1e-9, (
-        f"geometry puts the rear wing at {m.group(1)} root chords and layout assumes "
-        f"{REAR_WING_X_LE_OVER_ROOT}. The tandem neutral point is then computed for a "
-        "different aeroplane than the one AVL is given")
+    # Single-sourced in `config` on 2026-08-29 -- there were THREE copies of the 2.5:
+    # `geometry.build_airplane` (what AVL and the polars see), `export._wings` (what the
+    # CAD and the drawings see) and `layout` (what the neutral-point arm is measured
+    # from). Drift between any two means the aeroplane being analysed is not the one
+    # being drawn, and nothing raises. So the check is now that no file has its own.
+    from tiltrotor import export
+    for mod, fn in ((geometry, geometry.build_airplane), (export, export._wings)):
+        src = inspect.getsource(fn)
+        assert "REAR_WING_X_LE_OVER_ROOT" in src, (
+            f"{mod.__name__} places the rear wing with its own number again; it must "
+            "read the one in `config`")
+        assert not re.search(r"[\d.]+\s*\*\s*c_root", src.replace(
+            "REAR_WING_X_LE_OVER_ROOT * c_root", "")), (
+            f"{mod.__name__} still has a bare literal times c_root")
+    assert abs(REAR_WING_X_LE_OVER_ROOT - 2.5) < 1e-9, (
+        "the rear-wing station moved. That is a real configuration change -- the tandem "
+        "neutral point, the CAD and the polars all follow it, so re-run the tandem trade")
 
 
 def test_the_tandem_neutral_point_behaves_like_a_tandem():

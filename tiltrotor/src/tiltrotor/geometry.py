@@ -9,7 +9,7 @@ from __future__ import annotations
 import aerosandbox as asb
 import aerosandbox.numpy as np
 
-from .config import DesignVars
+from .config import REAR_WING_X_LE_OVER_ROOT, DesignVars
 
 
 def _trapezoid_chords(area_m2: float, span_m: float, taper: float) -> tuple[float, float]:
@@ -55,7 +55,8 @@ def build_airplane(dv: DesignVars, n_wings: int = 1) -> asb.Airplane:
         c_root, _ = _trapezoid_chords(half_area, dv.span_m, dv.taper)
         wings = [
             build_wing("Front", half_area, dv, x_le=0.0),
-            build_wing("Rear", half_area, dv, x_le=2.5 * c_root),
+            build_wing("Rear", half_area, dv,
+                       x_le=REAR_WING_X_LE_OVER_ROOT * c_root),
         ]
     else:
         raise ValueError(f"n_wings must be 1 or 2, got {n_wings}")
