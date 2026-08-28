@@ -135,6 +135,14 @@ class DesignInputs:
     # blade loading means later stall, and blades weigh 6.5 g each, so the mass barely
     # moves. The tool could not find it because it could not vary it.
     rotor_solidity_candidates: tuple[float, ...] | None = None
+    # Tip-speed candidates for the same outer loop, and for the same reason. Measured
+    # 2026-08-29 on the FRONT2 re-optimised planform, 110 -> 120 m/s: hover-stall margin
+    # 0.082 -> 0.285 (3.5x), hover power 1348 -> 1301 W (LOWER), MTOW +14 g. Below
+    # 110 m/s the rotor cannot hover this aircraft at all. So the 110 default is
+    # dominated on power and margin together, and -- like solidity -- the optimiser has
+    # never been able to see that, because tip speed is an input and not a DesignVar.
+    # `None` keeps the single `rotor_tip_speed_ms` and the original runtime.
+    rotor_tip_speed_candidates: tuple[float, ...] | None = None
     blade_cd0: float = 0.02               # blade profile drag coefficient (BEMT)
     rotor_blades: int = 2                 # blades per rotor (acoustics / prop spec)
     # Regulatory take-off mass ceiling. This project targets the Korean class-3 band

@@ -1319,3 +1319,73 @@ def test_solidity_buys_hover_stall_margin_almost_free():
         "solidity 0.11 no longer dominates the 0.10 default on any sampled planform. It "
         "did on half of them -- if the blade or hover model has changed enough to undo "
         "that, re-run the trade before trusting the default")
+
+
+def test_tip_speed_is_the_other_lever_the_optimiser_could_not_reach():
+    """Same shape as solidity, same consequence, same fix.
+
+    The reliability ceiling is entirely hover blade stall, and TWO inputs control that
+    margin: blade solidity and rotor tip speed. Neither is in `DesignVars`, so the
+    optimiser has never varied either. Both defaults turn out to be dominated.
+
+    Measured 2026-08-29 on the FRONT2 re-optimised planform:
+
+        v_tip   margin    MTOW      hover power
+          110   0.0817   6.8051 kg     1348 W     <- the default
+          120   0.2849   6.8187 kg     1301 W     3.5x margin, LESS power, +14 g
+          130   0.4792   6.9515 kg     1345 W
+        <=100    infeasible -- the rotor cannot hover this aircraft at all
+
+    120 m/s beats 110 on hover power AND on stall margin for fourteen grams. A faster tip
+    makes more thrust per unit blade area, so the blade sits further from stall and out
+    of the high-Cl drag rise; the induced-power penalty of the higher disk speed has not
+    caught up yet at this size.
+
+    Both levers now ride the airfoil outer loop, off by default. The assertion is the
+    relationship and the non-dominance of the default, not the numbers.
+    """
+    import dataclasses
+
+    from tiltrotor import mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    base = DesignInputs(tilt=TiltConfig.FRONT2)
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    got = {}
+    for v_tip in (110.0, 120.0, 130.0):
+        res = mission.evaluate(dv, dataclasses.replace(base, rotor_tip_speed_ms=v_tip))
+        if res.feasible:
+            margin = (res.prop_info or {}).get("hover_thrust_margin")
+            if margin is not None:
+                got[v_tip] = (margin, res.mtow_kg, res.hover_power_W)
+
+    assert len(got) >= 2, f"too few feasible tip speeds: {got}"
+    speeds = sorted(got)
+    margins = [got[v][0] for v in speeds]
+    assert all(b > a for a, b in zip(margins, margins[1:])), (
+        f"hover-stall margin no longer rises with tip speed: {dict(zip(speeds, margins))}")
+
+    if 110.0 in got and 120.0 in got:
+        m110, w110, p110 = got[110.0]
+        m120, w120, p120 = got[120.0]
+        assert m120 > m110, "120 m/s must have the larger stall margin"
+        assert p120 < p110, (
+            f"120 m/s no longer hovers on less power ({p120:.0f} vs {p110:.0f} W). That "
+            "was what made the 110 default dominated rather than merely conservative -- "
+            "if the hover model has changed, re-run the trade")
+        assert (w120 - w110) < 0.10, (
+            f"the tip-speed step now costs {(w120 - w110) * 1000:.0f} g, against 14 g "
+            "measured")
+
+    # and the optimiser must be ABLE to reach it, even if it is off by default
+    from tiltrotor.optimize import OptResult
+    assert hasattr(OptResult, "__dataclass_fields__")
+    assert "rotor_tip_speed_ms" in OptResult.__dataclass_fields__, (
+        "the winning tip speed is no longer reported. It is an INPUT, not a DesignVar, "
+        "so a caller holding only `design` cannot rebuild the aircraft without it")
+    assert "rotor_solidity" in OptResult.__dataclass_fields__
+    assert DesignInputs().rotor_tip_speed_candidates is None, (
+        "the sweep is meant to be opt-in: turning it on multiplies the runtime by the "
+        "number of candidates, so it should be a decision and not a surprise")

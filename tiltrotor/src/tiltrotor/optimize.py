@@ -57,6 +57,7 @@ class OptResult:
     # The winning blade solidity. It is an INPUT, not a DesignVar, so a caller holding
     # only `design` cannot reconstruct the aircraft without it.
     rotor_solidity: float = 0.10
+    rotor_tip_speed_ms: float = 110.0
 
 
 PIN_EPS = 1e-9      # width given to a PINNED (lo == hi) bound so DE stays well-posed
@@ -382,12 +383,18 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
     # reliability ceiling (see `DesignInputs.rotor_solidity_candidates`), and a tool that
     # cannot vary it cannot find that. `None` keeps the single value and the old runtime.
     solidities = tuple(inp.rotor_solidity_candidates or (inp.rotor_solidity,))
-    combos = [(af, sol) for af in inp.airfoils for sol in solidities]
+    tip_speeds = tuple(inp.rotor_tip_speed_candidates or (inp.rotor_tip_speed_ms,))
+    combos = [(af, sol, vt) for af in inp.airfoils
+              for sol in solidities for vt in tip_speeds]
     n_combo = len(combos)
 
-    for i, (airfoil, solidity) in enumerate(combos):
-        inp_i = (inp if solidity == inp.rotor_solidity
-                 else replace(inp, rotor_solidity=solidity))
+    for i, (airfoil, solidity, tip_speed) in enumerate(combos):
+        changes = {}
+        if solidity != inp.rotor_solidity:
+            changes["rotor_solidity"] = solidity
+        if tip_speed != inp.rotor_tip_speed_ms:
+            changes["rotor_tip_speed_ms"] = tip_speed
+        inp_i = replace(inp, **changes) if changes else inp
 
         def objective(x, airfoil=airfoil, inp_i=inp_i):
             dv = _vector_to_dv(x, airfoil)
@@ -400,14 +407,14 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
         )
         dv = _vector_to_dv(out.x, airfoil)
         res = evaluate(dv, inp_i)
-        history.append((airfoil, out.fun) if len(solidities) == 1
-                       else (airfoil, solidity, out.fun))
+        history.append((airfoil, out.fun) if n_combo == len(inp.airfoils)
+                       else (airfoil, solidity, tip_speed, out.fun))
         if best is None or out.fun < best.score:
             best = OptResult(design=dv, result=res, score=out.fun, history=history,
-                             rotor_solidity=solidity)
+                             rotor_solidity=solidity, rotor_tip_speed_ms=tip_speed)
         if progress:
-            progress((i + 1) / n_combo,
-                     f"airfoil {airfoil} sigma {solidity:.3f}: score={out.fun:.4f}")
+            progress((i + 1) / n_combo, f"airfoil {airfoil} sigma {solidity:.3f} "
+                                        f"v_tip {tip_speed:.0f}: score={out.fun:.4f}")
 
     best.history = history
     return best
