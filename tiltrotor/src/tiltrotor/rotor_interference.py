@@ -161,6 +161,44 @@ def rear_rotor_factor(V_ms: float, v_i_ms: float, tilt_deg: float,
 # kept as an INDEPENDENT estimate used for two things it is actually good for -
 # telling you how the loss moves when the layout moves (dx, dz), and disagreeing
 # out loud. The thrust budget takes the WORSE of the two.
+#
+# MEASURED LIMIT (2026-08-28), because that last claim is only half true. In CRUISE
+# (tilt 0) the loss does not move with dx AT ALL - it stays at 0.2400 out to a rear-hub
+# separation of 66 R (10 m on this aircraft). Two things cause it and they compound:
+#
+#   1. At beta = 0 the wake axis is horizontal, so `drop` is zero and the rear disk sits
+#      CONCENTRIC with the wake. `_disk_overlap_fraction(0, R, R_w)` is then 1.0 for any
+#      R_w >= R: the model has the wake SPREADING with travel but not DILUTING as it
+#      spreads, so a tube five radii across still counts as full immersion.
+#   2. Even if it did dilute, `trailing_loss` takes max(published, geometric) and the
+#      geometric branch is 0.24 * f_imm <= 0.24 = published at tilt 0. Geometry can only
+#      ever MATCH the published anchor in cruise, never exceed it.
+#
+# So: this tool cannot advise on fore/aft rotor spacing in cruise, and it should not be
+# read as saying spacing is free. dz DOES move it (0.240 -> 0.018 at 2 R) because a
+# vertical offset enters through `offset` rather than through the overlap saturation.
+# Fixing 1 alone changes no answer - max() would discard the smaller geometric value.
+# What would actually earn a spacing trade is a published anchor measured AS A FUNCTION
+# of separation, not the single K_MAX = 0.24 point this schedule is built on.
+# `test_cruise_interference_does_not_move_with_rotor_spacing` pins it so it stays visible.
+#
+# WORSE, in the 15-25 deg band the geometric model runs BACKWARDS: more separation gives
+# MORE loss. At tilt 20, R = 0.15, going from dx = 0.561 m to 2.5 m moves the wake
+# centreline away from the rear hub (offset 0.099 -> 0.441 m) but widens the tube faster
+# (R_w 0.220 -> 0.614 m), so immersion RISES 0.924 -> 1.000. `_disk_overlap_fraction`
+# credits coverage at full strength no matter how wide the tube has grown.
+#
+# The principled repair is momentum conservation -- weight the immersed fraction by the
+# deficit intensity, which falls as (R_contracted / R_w)^2 as the wake spreads. It was
+# NOT applied, and the reason is the calibration: `test_geometry_ends_match_the
+# _measurements` requires the geometric branch to reproduce the 24% cruise anchor at the
+# nominal dx, and with dilution it gives 0.064 there. Restoring 0.24 would mean re-tuning
+# K_MAX or the spread rate until the anchor came back -- the exact curve-fit-in-a-physics-
+# costume this module refuses above. The honest state is: geometry is calibrated as
+# "full immersion at nominal spacing = 24%", it is trustworthy AT that spacing, and its
+# spacing derivative is not a physical result. `trailing_loss` takes max(published,
+# geometric), and the published schedule is 0.153 at tilt 20 against a geometric 0.104-
+# 0.240, so the reversal does reach the answer in this band -- it is not purely internal.
 # --------------------------------------------------------------------------
 PUBLISHED_LOSS_VS_TILT = [(90.0, 0.00), (60.0, 0.11), (30.0, 0.11), (0.0, K_MAX_THRUST_LOSS)]
 

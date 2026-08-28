@@ -152,15 +152,17 @@ def _cruise_interference_factor(dv, inp, weight_N: float, rho: float, V_ms: floa
     """
     if _n_stopped_rotors(inp) > 0:
         return 1.0
-    try:
-        from . import rotor_interference as _ri
-        from .layout import CLEARANCE_MM as _CLR
-        R = dv.rotor_radius_m
-        dx = 2.0 * (0.5 * dv.mean_chord_m + R + _CLR / 1000.0)
-        vi = math.sqrt(max(1e-9, weight_N / (2.0 * rho * math.pi * R * R * inp.n_rotors)))
-        return _ri.quad_thrust_factor(V_ms, vi, 0.0, dx, R)
-    except Exception:
-        return 1.0
+    # Same rule as `_component_CDA`: no `except Exception: return 1.0` here. A factor of
+    # 1.0 is "no interference at all", so swallowing a failure would hand the design that
+    # broke the model the full 24% cruise thrust back as a gift. Measured 2026-08-28 over
+    # 720 cases spanning the optimiser bounds x V 0-35 m/s x weight 40-120 N: zero
+    # exceptions.
+    from . import rotor_interference as _ri
+    from .layout import CLEARANCE_MM as _CLR
+    R = dv.rotor_radius_m
+    dx = 2.0 * (0.5 * dv.mean_chord_m + R + _CLR / 1000.0)
+    vi = math.sqrt(max(1e-9, weight_N / (2.0 * rho * math.pi * R * R * inp.n_rotors)))
+    return _ri.quad_thrust_factor(V_ms, vi, 0.0, dx, R)
 
 
 def _motor_operating(sized: dict, torque_Nm: float, omega_rad_s: float) -> dict:
