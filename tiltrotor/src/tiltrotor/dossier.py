@@ -1623,6 +1623,14 @@ def _page_vv(dv, inp, res, D, overall):
         from .prop_forward import blade_ar_standing, fixed_pitch_fallback
         from .blade_structure import blade_material_consistent
         from .flightdynamics import inertia_tensor
+        # Variable pitch carries four collective mechanisms the mass model does not
+        # charge for. Said at the point where the architecture is being judged.
+        _pi = getattr(res, "prop_info", None) or {}
+        if _pi.get("architecture") == "variable pitch":
+            caveats.append("- variable pitch: 4 collective mechanisms are NOT in the "
+                           "mass model, so its mass advantage is optimistic by 4x that "
+                           "unknown")
+
         # AVL control effectiveness. `verify.control_effectiveness` computes elevator
         # power, rudder power and the cruise trim deflection with AVL -- an independent,
         # higher-fidelity check than the strip estimates -- and its three verdicts were

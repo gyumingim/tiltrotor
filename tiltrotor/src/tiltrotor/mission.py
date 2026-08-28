@@ -270,7 +270,21 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
             info.update({"eta": sch["eta"], "rpm_fraction": sch["rpm_fraction"],
                          "architecture": "variable pitch",
                          "peak_torque_Nm": None,
-                         "burst_note": "collective-authority peak torque not modelled"})
+                         "burst_note": "collective-authority peak torque not modelled",
+                         # Nothing in `weights`, `propulsion` or `bom` charges for the
+                         # four collective mechanisms this architecture needs, so the
+                         # mass below is what the model actually carries: zero. It is
+                         # reported rather than guessed -- the provenance audit records
+                         # that comparable variable-pitch quads all use ONE motor plus a
+                         # transmission (collective and per-rotor rpm control are
+                         # substitutes), so their published mechanism masses do not
+                         # transfer to a four-motor layout. Any fixed-vs-variable
+                         # comparison is optimistic for variable by exactly this amount.
+                         "pitch_mechanism_mass_kg": 0.0,
+                         "pitch_mechanism_note":
+                             "collective mechanism mass NOT modelled (4 needed); any "
+                             "fixed-vs-variable mass comparison is optimistic for "
+                             "variable pitch by 4x this unknown"})
             return _prop_cache_put(key, sch["eta"], info)
 
         # Peak shaft torque one FIXED-pitch motor must deliver, at the rotor-speed limit

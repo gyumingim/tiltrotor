@@ -1197,3 +1197,45 @@ def test_variable_pitch_does_not_borrow_the_fixed_pitch_burst_check():
         "collective-authority peak has actually been modelled, say so and drop the "
         "burst_note; do not let the fixed-pitch number stand in for it")
     assert "burst_note" in var
+
+
+def test_variable_pitch_declares_the_mass_it_does_not_carry():
+    """Four collective mechanisms, charged nothing, on the side of an open decision.
+
+    Nothing in `weights`, `propulsion` or `bom` has a term for a pitch mechanism, so a
+    variable-pitch design gets four of them free. That is half of the architecture bias;
+    the other half -- the skipped motor sizing -- is fixed and guarded above. This half
+    cannot be fixed by inventing a number: the provenance audit records that comparable
+    variable-pitch quads all use ONE motor plus a transmission, because collective and
+    per-rotor rpm control are substitutes, so their published mechanism masses do not
+    transfer to a four-motor layout.
+
+    What CAN be done is refuse to let the gap be invisible while the two architectures
+    are being compared on mass. The design reports the mass it is actually carrying --
+    zero -- and says which direction that biases the comparison.
+    """
+    from tiltrotor import mission
+    from tiltrotor.config import DesignInputs, DesignVars
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    info = getattr(mission.evaluate(dv, DesignInputs(variable_pitch=True)),
+                   "prop_info", None) or {}
+
+    assert info.get("architecture") == "variable pitch"
+    assert "pitch_mechanism_mass_kg" in info, (
+        "the variable-pitch design no longer reports what it charges for its collective "
+        "mechanisms. If a real mass model has appeared, good -- assert the mass instead; "
+        "if the field was simply dropped, the bias has gone invisible again")
+    charged = info["pitch_mechanism_mass_kg"]
+    if charged == 0.0:
+        assert "not modelled" in info.get("pitch_mechanism_note", "").lower(), (
+            "zero mechanism mass must come with the note saying so; a bare 0.0 reads "
+            "like a measurement")
+    else:
+        assert charged > 0.0, "a negative mechanism mass is not a thing"
+
+    # and the fixed-pitch design must not carry the field at all -- it has no mechanism
+    fixed = getattr(mission.evaluate(dv, DesignInputs(variable_pitch=False)),
+                    "prop_info", None) or {}
+    assert "pitch_mechanism_mass_kg" not in fixed
