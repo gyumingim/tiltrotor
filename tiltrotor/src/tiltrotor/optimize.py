@@ -115,6 +115,14 @@ ROBUST_SF_BUFFER = 0.20            # require SF >= MIN_SAFETY_FACTOR + this (1.6
 # falling OUT of the window on a design that sits near an edge, which no other robust
 # term addresses -- the reliability-governing failure mode had moved and the buffers
 # had not followed it.
+# V-n ENVELOPE headroom. The deterministic term below is a GRADED penalty, which is
+# what lets the optimiser find its way in -- but a graded penalty on a compliance-type
+# constraint means the optimum lands ON it, and sometimes a hair past: measured
+# 2026-08-28, the fast-budget runs came back with closure slack of +0.6%, +0.1% and
+# -0.0%. A V-n diagram that closes by nothing is not a closed V-n diagram once the
+# payload or the drag margin moves, and `uq.UNCERTAIN` already spreads cruise speed over
+# 18-22 m/s, which alone can open it. So robust mode asks for real slack.
+ROBUST_ENVELOPE_HEADROOM = 0.05       # V_D must clear V_A by this fraction
 ROBUST_HOVER_THRUST_HEADROOM = 0.15   # static thrust available beyond hover need
 ROBUST_CRUISE_RPM_HEADROOM = 0.15     # cruise rpm kept this far below its own limit
 # CONTINUOUS turbulence (Dryden) is deliberately NOT a design constraint here, and the
@@ -277,6 +285,10 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
         fb = fixed_pitch_fallback(dv, inp, res)
         if fb["applicable"] and not fb["ok"]:
             pen += 3.0
+        # V-n closure with real slack, not just closure (see ROBUST_ENVELOPE_HEADROOM)
+        _slack = _cl["V_D"] / _cl["V_A"] - 1.0 if _cl["V_A"] > 0 else -1.0
+        if _slack < ROBUST_ENVELOPE_HEADROOM:
+            pen += 6.0 * (ROBUST_ENVELOPE_HEADROOM - _slack)
     return pen
 
 
