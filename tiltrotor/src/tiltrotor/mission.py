@@ -259,6 +259,25 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         except Exception:
             info["hover_torque_Nm"] = None
 
+        # HOVER-STALL CEILING — both architectures. The blade stalls whatever trims it,
+        # so the distance to saturation is architecture-independent: the maximum of the
+        # thrust-vs-collective curve at hover rotor speed, against the hover thrust.
+        # This sat below the variable-pitch early return, so `hover_thrust_margin` was
+        # None for variable pitch -- and `optimize._robust_penalty` reads it as
+        # `if tm is not None`, which means ROBUST mode skipped the flyable-window
+        # penalty entirely for that architecture. Fixed pitch paid it; variable pitch did
+        # not. Third instance of the same bias in one function, all of it favouring the
+        # branch that returned early.
+        try:
+            sat = pf.max_static_thrust(inp.rotor_tip_speed_ms / R, R, inp.rotor_blades,
+                                       chord, pitch, rho,
+                                       n_stations=CRUISE_BEMT_STATIONS, section=_sec)
+            info["hover_thrust_margin"] = sat["max_thrust_N"] / t_hover - 1.0
+            info["max_static_thrust_N"] = sat["max_thrust_N"]
+            info["thrust_peak_collective_deg"] = sat["at_collective_deg"]
+        except Exception:
+            info["hover_thrust_margin"] = None
+
         if inp.variable_pitch:
             sch = pf.cruise_rpm_schedule(dv, inp, drag_N, inp.mission.cruise_speed_ms,
                                          rho)
@@ -316,14 +335,7 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         # A design pressed against either edge is feasible but not ROBUST: ordinary
         # variation in payload, drag or build weight pushes it out entirely.
         try:
-            # The ceiling is the MAXIMUM of the thrust-vs-collective curve, not the
-            # thrust at some asserted offset along it -- see pf.max_static_thrust.
-            sat = pf.max_static_thrust(inp.rotor_tip_speed_ms / R, R, inp.rotor_blades,
-                                       chord, pitch, rho,
-                                       n_stations=CRUISE_BEMT_STATIONS, section=_sec)
-            info["hover_thrust_margin"] = sat["max_thrust_N"] / t_hover - 1.0
-            info["max_static_thrust_N"] = sat["max_thrust_N"]
-            info["thrust_peak_collective_deg"] = sat["at_collective_deg"]
+            pass
         except Exception:
             info["hover_thrust_margin"] = None
         # Distance to the CEILING. The naive form -- tip blade angle minus
