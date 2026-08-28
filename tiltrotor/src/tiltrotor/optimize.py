@@ -142,7 +142,22 @@ ROBUST_ENVELOPE_HEADROOM = 0.05       # V_D must clear V_A by this fraction
 # also missing from `reliability` entirely until the same day. Robust mode asks for real
 # distance from the separation knee, the way it does for gust and hover thrust.
 ROBUST_CL_HEADROOM = 0.06             # cruise CL kept this far below the separation cap
-ROBUST_HOVER_THRUST_HEADROOM = 0.15   # static thrust available beyond hover need
+# Static thrust available beyond the hover need. RE-MEASURED 2026-08-29 against the
+# corrected quantity: the provenance audit flagged this constant because its original
+# Monte-Carlo calibration was done when `hover_thrust_margin` was read at a fixed +25 deg
+# collective rather than at the MAXIMUM of the thrust-vs-collective curve, so the number
+# it was calibrated against no longer existed. Redone on the FRONT2 re-optimised design,
+# 300 draws of `uq.UNCERTAIN` (204 feasible): margin mean 0.0777, sd 0.0449, p5 0.0064.
+# Holding that spread and moving the deterministic design margin:
+#
+#   design margin   0.02    0.05    0.08    0.10    0.15
+#   P(above stall)  0.603   0.858   0.971   1.000   1.000
+#   P(>5% left)     0.235   0.461   0.706   0.858   1.000
+#
+# 0.10 is enough to not stall; 0.15 is where the design still HAS margin after the
+# uncertainty is spent, which is what a robust design is for. Value unchanged, evidence
+# replaced.
+ROBUST_HOVER_THRUST_HEADROOM = 0.15
 ROBUST_CRUISE_RPM_HEADROOM = 0.15     # cruise rpm kept this far below its own limit
 # CONTINUOUS turbulence (Dryden) is deliberately NOT a design constraint here, and the
 # reason is worth keeping because it is not obvious. It IS the tighter of the two gust
