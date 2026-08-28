@@ -339,18 +339,16 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         if not cr["feasible"]:
             return _prop_cache_put(key, None, {
                 "physically_infeasible": True, "reason": cr["reason"]})
-        # How far this design sits from the two edges of the flyable window. Both come
-        # out of the blade that was just solved, so they cost nothing extra:
-        #   floor  — the blade's thrust SATURATES past stall; the margin is how much
-        #            more static thrust it can make than hover asks for.
+        # How far this design sits from the two edges of the flyable window. A design
+        # pressed against either edge is feasible but not ROBUST: ordinary variation in
+        # payload, drag or build weight pushes it out entirely.
+        #   floor  — the blade's thrust SATURATES past stall. Computed ABOVE the
+        #            variable-pitch branch now (`hover_thrust_margin`), because a blade
+        #            stalls whatever trims it and the robust penalty was skipping the
+        #            check entirely for variable pitch.
         #   ceiling— the blade windmills in cruise once its tip angle drops below the
-        #            cruise inflow angle atan(V_cruise / V_tip).
-        # A design pressed against either edge is feasible but not ROBUST: ordinary
-        # variation in payload, drag or build weight pushes it out entirely.
-        try:
-            pass
-        except Exception:
-            info["hover_thrust_margin"] = None
+        #            cruise inflow angle atan(V_cruise / V_tip). Fixed-pitch only: a
+        #            variable-pitch rotor answers that with collective, not rpm.
         # Distance to the CEILING. The naive form -- tip blade angle minus
         # atan(V_cruise / V_tip_hover) -- is wrong, and measurably so: it reports a
         # negative margin for designs that cruise perfectly well, because cruise trims
