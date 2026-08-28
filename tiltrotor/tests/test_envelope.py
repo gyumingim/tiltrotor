@@ -264,3 +264,62 @@ def test_reliability_says_which_limits_are_physics_and_which_are_our_own_caution
     worst_physical = min(v["P"] for v in a["constraints"].values()
                          if v["kind"] == "physical")
     assert 0.0 <= worst_physical <= 1.0
+
+
+def test_the_clmax_cache_key_is_not_missing_anything():
+    """A cache whose key omits an input it depends on returns a confidently wrong number.
+
+    `_CLMAX_CACHE` was added this session to stop the optimiser re-running an
+    AeroBuildup polar 51 times per evaluation. That is a real 51x, and it is also the
+    classic way to introduce a silent wrong answer: every caller gets a value computed
+    for someone else's inputs, and nothing raises.
+
+    So the key is checked from the other side. For inputs that are NOT in the key, the
+    uncached value must not move -- if it does, the key is missing a field. Payload is
+    the interesting one: it sets the fuselage width, which sets the component drag that
+    `_clmax` passes into the polar. Measured, CLmax is unchanged by it (the polar's CL
+    sweep does not care about parasite area), so the omission is safe.
+
+    Also measured: `hub_faired` and `model_component_drag` ARE in the key and change
+    nothing either. That is over-specification, which costs hit rate and not
+    correctness, and it is left alone -- if CLmax ever does start depending on the drag
+    build-up, the key is already right.
+    """
+    import dataclasses
+
+    from tiltrotor import flight_envelope as fe
+    from tiltrotor.config import DesignInputs, DesignVars
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    def uncached(inp):
+        fe._CLMAX_CACHE.clear()
+        return fe._clmax(dv, inp)
+
+    base = DesignInputs()
+    ref = uncached(base)
+
+    not_in_key = {
+        "payload_kg 3.5": dataclasses.replace(
+            base, mission=dataclasses.replace(base.mission, payload_kg=3.5)),
+        "hover_time_min 12": dataclasses.replace(
+            base, mission=dataclasses.replace(base.mission, hover_time_min=12.0)),
+        "rotor_solidity 0.14": dataclasses.replace(base, rotor_solidity=0.14),
+        "rotor_tip_speed 130": dataclasses.replace(base, rotor_tip_speed_ms=130.0),
+    }
+    for label, inp in not_in_key.items():
+        got = uncached(inp)
+        assert got == ref, (
+            f"changing {label} moved CLmax {ref[0]:.6f} -> {got[0]:.6f} (s_ref "
+            f"{ref[1]:.6f} -> {got[1]:.6f}), and it is NOT in the cache key. Every "
+            "cached lookup after the first is now returning the wrong wing. Add it to "
+            "the key in `flight_envelope._clmax`.")
+
+    # the cache must also actually be used, or the 51x it exists for is gone
+    fe._CLMAX_CACHE.clear()
+    fe._clmax(dv, base)
+    n_after_first = len(fe._CLMAX_CACHE)
+    fe._clmax(dv, base)
+    assert n_after_first == 1 and len(fe._CLMAX_CACHE) == 1, (
+        "the second identical call did not hit the cache")
