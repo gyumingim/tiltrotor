@@ -889,3 +889,71 @@ temperature, which the literature models ignore" — 우리가 이번 세션에 
 4. `thermal.py`의 `R_MOTOR_OHM = 0.10` 가정을 논문의 권선저항 예측(카탈로그 20% 이내)으로.
    Aerospace 11(5) 401이 소형 UAS BLDC 열전달 모델·실측을 따로 다룬다.
 
+
+
+## 62. 가변피치 쿼드 VTOL 실기 설계 — 순항 rpm 스케줄과 프로프로터 절충 (2026-08-28 추가)
+
+**출처**: *Systematic design methodology for development and flight testing of a variable
+pitch quadrotor biplane VTOL UAV for payload delivery*, arXiv:1801.02938 (IIT Kanpur).
+페이로드 6kg, 총중량 18.5kg, 로터 R=0.42m, 2엽. **엔진+베벨기어 전동**(전동기 아님).
+BEMT를 실험으로 검증한 뒤 설계했고 축소 시제기로 호버 비행까지 했다.
+
+우리 기체(6.3kg, R≈0.15m, 독립 전동 4기)와 급도 추진 아키텍처도 다르므로 **절대 질량은
+옮기지 않는다.** 옮길 수 있는 것은 설계 논리와 무차원 스케줄이다.
+
+### 62.1 순항 rpm 스케줄 — 우리가 "미해결"로 적어둔 공백을 메운다
+> "The operating RPM of the proprotors is **reduced from 3200 during hover to 2000 during
+> forward flight** to ensure optimal performance during cruise flight."
+
+**순항/호버 rpm 비 = 0.625.** 우리 `prop_forward.MIN_RPM_FRACTION = 0.35`는 스스로
+"ASSERTED, not derived"라 표시돼 있고 `in_literature_band`가 0.40~0.70을 검사한다.
+0.625는 **그 밴드 안이고 중앙 근처**다 — 밴드가 옳았다는 독립 확인이며, 동시에
+**실제로 비행한 설계점**이라는 점에서 밴드보다 강한 증거다.
+
+같은 논문의 결과: **"전진비행 소요전력이 호버 대비 64% 적다"** — 하이브리드 개념의 이득.
+
+### 62.2 이 비가 아키텍처를 직접 가른다
+우리 도구 측정(2026-08-28, FRONT2, R=0.15):
+
+| | 순항 rpm 비 | 순항 η |
+|---|---|---|
+| 고정피치 | **0.956** | 0.593 |
+| 가변피치 | 0.400 (구속에 붙음) | 0.731 |
+| 문헌(가변피치 실기) | **0.625** | — |
+
+고정피치가 순항에서 rpm을 거의 못 낮추는 것은 모델의 결함이 아니라 **아키텍처의 귀결**이다:
+피치가 고정이면 추력은 rpm으로만 바뀌는데, 순항에서 rpm을 낮추면 유입각이 올라가
+블레이드가 윈드밀링으로 밀린다 — 그게 우리 설계창의 상한 그 자체다. 0.625는 **가변피치만
+접근 가능한 영역**이고, 따라서 이 논문은 §979의 아키텍처 표를 독립적으로 뒷받침한다.
+
+우리 가변피치 해가 0.400에 붙어 있는 것은 `bound_driven`으로 이미 보고된다. 문헌값 0.625는
+그 구속을 **문헌에 정박된 값으로 대체**할 수 있게 해준다(측정 진행 중).
+
+### 62.3 프로프로터 절충을 가중치로 명시한다
+> "The proprotor design with **24° preset angle and −24° twist** is designed based on
+> **70% weightage to forward flight and 30% weightage to hovering** flight conditions."
+
+호버/순항 절충을 **명시적 가중치**로 푸는 방법. 우리 도구는 지금 호버를 구속으로 두고
+순항을 결과로 받는데, 이건 70/30 가중 목적함수라는 대안이 있다는 뜻이다. 미채택(기록만).
+
+### 62.4 우리 설계창의 물리를 독립 서술로 확인
+> "In hover, ... **generous blade area and higher tip speed is desirable**. In cruise ...
+> profile losses need to be reduced, which hints at the use of **smaller blade area and
+> lower tip speed** in cruise mode."
+
+우리 고정피치 설계창(호버 실속 하한 ↔ 윈드밀링 상한)이 인코딩하는 긴장과 **같은 문장**이다.
+2026-08-28 솔리디티 수정이 창을 통째로 아래로 옮긴 것도 이 서술과 맞는다(블레이드 면적이
+늘면 호버 하한이 내려가고 순항 상한도 같이 내려간다).
+
+### 62.5 질량은 옮기지 않는다 (정직)
+Table V: 로터 어셈블리 **0.396kg × 4**, 날개 1.985×2, 엔진+기어박스 2.477, 프레임 3.326,
+페이로드 6, 연료 1.15 → 18.5kg. 로터 어셈블리에 **모터가 없다**(중앙 엔진 구동). 우리
+로터 그룹은 모터가 55%이므로 이 수치는 우리 손익분기(가변피치 기구 개당 **96g**) 판정에
+**쓸 수 없다.** 기하 스케일링(R²~R³)으로 18~50g가 나오지만 그건 측정이 아니라 외삽이므로
+결정 근거로 삼지 않는다. **콜렉티브 기구 질량은 여전히 미해결 공백이다.**
+
+### 62.6 곁가지 — 스와시플레이트리스 (미채택)
+동급 문헌에 "swashplateless mechanism ... **entirely passive**, 별도 서보 없이 스와시플레이트의
+사이클릭 기능을 구현"이 나온다. 다만 이건 **사이클릭**(자세)이고 우리가 필요한 것은
+**콜렉티브**(호버/순항 피치 레벨)이므로 우리 설계창 문제를 직접 풀지 않는다.
+PVPP(§ STATUS 아키텍처 항목)와 혼동하지 말 것.
