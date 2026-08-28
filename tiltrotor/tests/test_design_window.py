@@ -1454,3 +1454,61 @@ def test_the_solidity_and_tip_speed_outer_loops_actually_sweep():
         assert plain.rotor_tip_speed_ms == DesignInputs().rotor_tip_speed_ms
     finally:
         opt.differential_evolution = real_de
+
+
+def test_no_fourth_lift_slope_formula_appears():
+    """Three formulas already compute the same wing's CL_alpha. Do not add a fourth.
+
+    Measured 2026-08-29, for one wing at AR 10.43:
+
+        flight._lift_slope        4.964   Helmbold, a0 = 2*pi*0.95   elevator/rudder/aileron
+        gust._lift_curve_slope    5.179   Helmbold, a0 = 2*pi        gust load factor
+        2*pi*AR/(AR+2)            5.272   lifting-line limit         tail sizing, neutral point
+
+    A consistent ~6% spread from AR 5 to 21. All three are standard approximations and
+    the most physical is `flight`'s -- real sections have a0 below 2*pi -- so the tool
+    sizes its tail against a wing 6% stiffer in lift than the one its elevator check
+    assumes. That direction is conservative, which is why it has survived.
+
+    They are NOT unified here. Doing that means re-verifying tail sizing, the gust
+    calibration and every control-surface margin -- a campaign, not a patch, and picking
+    one silently is the move this session has spent its time undoing. What this test does
+    is stop the count going up: a fourth implementation would make the inconsistency
+    unmeasurable as well as unresolved.
+    """
+    import ast
+    import io
+    from pathlib import Path
+
+    src_dir = Path(__file__).resolve().parent.parent / "src" / "tiltrotor"
+    # a function is a lift-slope implementation if its name says so, or if its body
+    # contains the lifting-line limit written out
+    impls = []
+    for path in sorted(src_dir.glob("*.py")):
+        text = io.open(path, encoding="utf-8").read()
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and \
+                    ("lift_slope" in node.name or "lift_curve_slope" in node.name):
+                impls.append(f"{path.name}:{node.name}")
+    # plus the inline `2*pi*AR/(AR+2)` sites
+    inline = []
+    for path in sorted(src_dir.glob("*.py")):
+        for lineno, line in enumerate(io.open(path, encoding="utf-8").read().splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if "math.pi" in code and "/ (AR + 2" in code.replace("ar_half", "AR").replace(
+                    "ar", "AR").replace("AR_half", "AR"):
+                inline.append(f"{path.name}:{lineno}")
+
+    named = {i for i in impls if not i.endswith(":aircraft_lift_slope")}
+    assert len(named) == 2, (
+        f"there are now {len(named)} named lift-slope functions ({sorted(named)}), not 2. "
+        "A fourth way to compute the same wing's CL_alpha makes an already-unresolved 6% "
+        "inconsistency unmeasurable too -- reuse one of the existing ones")
+    assert 2 <= len(inline) <= 3, (
+        f"the inline lifting-line form appears at {sorted(inline)}. It was at two sites "
+        "(tail sizing and the neutral point) plus the tandem panel; more copies of a "
+        "formula that already disagrees with two others is the wrong direction")
