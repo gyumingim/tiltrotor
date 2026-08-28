@@ -1635,6 +1635,19 @@ def _page_vv(dv, inp, res, D, overall):
             caveats.append("  and NO pitch or yaw control surface is sized for it "
                            "(they belong on the rear wing and a fin); the BOM has no "
                            "elevator or rudder servo as a result")
+            # The fin is not merely unsized -- it is absent from the geometry, so the
+            # aircraft has no directional stability to speak of. Measured 2026-08-29 with
+            # AVL: Cn_beta +0.00103 against +0.0605 for the monoplane, CY_beta ~0, yaw
+            # damping Cn_r -0.0066, Dutch-roll omega 0.569 rad/s against 4.00. The modes
+            # still come back "stable" because that check reads eigenvalue signs, which
+            # is why this has to be said in words.
+            caveats.append("  NO VERTICAL SURFACE exists in the tandem geometry: "
+                           "Cn_beta ~0.001 vs 0.060 for the monoplane, Dutch-roll omega "
+                           "0.57 vs 4.00 rad/s. 'stable' here means eigenvalue signs, "
+                           "not adequacy")
+            caveats.append("  a fin at the rear-wing station needs ~2.6x the monoplane's "
+                           "fin area for the same Cn_beta (arm 0.22 m vs 0.58 m) -- about "
+                           "281 g, which is MORE than the tandem's 255 g mass advantage")
 
         # Variable pitch carries four collective mechanisms the mass model does not
         # charge for. Said at the point where the architecture is being judged.

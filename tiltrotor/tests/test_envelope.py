@@ -437,3 +437,42 @@ def test_the_tandem_says_which_analyses_do_not_run_for_it():
     assert "TANDEM" in src and "lift split" in src, (
         "the dossier stopped saying the tandem is sized on an even lift split. It is a "
         "conceptual-design assumption and a reader cannot see it from the numbers")
+
+
+def test_the_tandem_declares_that_it_has_no_fin():
+    """The tandem's advantage was measured against an aircraft with no vertical surface.
+
+    `build_airplane` gives a tandem two wings and nothing else. Measured with AVL on
+    2026-08-29: Cn_beta +0.00103 against +0.0605 for the monoplane -- a sixtieth --
+    CY_beta ~0, yaw damping Cn_r -0.0066, and a Dutch-roll frequency of 0.569 rad/s
+    against 4.00. `flight_modes` still reports `flyable=True`, because that check reads
+    the sign of each eigenvalue and a mode can be technically stable and nowhere near
+    adequate.
+
+    This matters to a recommendation, not just to a report: a fin at the rear-wing
+    station has an arm of 0.22 m against the monoplane tail's 0.58 m, so it needs ~2.6x
+    the area for the same Cn_beta -- about 281 g, which is MORE than the tandem's 255 g
+    mass advantage, and it takes MTOW to 7.05 kg, over the class limit. The same pattern
+    this session found twice in the tool (an unmodelled area making a configuration look
+    good) turned up in the conclusion drawn FROM the tool.
+    """
+    import inspect
+
+    from tiltrotor import dossier, geometry
+    from tiltrotor.config import DesignVars
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    ap = geometry.build_airplane(dv, n_wings=2)
+    names = [w.name for w in ap.wings]
+    assert not any("v" in n.lower() and "tail" in n.lower() for n in names), (
+        f"the tandem geometry now has {names}; if a fin was added, size it, charge its "
+        "mass, and re-run the tandem-vs-monoplane trade before trusting either number")
+
+    src = inspect.getsource(dossier)
+    assert "NO VERTICAL SURFACE" in src, (
+        "the dossier stopped saying the tandem has no fin. Its reliability and mass "
+        "numbers were measured on an aircraft that cannot hold a heading")
+    assert "281 g" in src or "2.6x" in src, (
+        "the dossier stopped pricing the fin. Without that number the tandem's mass "
+        "advantage reads as free")
