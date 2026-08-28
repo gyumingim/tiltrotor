@@ -64,6 +64,18 @@ def main():
     except TypeError:               # older optimize() without the robust kwarg
         best = optimize(inp, budget=BUDGET)
     dv, r = best.design, best.result
+    # Blade solidity and tip speed are INPUTS, not DesignVars, but the optimiser may now
+    # have chosen them (see DesignInputs.rotor_*_candidates). If it did, the aircraft it
+    # picked is not the one `inp` describes, and everything downstream must be built from
+    # what WON. Rebuilding `inp` here is the single-source fix; reporting it below is so
+    # a reader can tell which aircraft this is.
+    if (best.rotor_solidity != inp.rotor_solidity
+            or best.rotor_tip_speed_ms != inp.rotor_tip_speed_ms):
+        from dataclasses import replace as _replace
+        inp = _replace(inp, rotor_solidity=best.rotor_solidity,
+                       rotor_tip_speed_ms=best.rotor_tip_speed_ms)
+        print(f"      optimiser chose sigma={best.rotor_solidity:.3f} "
+              f"v_tip={best.rotor_tip_speed_ms:.0f}m/s", flush=True)
     lay = compute_layout(dv, inp, r)
     print(f"      span={dv.span_m:.2f}m AR={dv.aspect_ratio:.1f} taper={dv.taper:.2f} "
           f"rotorR={dv.rotor_radius_m:.3f}m airfoil={dv.airfoil} MTOW={r.mtow_kg:.2f}kg", flush=True)
@@ -115,6 +127,14 @@ def main():
         w(f"rotor R {dv.rotor_radius_m*1000:.0f}mm x{inp.n_rotors} | MTOW {r.mtow_kg:.2f}kg | "
           f"battery {r.battery_kg:.2f}kg{_v}")
         w(f"cruise L/D {r.cruise_LD:.1f} | hover {r.hover_power_W:.0f}W | cruise {r.cruise_power_W:.0f}W")
+        # Blade solidity and tip speed set the hover-stall margin, which measured
+        # 2026-08-29 is the WHOLE reliability ceiling (100% of infeasible uncertainty
+        # samples are hover stall). They are inputs, so a reader cannot see them in the
+        # planform line above -- and both defaults are dominated, so they are worth
+        # printing whether or not the optimiser was allowed to choose them.
+        w(f"blade sigma {inp.rotor_solidity:.3f} | tip speed {inp.rotor_tip_speed_ms:.0f}m/s"
+          + ("" if inp.rotor_solidity_candidates or inp.rotor_tip_speed_candidates
+             else "  [fixed inputs; not searched]"))
         w(f"fuselage {lay.fus_len_mm:.0f}x{lay.fus_width_mm:.0f}x{lay.fus_height_mm:.0f}mm | "
           f"static margin {r.static_margin*100:.0f}%")
         w("-" * 60)
