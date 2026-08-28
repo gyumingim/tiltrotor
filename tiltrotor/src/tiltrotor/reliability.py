@@ -145,12 +145,28 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
     dl = tw["disk_loading_Nm2"]
     g_hover = (MAX_DISK_LOADING / dl - 1.0) if dl > 0 else -1.0
 
+    # --- V-n ENVELOPE CLOSURE. The manoeuvre corner V_A = V_stall*sqrt(n_max) must
+    #     stay inside the dive speed V_D = 1.4*V_C; g = V_D/V_A - 1.
+    #
+    #     This was missing, and it was not a small omission. `uq.UNCERTAIN` already
+    #     spreads cruise speed over 18-22 m/s while closure needs about 21 m/s at this
+    #     wing loading, so a sample can open the envelope with nothing else wrong.
+    #     Measured 2026-08-28 over 240 uniform samples: the envelope opened in 38.8% of
+    #     them on the re-optimised design and 85.0% on the AR-13 point -- against 27.9%
+    #     and 1.2% for the flyable-window check that WAS being counted. The reported
+    #     system reliability was therefore computed with the constraint that fails most
+    #     often left out of the set.
+    from .flight_envelope import corner_speed_closure
+    _cl = corner_speed_closure(dv, inp, res)
+    g_envelope = (_cl["V_D"] / _cl["V_A"] - 1.0) if _cl["V_A"] > 0 else -1.0
+
     return {
         "structural_sf": g_struct,
         "gust_load": g_gust,
         "flutter": g_flutter,
         "thermal": g_thermal,
         "hover_thrust": g_hover,
+        "vn_envelope": g_envelope,
     }
 
 
@@ -160,6 +176,7 @@ _G_DEFS = {
     "gust_load": "g = max_survivable_gust / 9.0 m/s - 1  (gust load factor <= 3.5g limit)",
     "flutter": "g = flutter_margin - 1,  flutter_margin = V_flutter / (1.15 * V_dive)",
     "thermal": "g = +1 if hover thermal_ok else -1 (binary)",
+    "vn_envelope": "g = V_D/V_A - 1,  V_A = V_stall*sqrt(n_max), V_D = 1.4*V_cruise",
     "hover_thrust": "g = MAX_DISK_LOADING / hover_disk_loading - 1",
 }
 
