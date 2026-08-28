@@ -459,3 +459,52 @@ def test_the_tool_says_when_the_blade_leaves_its_validation_band():
     res = evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2))
     assert res.feasible
     assert (res.prop_info or {}).get("blade_ar_standing") in ("validated", "near")
+
+
+def test_variable_pitch_keeps_a_fixed_pitch_fallback():
+    """A jammed collective must be a DEGRADATION, not a loss — and that is only true
+    inside the fixed-pitch window.
+
+    This aircraft would keep four independent motors under variable pitch: collective
+    schedules hover-vs-cruise blade angle, while attitude control stays with rotor
+    speed. So a stuck collective leaves a fixed-pitch rotor at whatever angle it stuck,
+    and the aircraft flies on if a fixed-pitch rotor of that size flies at all. The
+    variable-pitch quadrotors in the literature cannot claim this: they drive all four
+    rotors from ONE motor, so pitch is the only control and a jam is a loss
+    (docs/LITERATURE_2020s.md 62.7).
+
+    The property is not free, because variable pitch opens a much wider rotor window
+    than fixed pitch (0.13-0.32 m against 0.14-0.17 m here). Sizing anywhere in the
+    extra range trades the fallback away silently. Charged in robust mode only — it is
+    a reliability buffer, not physics.
+    """
+    from tiltrotor import prop_forward as pf
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.mission import evaluate
+
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, variable_pitch=True)
+
+    def at(R):
+        dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                        twist_deg=-3.0, rotor_radius_m=R, airfoil="naca4412")
+        res = evaluate(dv, inp)
+        return res, (pf.fixed_pitch_fallback(dv, inp, res) if res.feasible else None)
+
+    inside_res, inside = at(0.15)
+    assert inside_res.feasible and inside["applicable"] and inside["ok"]
+    assert inside["fixed_pitch_mtow_kg"] > 0
+
+    outside_res, outside = at(0.25)
+    assert outside_res.feasible, (
+        "variable pitch should still fly a rotor this large; if it does not, the two "
+        "windows no longer differ and this test has nothing to protect")
+    assert not outside["ok"] and outside["reason"], (
+        "a rotor outside the FIXED-pitch window has no fallback, and the tool must say "
+        "so rather than reporting it as an ordinary variable-pitch design")
+
+    # fixed-pitch designs are not asked the question at all
+    fixed = DesignInputs(tilt=TiltConfig.FRONT2, variable_pitch=False)
+    dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                    twist_deg=-3.0, rotor_radius_m=0.15, airfoil="naca4412")
+    fb = pf.fixed_pitch_fallback(dv, fixed, evaluate(dv, fixed))
+    assert not fb["applicable"] and fb["ok"]

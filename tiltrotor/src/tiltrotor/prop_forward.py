@@ -561,6 +561,41 @@ def blade_aspect_ratio(inp, root: float = ROOT_CUTOUT) -> float:
     return (1.0 - root) * nb / (sigma * math.pi) if sigma > 0 else float("inf")
 
 
+def fixed_pitch_fallback(dv, inp, res) -> dict:
+    """If every collective jammed, would this aircraft still fly?
+
+    A variable-pitch proprotor here keeps its four INDEPENDENT motors -- collective is
+    used to schedule hover-vs-cruise pitch, not to control attitude, which rotor speed
+    still does. So a jammed collective does not lose the rotor: it reverts to a
+    fixed-pitch rotor at whatever angle it stuck. The literature's variable-pitch
+    quadrotors cannot say that, because they drive all four rotors from ONE motor and
+    pitch IS the only control (docs/LITERATURE_2020s.md 62.7).
+
+    That fail-operational property is only real if the aircraft is sized inside the
+    FIXED-pitch flyable window as well. Measured across four configurations, the
+    variable-pitch optimum already sits on the fixed window's lower edge in three of
+    them -- the two architectures share that edge, because pitch freedom cannot rescue
+    a blade that is already stalled -- so the rule is usually free. In the fourth
+    (ALL4) it costs one radius step.
+
+    Reported for every design; charged as a penalty only in robust mode, because
+    "degrade instead of fall" is a reliability buffer, not a law of physics.
+    """
+    if not getattr(inp, "variable_pitch", False):
+        return {"applicable": False, "ok": True, "reason": ""}
+    from .mission import evaluate
+    fixed = evaluate(dv, dataclasses.replace(inp, variable_pitch=False))
+    return {
+        "applicable": True,
+        "ok": bool(fixed.feasible),
+        "fixed_pitch_mtow_kg": fixed.mtow_kg if fixed.feasible else None,
+        "reason": "" if fixed.feasible else (
+            f"a jammed collective leaves a fixed-pitch rotor at R={dv.rotor_radius_m:.3f} m, "
+            f"which does not fly here ({fixed.reason}); size inside the fixed-pitch "
+            "window to keep the failure a degradation rather than a loss"),
+    }
+
+
 def blade_ar_standing(inp, root: float = ROOT_CUTOUT) -> dict:
     """Is this blade inside the aspect-ratio band the model was validated on?"""
     ar = blade_aspect_ratio(inp, root)

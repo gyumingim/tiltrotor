@@ -266,6 +266,17 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
         pen += 4.0 * (res.cruise_CL - CRUISE_CL_SEPARATION_LIMIT)   # 3-D CFD: cruise stalls
     if robust:
         pen += _robust_penalty(dv, inp, res, gust)     # RBDO buffers + whirl-flutter
+        # FAIL-OPERATIONAL PITCH. A variable-pitch design here keeps four independent
+        # motors, so a jammed collective degrades the rotor to fixed pitch rather than
+        # losing it -- but only if the aircraft is also inside the FIXED-pitch flyable
+        # window. Measured, the variable-pitch optimum already sits on that window's
+        # lower edge in three of four configurations (both architectures share the
+        # hover-stall floor), so this is usually free. Robust-only: it buys reliability
+        # with deterministic headroom, which is what robust mode is for.
+        from .prop_forward import fixed_pitch_fallback
+        fb = fixed_pitch_fallback(dv, inp, res)
+        if fb["applicable"] and not fb["ok"]:
+            pen += 3.0
     return pen
 
 
