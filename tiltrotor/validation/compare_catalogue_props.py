@@ -103,6 +103,37 @@ def main(radius_m: float = 0.15) -> int:
               f"{e_h + e_c:8.1f} {ok:>6s}")
         out.append((name, e_h + e_c, ok))
 
+    # --- what would actually settle the structural question -------------------
+    # The aerodynamic comparison above is well-anchored: those chord and twist
+    # distributions are measured, and they are the props this model was validated on.
+    # The STRUCTURAL question is not, and it is worth being explicit about why.
+    #
+    # Root stress on this rotor decomposes as ~13% centrifugal, ~87% flap bending, and
+    # bending goes as 1/(SECTION_FILL * c * t^2) -- so it is the blade's SECTION
+    # THICKNESS that decides it, and validation/data/uiuc/*_geom.txt carries only c/R
+    # and twist. APC's published rpm limit does not fill the gap: it is a CENTRIFUGAL
+    # criterion (stress ~ Omega^2) and says nothing about the thrust bending a
+    # propeller carries in a given installation.
+    try:
+        from tiltrotor import blade_structure as _bs
+        Nb = inp.rotor_blades
+        c_rep = inp.rotor_solidity * math.pi * radius_m / Nb
+        M_root = (thrust / Nb) * (2.0 * radius_m / 3.0)
+        print()
+        print("structural side -- NOT settled by anything in this repo:")
+        print(f"  {'t/c':>6s} {'fill':>6s} {'root bending':>14s}"
+              "   (bending only; add ~8 MPa centrifugal)")
+        for tc_ in (0.09, 0.12):
+            for fill in (0.50, 0.68):
+                t_ = tc_ * c_rep
+                Z = fill * c_rep * t_ * t_ / 6.0
+                print(f"  {tc_:6.2f} {fill:6.2f} {M_root / Z / 1e6:11.1f} MPa")
+        print("  a thinner section RAISES stress (1/t^2) and a fuller one LOWERS it;")
+        print("  neither is known for a catalogue propeller. The measurement that")
+        print("  settles this is ONE section thickness at 0.75R.")
+    except Exception as _e:
+        print(f"structural side: skipped ({type(_e).__name__})")
+
     usable = [o for o in out if o[2] in ("yes", "-")]
     if usable:
         best = min(usable, key=lambda o: o[1])
