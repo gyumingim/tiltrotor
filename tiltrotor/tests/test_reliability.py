@@ -330,6 +330,19 @@ def test_every_limit_state_moves_the_way_its_physics_says():
             f"{base[name]:.4f} -> {small_wing[name]:.4f}. Either the sign is inverted or "
             "the constraint has stopped depending on wing size")
 
+    # Two states must move the OTHER way when the wing shrinks, for different reasons.
+    # If either ever tracks the rest, the set has become monotone in one direction and
+    # something has been flipped -- which looks tidy and is wrong.
+    assert small_wing["mtow_ceiling"] > base["mtow_ceiling"], (
+        f"mtow_ceiling followed the aero constraints down ({base['mtow_ceiling']:.4f} -> "
+        f"{small_wing['mtow_ceiling']:.4f}). A smaller wing is a LIGHTER aircraft "
+        "(7.69 -> 6.86 kg measured), so the regulatory margin must improve. This "
+        "opposition is the real design tension the ceiling introduced: raising aspect "
+        "ratio buys mass margin and spends structural, envelope and separation margin")
+    assert base["mtow_ceiling"] < 0.0 < small_wing["mtow_ceiling"], (
+        "the AR 9 -> 12.5 step no longer crosses the 7 kg line; pick a pair that does, "
+        "so this is testing a sign change and not two same-sign numbers")
+
     assert small_wing["gust_load"] > base["gust_load"], (
         f"gust_load followed the others down ({base['gust_load']:.4f} -> "
         f"{small_wing['gust_load']:.4f}). Pratt's alleviated load factor FALLS as wing "
@@ -340,6 +353,18 @@ def test_every_limit_state_moves_the_way_its_physics_says():
         assert small_rotor[name] < base[name], (
             f"{name} did not get worse when the rotor shrank: "
             f"{base[name]:.4f} -> {small_rotor[name]:.4f}")
+
+    # and with no ceiling set, the state must be strongly satisfied rather than absent:
+    # a None limit means "not regulated", not "regulated at zero"
+    from tiltrotor.config import DesignInputs as _DI
+    dv_base = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.5, sweep_deg=1.0,
+                         twist_deg=-1.5, rotor_radius_m=0.16, airfoil="naca4412")
+    unlimited = _DI(mtow_limit_kg=None)
+    g_unlimited = rel._constraint_margins(dv_base, unlimited,
+                                          mission.evaluate(dv_base, unlimited))
+    assert g_unlimited["mtow_ceiling"] >= rel.BETA_CLAMP, (
+        "with mtow_limit_kg=None the ceiling state must read strongly satisfied, not "
+        "vanish and not fail; the same design fails it at the 7 kg default")
 
     # `feasible` is a statement about physics and the mission, NOT about the regulator.
     # This baseline weighs 7.69 kg: `mission.evaluate` calls it feasible and the class-3
