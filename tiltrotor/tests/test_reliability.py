@@ -269,3 +269,76 @@ def test_every_counted_constraint_is_one_the_deterministic_optimiser_can_actuall
         assert token in rob, (
             f"{name} is counted by reliability and enforced by NEITHER penalty function. "
             "Nothing the optimiser does can move it, in either mode.")
+
+
+def test_every_limit_state_moves_the_way_its_physics_says():
+    """Each `g` must fall when the design moves TOWARD violating it. Signs, checked.
+
+    A limit state with an inverted sign is invisible to every other test here: the
+    reliability still comes out as a number in [0, 1], the constraint still ranks, the
+    system product still computes. It just rewards the wrong designs -- and the optimiser
+    would then walk toward the violation. Nothing else in this file would notice, so this
+    perturbs the design and watches the direction.
+
+    Raising aspect ratio at FIXED span shrinks the wing (S = b^2/AR). Measured on a
+    feasible baseline, AR 9.0 -> 12.5:
+
+        structural_sf        +0.279 -> -0.421   thinner wing, more bending stress
+        cruise_cl_separation +0.083 -> -0.126   less area, higher cruise CL
+        vn_envelope          +0.021 -> -0.075   higher V_stall pushes V_A past V_D
+        flutter              +3.669 -> +2.926   less torsional stiffness
+        gust_load            +0.050 -> +0.146   BETTER -- and that is the point
+
+    The gust term is the one worth having a test for. Every other constraint gets worse
+    as the wing shrinks, so a sign error there would hide in the crowd; gust_load must
+    move the OTHER way, because Pratt's alleviated load factor falls as wing loading
+    rises. If it ever tracks the others, someone has flipped it into "smaller is worse"
+    and made the whole set monotone in one direction -- which would look tidy and be
+    wrong.
+
+    Shrinking the rotor drives disk loading up: R 0.160 -> 0.155 takes hover_thrust from
+    +0.067 to -0.014 and thermal from +1 to -1. That design is infeasible, which is
+    exactly what those limit states are for -- the check is on the sign, not on whether
+    the point is buildable.
+    """
+    from tiltrotor import mission, reliability as rel
+    from tiltrotor.config import DesignInputs, DesignVars
+
+    inp = DesignInputs()
+
+    def margins(ar, rotor_r):
+        dv = DesignVars(span_m=2.0, aspect_ratio=ar, taper=0.5, sweep_deg=1.0,
+                        twist_deg=-1.5, rotor_radius_m=rotor_r, airfoil="naca4412")
+        res = mission.evaluate(dv, inp)
+        return rel._constraint_margins(dv, inp, res), res.feasible
+
+    base, base_feasible = margins(9.0, 0.16)
+    assert base_feasible, "the baseline for this directional check has stopped closing"
+    small_wing, _ = margins(12.5, 0.16)
+    small_rotor, _ = margins(9.0, 0.155)
+
+    assert set(base) == set(rel._G_DEFS), (
+        "a limit state has been added or removed; give it a direction here before "
+        "trusting any reliability number that includes it")
+
+    for name in ("structural_sf", "cruise_cl_separation", "vn_envelope", "flutter"):
+        assert small_wing[name] < base[name], (
+            f"{name} did not get worse when the wing shrank: "
+            f"{base[name]:.4f} -> {small_wing[name]:.4f}. Either the sign is inverted or "
+            "the constraint has stopped depending on wing size")
+
+    assert small_wing["gust_load"] > base["gust_load"], (
+        f"gust_load followed the others down ({base['gust_load']:.4f} -> "
+        f"{small_wing['gust_load']:.4f}). Pratt's alleviated load factor FALLS as wing "
+        "loading rises, so a smaller wing must improve this margin. A set of limit "
+        "states that all move together is a sign one of them has been flipped")
+
+    for name in ("hover_thrust", "thermal"):
+        assert small_rotor[name] < base[name], (
+            f"{name} did not get worse when the rotor shrank: "
+            f"{base[name]:.4f} -> {small_rotor[name]:.4f}")
+
+    # and a satisfied state really is positive on the feasible baseline
+    for name, g in base.items():
+        if name != "vn_envelope":                    # sits at +0.02 here, deliberately tight
+            assert g > 0.0 or name in {"structural_sf"}, f"{name} negative on a feasible design"
