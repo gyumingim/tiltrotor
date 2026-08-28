@@ -186,6 +186,38 @@ def main():
               f"ok={ce['envelope_ok']} [binding: {ce['binding_case']}]")
         except Exception as e:
             w(f"  CG envelope: skipped ({type(e).__name__})")
+        # --- how far this design sits from the edges of the flyable rotor window ----
+        pi_ = getattr(r, "prop_info", None) or {}
+        if pi_.get("hover_thrust_margin") is not None:
+            w(f"  proprotor window: hover-stall margin {pi_['hover_thrust_margin']*100:.0f}% "
+              f"(static thrust above hover need), cruise rpm headroom "
+              f"{pi_.get('cruise_rpm_headroom', 0)*100:.0f}%, blade tip "
+              f"{pi_.get('tip_pitch_deg', 0):.1f}deg / FM {pi_.get('hover_FM', 0):.2f}, "
+              f"cruise eta {r.cruise_prop_eta:.2f} at {pi_.get('rpm_fraction', 0)*100:.0f}% rpm "
+              f"[fixed-pitch: too small stalls in hover, too large windmills in cruise]")
+        try:                                   # tonal-noise reduction by blade phasing
+            from tiltrotor.rotor_phasing import phasing_report
+            ph = phasing_report(dv, inp, r)
+            w(f"  rotor phasing (software, 0 mass): command {ph['phases_deg']} deg -> "
+              f"first BPF {ph['first_harmonic_below_dB']:.0f}dB UNDER the aircraft "
+              f"(limited by {ph['assumed_amplitude_mismatch']:.0%} amplitude / "
+              f"{ph['assumed_phase_error_deg']:.0f}deg phase matching, not by arithmetic); "
+              f"harmonics {ph['unnullable_harmonics']} cannot null; loudest direction "
+              f"barely helped - energy is steered, not destroyed")
+        except Exception as e:
+            w(f"  rotor phasing: skipped ({type(e).__name__})")
+        try:                                   # weather limit from continuous turbulence
+            from tiltrotor.turbulence import continuous_turbulence_loads
+            ct = continuous_turbulence_loads(dv, inp, r, severity="moderate")
+            lim = (3.5 - 1.0) / 3.0            # allowable sigma_n at 3 sigma
+            qs = lim / (ct["sigma_n"] / ct["sigma_w_ms"])
+            dy = lim / (ct["sigma_n_dynamic"] / ct["sigma_w_ms"])
+            w(f"  continuous turbulence (Dryden, 3-sigma vs 3.5g): flyable up to "
+              f"sigma_w {qs:.1f}m/s quasi-steady / {dy:.1f}m/s plunge-alleviated "
+              f"[MIL-HDBK-1797: light 1.5, moderate 3.0, severe 6.0 - so light yes, "
+              f"moderate only if the alleviation is real, severe no]")
+        except Exception as e:
+            w(f"  continuous turbulence: skipped ({type(e).__name__})")
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")
