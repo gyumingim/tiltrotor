@@ -175,16 +175,56 @@ def test_the_delta3_sizing_is_reported_as_bound_driven():
 
 # --- global_sensitivity ------------------------------------------------------
 
-def test_sens_returns_dominant_driver_per_metric():
+def test_sens_reports_a_driver_only_when_it_has_one():
+    """The Morris screen is DEAD on this design box, and this test used to certify it.
+
+    It asserted `dominant_driver in _DESIGN_VARS`, `direction in {+,-,0}` and that
+    `guidance` was a non-empty string. Measured 2026-08-28, every single Morris index is
+    exactly zero -- because every one of the 42 sample points is INFEASIBLE, so
+    `_analyze` fills the whole vector with a constant and SALib dutifully reports no
+    effect. All three assertions still passed: the tie-broken first name is a valid
+    variable, "0" is a valid direction, and the "no resolvable variation" message is a
+    non-empty string. The companion ranking test passed too -- an all-equal list is
+    trivially sorted descending.
+
+    It is not a sample-count problem. A Morris trajectory needs all D+1 of its points
+    feasible to yield one usable elementary effect, and the feasible fraction of this
+    box is ~4% (~6% with span pinned at 2.0 m), so that probability is ~0 at any n_base.
+    `one_at_a_time` is the local screen that does work here.
+
+    So the contract is now conditional: report a driver when there IS one, and report
+    None plus the reason when there is not.
+    """
     s = _sens()
     assert s["analysis"] == "global_sensitivity"
     assert s["design_vars"] == _DESIGN_VARS
     assert s["n_samples"] == s["n_trajectories"] * (len(_DESIGN_VARS) + 1)
     assert set(s["metrics"].keys()) == set(_SENS_METRICS)
+
+    assert s["n_feasible"] + s["n_infeasible"] == s["n_samples"]
+    assert s["usable"] is any(d["has_variation"] for d in s["metrics"].values())
+
     for met, d in s["metrics"].items():
-        assert d["dominant_driver"] in _DESIGN_VARS, f"{met} bad dominant driver"
-        assert d["direction"] in {"+", "-", "0"}
         assert isinstance(d["guidance"], str) and d["guidance"], f"{met} no guidance"
+        if d["has_variation"]:
+            assert d["dominant_driver"] in _DESIGN_VARS, f"{met} bad dominant driver"
+            assert d["direction"] in {"+", "-"}, (
+                f"{met} claims variation but a zero direction")
+            mu = [r["mu_star"] for r in d["ranked"]]
+            assert mu[0] > 0.0, f"{met} claims variation with a zero top index"
+        else:
+            assert d["dominant_driver"] is None, (
+                f"{met} has no resolvable variation but still names "
+                f"{d['dominant_driver']!r} as the driver -- that is the argsort tie "
+                "being read as physics, which is exactly what this test exists to stop")
+            assert d["direction"] is None
+            assert "UNUSABLE" in d["guidance"]
+
+    if not s["usable"]:
+        assert s["n_feasible"] == 0 or s["feasible_fraction"] < 0.5, (
+            f"the screen reports itself unusable with {s['feasible_fraction']:.0%} of "
+            "points feasible; at that rate something else is wrong, look at the metrics "
+            "rather than the sampler")
 
 
 def test_sens_indices_finite_and_ranked():
@@ -200,7 +240,14 @@ def test_sens_indices_finite_and_ranked():
             assert r["direction"] in {"+", "-", "0"}
         # mu_star ranking is descending, and the dominant driver is rank 0.
         assert mu_stars == sorted(mu_stars, reverse=True), f"{met} not ranked"
-        assert ranked[0]["var"] == d["dominant_driver"]
+        # An all-equal list is "sorted descending" too, so that alone certifies a dead
+        # screen. Where the screen claims variation, the ranking must actually separate.
+        if d["has_variation"]:
+            assert mu_stars[0] > mu_stars[-1], (
+                f"{met} claims variation but its top and bottom indices are equal, so "
+                "the ranking carries no information")
+        # rank 0 IS the dominant driver -- but only when one is claimed at all
+        assert d["dominant_driver"] == (ranked[0]["var"] if d["has_variation"] else None)
 
 
 def test_sens_guidance_block_and_counts():

@@ -499,18 +499,31 @@ def global_sensitivity(inp: DesignInputs, n_base: int = 32, n_rel: int = 8,
         } for i in order]
         return ranked, bool(finite.size and np.ptp(finite) > _EPS)
 
+    n_feasible = len(X) - n_infeasible
+    frac = n_feasible / len(X) if len(X) else 0.0
+
     metrics_out: dict[str, dict] = {}
     guidance: dict[str, str] = {}
     for met in _SENS_METRICS:
         ranked, varied = _analyze(Y[met])
+        # When nothing varied, `ranked[0]` is the first name in an all-zero tie -- an
+        # artefact of argsort, not a driver. Handing it out as `dominant_driver` is how
+        # a dead screen reads as a working one: the field is a valid variable name, the
+        # ranking is trivially "descending", every structural check passes. Say None.
+        dom = ranked[0] if varied else None
         g = _guidance(met, ranked) if varied else (
-            f"{met}: no resolvable variation across the design box at this sample "
-            f"count (n_base={n_base}, n_rel={n_rel}).")
-        dom = ranked[0]
+            f"{met}: UNUSABLE -- no resolvable variation. Only {n_feasible}/{len(X)} "
+            f"({frac:.1%}) Morris points are feasible, so the elementary effects are "
+            "taken over filled-in values, not over the model. This is NOT a sample-count "
+            "problem: a Morris trajectory needs all D+1 of its points feasible to give "
+            "one usable effect, and the feasible fraction of this design box is about "
+            "4% (6% with span pinned at 2.0 m), so that probability is ~0 at any n_base. "
+            "Use `one_at_a_time` for local sensitivity, or give Morris a box that is "
+            "mostly feasible and report the result as LOCAL.")
         metrics_out[met] = {
             "ranked": ranked,
-            "dominant_driver": dom["var"],
-            "direction": dom["direction"],
+            "dominant_driver": dom["var"] if dom else None,
+            "direction": dom["direction"] if dom else None,
             "has_variation": varied,
             "guidance": g,
         }
@@ -527,6 +540,11 @@ def global_sensitivity(inp: DesignInputs, n_base: int = 32, n_rel: int = 8,
         "num_levels": int(num_levels),
         "seed": int(seed),
         "n_infeasible": int(n_infeasible),
+        "n_feasible": int(n_feasible),
+        "feasible_fraction": float(frac),
+        # Top-level verdict so a caller cannot read a ranking without seeing whether
+        # there was anything to rank.
+        "usable": bool(any(m["has_variation"] for m in metrics_out.values())),
         "metrics": metrics_out,
         "guidance": guidance,
         "ranking_index": "mu_star (Campolongo 2007, absolute mean elementary effect)",
@@ -535,7 +553,11 @@ def global_sensitivity(inp: DesignInputs, n_base: int = 32, n_rel: int = 8,
                        "(n_rel) per design point -> screening-grade. Morris mu_star "
                        "ranks importance; sigma flags interactions/non-linearity; "
                        "sign(mu) gives direction. Infeasible samples filled with the "
-                       "metric mean before analyze (count in n_infeasible)."),
+                       "metric mean before analyze (count in n_infeasible) -- so when "
+                       "`usable` is False the indices describe the filling, not the "
+                       "design. Measured 2026-08-28: the feasible fraction of this box "
+                       "is ~4%, which makes a fully-feasible Morris trajectory "
+                       "essentially impossible and this screen unusable AS CONFIGURED."),
         "references": [
             "Morris, Technometrics 33(2):161-174 (1991)",
             "Campolongo, Cariboni & Saltelli, Environ. Model. Softw. 22(10) (2007)",
