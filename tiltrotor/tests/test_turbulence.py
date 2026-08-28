@@ -24,6 +24,23 @@ DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
                 twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
 
 
+def _design():
+    """A design that actually flies, found by scanning rather than pinned — the flyable
+    rotor window moves whenever anything changes MTOW."""
+    from tiltrotor.mission import evaluate as _ev
+    inp = DesignInputs()
+    radius = 0.12
+    while radius <= 0.30 + 1e-9:
+        dv = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
+                        twist_deg=-2.0, rotor_radius_m=round(radius, 4),
+                        airfoil="naca4412")
+        res = _ev(dv, inp)
+        if res.feasible:
+            return dv, inp, res
+        radius += 0.005
+    raise AssertionError("no flyable design to test turbulence on")
+
+
 def test_psd_integrates_to_variance():
     """KEY correctness check: the vertical Dryden PSD integrates to sigma_w^2 over
     Omega in [0, inf). This verifies the model FORM and normalization."""
@@ -124,6 +141,51 @@ def test_all_outputs_finite_and_positive():
     assert 0.0 < o["exceedance_probability"] < 0.01  # 3-sigma one-sided tail ~0.13%
     assert isinstance(o["within_limit"], bool)
     assert "MIL-HDBK-1797" in o["references"]
+
+
+def test_the_alleviation_band_is_a_control_law_choice_not_model_uncertainty():
+    """The two branches are the two LIMITS of one model, and the parameter between them
+    is the altitude-hold bandwidth.
+
+    Quasi-steady = the aircraft held rigidly at altitude (no heave). "Plunge-alleviated"
+    = the aircraft left completely free to be pushed by the gust. Being pushed is what
+    relieves the load, so an altitude-hold loop fights the relief and buys the load back.
+    Reporting a 2x "band" without saying that leaves the reader thinking it is modelling
+    uncertainty, when it is a design decision with a number attached.
+    """
+    from tiltrotor.turbulence import _sigma_n_with_hold, continuous_turbulence_loads
+    dv, inp, res = _design()
+    base = continuous_turbulence_loads(dv, inp, res, severity="moderate")
+    free, rigid = base["sigma_n_dynamic"], base["sigma_n"]
+    assert free < rigid, "free heave must relieve load relative to a held altitude"
+
+    at_zero = _sigma_n_with_hold(dv, inp, res, 0.0, base, 0.7)
+    assert abs(at_zero - free) / free < 0.02, (
+        "zero altitude-hold gain must reproduce the free-heave branch")
+    at_stiff = _sigma_n_with_hold(dv, inp, res, 60.0, base, 0.7)
+    assert at_stiff > 0.9 * rigid, (
+        "a very stiff altitude hold must approach the quasi-steady branch")
+
+    # and it must be monotone in between: tighter hold, more load
+    prev = at_zero
+    for wz in (1.0, 2.0, 4.0, 8.0):
+        cur = _sigma_n_with_hold(dv, inp, res, wz, base, 0.7)
+        assert cur >= prev - 1e-9, f"load fell as the altitude hold tightened at {wz}"
+        prev = cur
+
+
+def test_turbulence_capability_is_reported_as_a_control_requirement():
+    """The useful output is not a band but a requirement the autopilot must meet."""
+    from tiltrotor.turbulence import altitude_hold_limit
+    dv, inp, res = _design()
+    lim = altitude_hold_limit(dv, inp, res)
+    by = {L["severity"]: L for L in lim["limits"]}
+    assert by["light"]["unlimited"], "light turbulence should not constrain the autopilot"
+    mod = by["moderate"]
+    assert mod["max_omega_z_rad_s"] is not None and 0.5 < mod["max_omega_z_rad_s"] < 10.0, (
+        f"moderate turbulence should give a usable bandwidth ceiling, got {mod}")
+    assert by["severe"]["max_omega_z_rad_s"] is None, (
+        "severe turbulence must be reported as unflyable rather than as a gain setting")
 
 
 if __name__ == "__main__":

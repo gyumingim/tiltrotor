@@ -158,6 +158,34 @@ def continuous_turbulence_loads(dv, inp, res, severity: str = "moderate",
     var_dyn, _ = integrate.quad(_integrand_dyn, 0.0, np.inf, limit=400)
     sigma_n_dyn = math.sqrt(max(var_dyn, 0.0))
 
+    # --- The two branches above are not two MODELS. They are the two LIMITS of one. -----
+    # Quasi-steady is the aircraft held rigidly at altitude (no heave permitted); the
+    # "alleviated" branch is the aircraft left completely free to be pushed by the gust.
+    # Real flight sits between them, and WHERE depends on the altitude-hold loop — which
+    # is a control-law decision, not model-form uncertainty. Writing the heave equation
+    # with a damped altitude hold,
+    #     m z_ddot + (k + C_z) z_dot + K_z z = k w_g,      K_z = m wz^2,  C_z = 2 zeta m wz
+    # and taking the STRUCTURAL load as the WING's own lift change k(w_g - z_dot)/W (the
+    # controller's opposing force acts elsewhere and does not unload the wing),
+    #     |H|^2 = (k/W)^2 * [(K_z - m w^2)^2 + w^2 C_z^2] / [(K_z - m w^2)^2 + w^2 (k+C_z)^2]
+    # which returns the free-heave branch at wz = 0 and quasi-steady as wz -> infinity.
+    # A tighter altitude hold therefore BUYS BACK the gust load it was relieving.
+    def _sigma_n_at_hold(wz_rad_s: float, zeta: float = 0.7) -> float:
+        Kz = m * wz_rad_s ** 2
+        Cz = 2.0 * zeta * m * wz_rad_s
+
+        def _integrand(Omega):
+            w = V * Omega
+            num = (Kz - m * w * w) ** 2 + (w * Cz) ** 2
+            den = (Kz - m * w * w) ** 2 + (w * (k + Cz)) ** 2
+            return (k / W) ** 2 * (num / den) * dryden_psd_wg(Omega, sigma_w, L_w)
+
+        var, _ = integrate.quad(_integrand, 0.0, np.inf, limit=400)
+        return math.sqrt(max(var, 0.0))
+
+    hold_sweep = [{"omega_z_rad_s": wz, "sigma_n": _sigma_n_at_hold(wz)}
+                  for wz in (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)]
+
     # Design load factor at N_sigma standard deviations (Gaussian turbulence).
     # Use the (conservative) quasi-steady sigma_n for the design verdict.
     n_design = 1.0 + N_sigma * sigma_n_qs
@@ -175,6 +203,13 @@ def continuous_turbulence_loads(dv, inp, res, severity: str = "moderate",
         "sigma_n_closed_form": sigma_n_qs_closed,
         "sigma_n_dynamic": sigma_n_dyn,        # plunge-alleviated (<= quasi-steady)
         "alleviation_ratio": (sigma_n_dyn / sigma_n_qs) if sigma_n_qs > 0 else 0.0,
+        "altitude_hold_sweep": hold_sweep,     # sigma_n vs altitude-hold bandwidth
+        "altitude_hold_note": (
+            "quasi-steady and 'alleviated' are the two LIMITS of one model, not two "
+            "models: altitude held rigidly vs free heave. A real autopilot sits between "
+            "them and a tighter hold buys back the load it was relieving, so which "
+            "branch applies is a CONTROL-LAW choice. Sweep: omega_z = 0 reproduces the "
+            "free-heave branch, large omega_z reproduces quasi-steady."),
         "N_sigma": N_sigma,
         "n_design": n_design,
         "delta_n_design": n_design - 1.0,
@@ -190,3 +225,86 @@ def continuous_turbulence_loads(dv, inp, res, severity: str = "moderate",
                  "quasi-steady/plunge aero (needs a Sears/actuator high-frequency "
                  "rolloff), so a converged N0 is not reported at this fidelity.",
     }
+
+
+def altitude_hold_limit(dv, inp, res, severities=("light", "moderate", "severe"),
+                        height_agl_m: float = 30.0, N_sigma: float = 3.0,
+                        load_limit: float = 3.5, zeta: float = 0.7,
+                        wz_max_rad_s: float = 20.0) -> dict:
+    """How fast may the ALTITUDE-HOLD loop be, for each turbulence intensity?
+
+    This is the same physics as `continuous_turbulence_loads`, asked the useful way
+    round. Its two branches — quasi-steady and "plunge-alleviated" — are not two
+    competing models: they are the rigid-altitude and free-heave LIMITS of one model,
+    and a real autopilot sits between them. A gust pushes the aircraft; letting it be
+    pushed is what relieves the load; an altitude-hold loop fights that and buys the
+    load back. So the question "is the alleviation real?" has no answer until the
+    control law is chosen, and the honest output is not a band but a REQUIREMENT:
+
+        to fly in turbulence of intensity sigma_w, keep the altitude-hold bandwidth
+        below omega_z.
+
+    Returns, per severity, the largest omega_z whose 3-sigma load factor still clears
+    `load_limit` (None if even free heave exceeds it, i.e. no control law helps).
+    """
+    out = []
+    for sev in severities:
+        base = continuous_turbulence_loads(dv, inp, res, severity=sev,
+                                           height_agl_m=height_agl_m,
+                                           N_sigma=N_sigma, load_limit=load_limit)
+        allowed_sigma_n = (load_limit - 1.0) / N_sigma
+        free = base["sigma_n_dynamic"]
+        if free > allowed_sigma_n:
+            out.append({"severity": sev, "sigma_w_ms": base["sigma_w_ms"],
+                        "max_omega_z_rad_s": None, "unlimited": False,
+                        "verdict": "not flyable at any altitude-hold gain — even free "
+                                   "heave exceeds the load limit"})
+            continue
+        lo, hi = 0.0, wz_max_rad_s
+        if _sigma_n_with_hold(dv, inp, res, wz_max_rad_s, base, zeta) <= allowed_sigma_n:
+            out.append({"severity": sev, "sigma_w_ms": base["sigma_w_ms"],
+                        "max_omega_z_rad_s": wz_max_rad_s, "unlimited": True,
+                        "verdict": "no altitude-hold restriction"})
+            continue
+        for _ in range(40):
+            mid = 0.5 * (lo + hi)
+            if _sigma_n_with_hold(dv, inp, res, mid, base, zeta) <= allowed_sigma_n:
+                lo = mid
+            else:
+                hi = mid
+        out.append({"severity": sev, "sigma_w_ms": base["sigma_w_ms"],
+                    "max_omega_z_rad_s": lo, "unlimited": False,
+                    "verdict": f"altitude-hold bandwidth must stay below "
+                               f"{lo:.2f} rad/s ({lo / (2 * math.pi):.2f} Hz)"})
+    return {"limits": out, "damping_ratio": zeta, "N_sigma": N_sigma,
+            "load_limit": load_limit,
+            "note": ("the quasi-steady / plunge-alleviated 'band' is a control-law "
+                     "choice, not model-form uncertainty; this reports it as a "
+                     "requirement on the altitude-hold loop")}
+
+
+def _sigma_n_with_hold(dv, inp, res, wz_rad_s: float, base: dict, zeta: float) -> float:
+    """RMS load factor with a damped altitude hold of natural frequency `wz_rad_s`.
+
+    m z_ddot + (k + C_z) z_dot + K_z z = k w_g, with the STRUCTURAL load taken as the
+    wing's own lift change k(w_g - z_dot)/W — the controller's opposing force acts
+    through the tail/rotors and does not unload the wing.
+    """
+    rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
+    V = inp.mission.cruise_speed_ms
+    S, m = dv.wing_area_m2, res.mtow_kg
+    W = m * G
+    a = _lift_curve_slope(dv.aspect_ratio)
+    L_w = base["scale_length_Lw_m"]
+    sigma_w = base["sigma_w_ms"]
+    k = 0.5 * rho * V * V * S * a / V
+    Kz, Cz = m * wz_rad_s ** 2, 2.0 * zeta * m * wz_rad_s
+
+    def _integrand(Omega):
+        w = V * Omega
+        num = (Kz - m * w * w) ** 2 + (w * Cz) ** 2
+        den = (Kz - m * w * w) ** 2 + (w * (k + Cz)) ** 2
+        return (k / W) ** 2 * (num / den) * dryden_psd_wg(Omega, sigma_w, L_w)
+
+    var, _ = integrate.quad(_integrand, 0.0, np.inf, limit=400)
+    return math.sqrt(max(var, 0.0))

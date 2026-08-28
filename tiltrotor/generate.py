@@ -233,6 +233,12 @@ def main():
               f"sigma_w {qs:.1f}m/s quasi-steady / {dy:.1f}m/s plunge-alleviated "
               f"[MIL-HDBK-1797: light 1.5, moderate 3.0, severe 6.0 - so light yes, "
               f"moderate only if the alleviation is real, severe no]")
+            # The band between the two branches is a CONTROL-LAW choice, so report it
+            # as a requirement the autopilot must meet rather than as uncertainty.
+            from tiltrotor.turbulence import altitude_hold_limit
+            ah = altitude_hold_limit(dv, inp, r)
+            for L in ah["limits"]:
+                w(f"    - {L['severity']} ({L['sigma_w_ms']:.1f}m/s): {L['verdict']}")
         except Exception as e:
             w(f"  continuous turbulence: skipped ({type(e).__name__})")
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
