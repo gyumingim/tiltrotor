@@ -154,6 +154,40 @@ GRAVITY = 9.81
 GIMBAL_FREQ_RATIO_ASSUMED = 1.1
 
 
+
+def blade_mass_kg(dv, inp, root: float = ROOT_CUTOUT) -> float:
+    """ONE blade's mass, from its OWN geometry and material.
+
+    It used to be ``BLADE_MASS_FRACTION * rotor_group_mass / Nb``. That fraction was
+    calibrated when the group mass was a ROTOR mass (``propulsion.rotor_mass_kg``, a
+    disk-area law), and it was never revisited when the group became motor-dominated --
+    so three different blade masses were in circulation at the same design point:
+    10.12 g here, 29.93 g from the motor-derived group, and 6.4 g from the blade itself.
+
+    The blade's geometry was already known to this module (chord from solidity, thickness
+    from t/c, span from the root cut-out) and its density is now known too, from
+    ``blade_material``. So the mass comes from the part:
+
+        m_blade = SECTION_FILL * rho * c * t * (1 - root) * R
+
+    Sanity anchor: an APC 12x6E (R = 0.152 m, glass-filled nylon) is 19-22 g for the
+    whole two-bladed prop INCLUDING the hub, i.e. about 7 g of blade each. This gives
+    6.4 g at R = 0.15 m -- the right part. The old 10.12 g was 1.6x heavy, and that
+    mattered: it is what made the flap-whirl margin look like 3% when it is 27%.
+    """
+    Nb = int(getattr(inp, "rotor_blades", 2))
+    sigma = float(getattr(inp, "rotor_solidity", 0.10))
+    R = float(dv.rotor_radius_m)
+    c = sigma * math.pi * R / Nb                    # representative chord (solidity)
+    t = BLADE_TC_RATIO * c
+    rho = blade_material_props(inp)["density_kg_m3"]
+    return SECTION_FILL * rho * c * t * (1.0 - root) * R
+
+
+def rotor_blades_mass_kg(dv, inp, root: float = ROOT_CUTOUT) -> float:
+    """All blades on ONE rotor — what the whirl models need for polar inertia."""
+    return blade_mass_kg(dv, inp, root) * int(getattr(inp, "rotor_blades", 2))
+
 def blade_dynamics(dv, inp, res) -> dict:
     """Rotating blade flap/lag/torsion frequencies + centrifugal/aero stress state.
 
@@ -183,7 +217,7 @@ def blade_dynamics(dv, inp, res) -> dict:
     c = sigma * math.pi * R / Nb           # representative blade chord (solidity)
     t = BLADE_TC_RATIO * c                 # section thickness
     m_rotor = rotor_mass_kg(R, n_rotors) / n_rotors        # motor+ESC+prop, per rotor
-    m_blade = BLADE_MASS_FRACTION * m_rotor / Nb           # ONE blade's mass [kg]
+    m_blade = blade_mass_kg(dv, inp)       # from the blade's own geometry + material
     mu = m_blade / R                       # running mass, uniform blade 0->R [kg/m]
 
     # --- smeared section properties ----------------------------------------

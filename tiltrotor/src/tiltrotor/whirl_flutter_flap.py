@@ -147,7 +147,12 @@ def _flap_pylon_params(dv, inp, res, gimbal_freq_ratio):
     m_nac = m_rotor + NACELLE_STRUCT_FRACTION * m_rotor
     I_transverse = 0.25 * m_rotor * R ** 2
     I_theta = I_psi = m_nac * a ** 2 + I_transverse
-    m_blades = BLADE_MASS_FRACTION * m_rotor
+    # Blades from their OWN geometry and material, not a fraction of the rotor
+    # group. The fraction was calibrated against a disk-area rotor mass that has
+    # since been replaced by a motor regression, leaving the blade 1.6x heavy --
+    # which showed up here as a 3% flap-whirl margin where the real one is 27%.
+    from .blade_structure import rotor_blades_mass_kg
+    m_blades = rotor_blades_mass_kg(dv, inp)
     I_P = (1.0 / 3.0) * m_blades * R ** 2          # rotor polar (spin) inertia
     I_P_Omega = I_P * Omega                         # gyroscopic coupling magnitude
 
