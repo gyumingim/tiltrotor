@@ -214,3 +214,45 @@ def test_the_manoeuvre_limit_prices_the_envelope_but_not_the_wing():
     assert abs(lo[2] - hi[2]) / hi[2] < 0.05, (
         f"wing safety factor moved {abs(lo[2] - hi[2]) / hi[2]:.1%} — the manoeuvre "
         "limit is supposed to be structurally inert here")
+
+
+def test_reliability_says_which_limits_are_physics_and_which_are_our_own_caution():
+    """A reliability number that averages "the aircraft flutters" with "we asked for
+    more margin than the code does" is misleading, and this tool was doing that.
+
+    `structural_sf` gates at a safety factor of 1.6 where the certification ultimate
+    factor is 1.5 -- 6.7% of it is our own conservatism. Measured 2026-08-28, moving
+    that gate to 1.5 takes P(structural_sf) from 0.396 to 0.719 and system reliability
+    from 0.021 to 0.073 having changed NOTHING about the aircraft. That is circular:
+    relaxing a self-set gate raises the probability of meeting it by definition.
+
+    `vn_envelope`, by contrast, is a fact about the aeroplane -- its manoeuvre corner
+    sits outside its dive speed, or it does not.
+
+    So every constraint carries a `kind`, and the test locks the two things that matter:
+    the classification exists, and the one gate that is OUR margin is labelled as such.
+    Without it, someone reads P = 0.396 and buys wing mass to fix a number that is half
+    our own caution.
+    """
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.reliability import reliability_analysis
+
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    a = reliability_analysis(dv, inp, n=64, seed=0)
+
+    kinds = {k: v["kind"] for k, v in a["constraints"].items()}
+    assert set(kinds.values()) <= {"physical", "margin"}
+    assert kinds["structural_sf"] == "margin", (
+        "the structural gate is 1.6 against a 1.5 certification ultimate factor, so it "
+        "carries our own conservatism and must be labelled as a margin")
+    for physical in ("vn_envelope", "flutter", "thermal", "hover_thrust", "gust_load"):
+        assert kinds[physical] == "physical", (
+            f"{physical} is a fact about the aircraft, not a gate we chose")
+
+    # and the worst PHYSICAL constraint must be reported, because that is the one a
+    # heavier wing cannot buy off
+    worst_physical = min(v["P"] for v in a["constraints"].values()
+                         if v["kind"] == "physical")
+    assert 0.0 <= worst_physical <= 1.0

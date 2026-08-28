@@ -92,6 +92,10 @@ _DESIGN_GUST_MS = 9.0                     # design discrete gust (gust.pratt_gus
 class ConstraintReliability:
     name: str
     g_definition: str        # human-readable limit-state definition (g > 0 = pass)
+    kind: str                # "physical" (the aircraft stops working) vs "margin"
+                             # (a gate WE set above what physics or code requires) --
+                             # see _G_KIND: relaxing a self-set gate raises P by
+                             # definition, so the two must not be read the same way
     P: float                 # probability of satisfaction, P(g > 0)
     beta: float              # reliability index beta = Phi^-1(P), clamped
     beta_is_bound: bool      # True if beta hit the clamp (0 failures or 0 successes)
@@ -180,6 +184,34 @@ _G_DEFS = {
     "hover_thrust": "g = MAX_DISK_LOADING / hover_disk_loading - 1",
 }
 
+# WHAT KIND OF LIMIT IS IT? Not every constraint here means the same thing, and a
+# reliability number that averages them as if they did is misleading.
+#
+#   "physical"  the aircraft stops working: it flutters, it overheats, its V-n diagram
+#               does not close, its rotor cannot lift it. Failing these is a fact about
+#               the aircraft.
+#   "margin"    a gate WE set above what physics or code requires. `structural_sf`
+#               demands 1.6 where the certification ultimate factor is 1.5, so 6.7% of
+#               it is our own conservatism. Failing it is partly a fact about our
+#               caution, not only about the wing.
+#
+# The distinction matters because relaxing a self-set gate raises P(satisfied) BY
+# DEFINITION -- that is circular, not an improvement. Measured 2026-08-28 on the
+# re-optimised design: moving the safety-factor gate 1.6 -> 1.5 takes P(structural_sf)
+# from 0.396 to 0.719 and system reliability from 0.021 to 0.073, having changed nothing
+# about the aircraft. Reported so nobody buys weight to fix a number that is mostly our
+# own margin. (The manoeuvre limit is the interesting middle case: lowering it does not
+# change the built wing at all, because the design gust sizes it -- see
+# loadcases.MANOEUVRE_LIMIT_N.)
+_G_KIND = {
+    "structural_sf": "margin",     # gate 1.6 vs the 1.5 certification ultimate factor
+    "gust_load": "physical",
+    "flutter": "physical",
+    "thermal": "physical",
+    "vn_envelope": "physical",
+    "hover_thrust": "physical",
+}
+
 
 def _beta_from_P(P: float) -> tuple[float, bool]:
     """Map a probability of satisfaction to the reliability index beta = Phi^-1(P),
@@ -249,7 +281,8 @@ def reliability_analysis(dv: DesignVars, inp: DesignInputs, n: int = 512,
         P = n_pass / N if N else 0.0
         beta, is_bound = _beta_from_P(P)
         constraints[c] = ConstraintReliability(
-            name=c, g_definition=_G_DEFS[c], P=P, beta=beta, beta_is_bound=is_bound,
+            name=c, g_definition=_G_DEFS[c], kind=_G_KIND.get(c, "physical"),
+            P=P, beta=beta, beta_is_bound=is_bound,
             mean_g=float(finite.mean()) if finite.size else float("nan"),
             std_g=float(finite.std()) if finite.size else float("nan"),
             n_fail=N - n_pass,
