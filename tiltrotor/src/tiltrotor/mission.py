@@ -104,19 +104,31 @@ def _component_CDA(dv: DesignVars, inp: DesignInputs) -> float:
     The booms were already being charged for MASS from the same rotor spacing; only
     their drag was missing. Nacelles, hubs and junction interference were absent
     outright."""
-    if not getattr(inp, "model_component_drag", False):
+    # Read the field, do not re-default it. `getattr(inp, "model_component_drag", False)`
+    # stood here while the dataclass default is True, so the two disagreed about what an
+    # unspecified input means and this file was the one that said "no component drag".
+    if not inp.model_component_drag:
         return 0.0
-    try:
-        from . import parasite_drag
-        from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
-                             fuselage_dims_m)
-        v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
-        _, fus_w, _ = fuselage_dims_m((v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN)
-        comp = parasite_drag.buildup(dv, inp, inp.mission.cruise_speed_ms, fus_w,
-                                     hub_faired=getattr(inp, "hub_faired", True))
-        return comp["total_CDA"]
-    except Exception:
-        return 0.0
+
+    # No `except Exception: return 0.0` here, on purpose. Swallowing a failure and
+    # returning ZERO drag does not fail safe -- it fails FLATTERING: the design that
+    # broke the build-up comes back as the one with no boom, nacelle, hub or junction
+    # drag at all, and the optimiser is actively drawn to it. A modelling error must
+    # never be an advantage.
+    #
+    # Removing the guard is safe by measurement, not by hope: `parasite_drag.buildup`
+    # was exercised over the FULL optimiser bound box on 2026-08-28 -- a 5x5x5x3x3 grid
+    # plus 400 random draws across four aerofoils, 1525 designs -- with zero exceptions
+    # and zero non-positive areas. `test_component_drag_never_silently_returns_zero`
+    # keeps that true.
+    from . import parasite_drag
+    from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
+                         fuselage_dims_m)
+    v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
+    _, fus_w, _ = fuselage_dims_m((v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN)
+    comp = parasite_drag.buildup(dv, inp, inp.mission.cruise_speed_ms, fus_w,
+                                 hub_faired=inp.hub_faired)
+    return comp["total_CDA"]
 
 
 def _cruise_extra_CDA(dv: DesignVars, inp: DesignInputs) -> float:

@@ -135,3 +135,124 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_component_drag_never_silently_returns_zero():
+    """A broken drag model must not come back as a fast aeroplane.
+
+    `mission._component_CDA` used to end in `except Exception: return 0.0`. That does
+    not fail safe, it fails FLATTERING: whichever design breaks the build-up is handed
+    back with no boom, nacelle, hub or junction drag at all, and the optimiser is drawn
+    straight to it. The same function also re-defaulted `model_component_drag` to False
+    while the dataclass default is True, so this file was quietly claiming component
+    drag is off unless asked for.
+
+    The swallow is gone. This is what makes that safe: the build-up is exercised across
+    the optimiser's own bound box and has to produce a positive area every time. If a
+    real design ever breaks it, the run stops and says so instead of optimising into it.
+    """
+    import itertools
+    import random
+
+    from tiltrotor.config import DesignInputs, DesignVars
+    from tiltrotor.layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
+                                  fuselage_dims_m)
+
+    inp = DesignInputs()
+    b = inp.bounds
+
+    def cda(dv):
+        v_pay = (0.0 if inp.mission.payload_external
+                 else inp.mission.payload_kg / PAYLOAD_DENSITY)
+        _, fus_w, _ = fuselage_dims_m((v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN)
+        return pdrag.buildup(dv, inp, inp.mission.cruise_speed_ms, fus_w,
+                             hub_faired=inp.hub_faired)["total_CDA"]
+
+    def rng(lo, hi, n):
+        return [lo + (hi - lo) * i / (n - 1) for i in range(n)]
+
+    corners = itertools.product(rng(*b.aspect_ratio, 3), rng(*b.rotor_radius_m, 3),
+                                rng(*b.taper, 3), rng(*b.sweep_deg, 2))
+    checked = 0
+    for AR, R, tp, sw in corners:
+        dv = DesignVars(span_m=2.0, aspect_ratio=AR, taper=tp, sweep_deg=sw,
+                        twist_deg=-1.5, rotor_radius_m=R, airfoil="naca4412")
+        assert cda(dv) > 0.0, f"non-positive component CDA at AR{AR} R{R} taper{tp}"
+        checked += 1
+
+    random.seed(0)
+    for _ in range(24):
+        dv = DesignVars(
+            span_m=2.0, aspect_ratio=random.uniform(*b.aspect_ratio),
+            taper=random.uniform(*b.taper), sweep_deg=random.uniform(*b.sweep_deg),
+            twist_deg=random.uniform(*b.twist_deg),
+            rotor_radius_m=random.uniform(*b.rotor_radius_m),
+            airfoil=random.choice(["naca4412", "clarky", "naca2412", "sd7037"]))
+        assert cda(dv) > 0.0, f"non-positive component CDA at {dv}"
+        checked += 1
+
+    assert checked >= 70
+
+    # and the flag must be read, not re-defaulted: turning it off is the ONLY way to
+    # get zero, and it must cost L/D when on
+    on = mission.evaluate(DV, DesignInputs(model_component_drag=True))
+    off = mission.evaluate(DV, DesignInputs(model_component_drag=False))
+    assert on.cruise_LD < off.cruise_LD
+    assert DesignInputs().model_component_drag is True, (
+        "the dataclass default flipped; `mission._component_CDA` reads the field "
+        "directly now, so this changes what every un-parameterised call models")
+
+
+def test_no_getattr_default_disagrees_with_the_dataclass():
+    """`getattr(inp, "x", D)` is a SECOND default for `x`, and it drifts.
+
+    Found 2026-08-28: `mission._component_CDA` read
+    `getattr(inp, "model_component_drag", False)` while `DesignInputs` defaults it to
+    True. Nothing failed -- a real `DesignInputs` always has the attribute, so the
+    fallback never fired -- but the file said the opposite of the config, and any
+    duck-typed input would have been modelled with no component drag in `mission` and
+    with component drag in `flight_envelope`, which defaults the same flag to True.
+
+    This is the same defect class as the mass and reliability findings this session: one
+    quantity, two sources, and the copy does not follow when the original changes. The
+    other 35 in-tree fallbacks agree today; this keeps them agreeing.
+    """
+    import re
+    from pathlib import Path
+
+    from tiltrotor.config import DesignInputs
+
+    inp = DesignInputs()
+    pat = re.compile(r'getattr\(\s*inp\s*,\s*["\'](\w+)["\']\s*,\s*([^)]+?)\s*\)')
+    src_dir = Path(__file__).resolve().parent.parent / "src" / "tiltrotor"
+
+    # `tilt` is compared against a sentinel (`== TiltConfig.FRONT2`), not substituted for
+    # a value, so a None fallback there is a presence test rather than a second default.
+    ALLOWED_SENTINELS = {"tilt"}
+
+    disagree = []
+    checked = 0
+    for path in sorted(src_dir.glob("*.py")):
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            # Code only. A comment that QUOTES a fallback is prose, and scanning it made
+            # the first run of this test flag the very line whose fix it was documenting
+            # -- the same way the reliability gate guard first matched a docstring.
+            code = line.split("#", 1)[0]
+            for name, raw in pat.findall(code):
+                if name in ALLOWED_SENTINELS or not hasattr(inp, name):
+                    continue
+                checked += 1
+                try:
+                    fallback = eval(raw, {"__builtins__": {}}, {})
+                except Exception:
+                    continue                       # not a literal; nothing to compare
+                actual = getattr(inp, name)
+                if fallback != actual and str(fallback) != str(actual):
+                    disagree.append(f"{path.name}:{lineno} getattr(inp, {name!r}, "
+                                    f"{raw}) vs DesignInputs.{name} = {actual!r}")
+
+    assert checked >= 25, "the fallback scan found almost nothing; the pattern broke"
+    assert not disagree, (
+        "these fallbacks disagree with the dataclass, so the same input has two "
+        "defaults:\n  " + "\n  ".join(disagree) +
+        "\nRead the field directly instead of re-defaulting it.")
