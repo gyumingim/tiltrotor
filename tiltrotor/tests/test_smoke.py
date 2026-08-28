@@ -337,14 +337,27 @@ def test_gust_response():
 
 
 def test_optimize_airfoil_reduces_drag():
-    """Adjoint shape-opt (NeuralFoil): optimized section is no worse, respects t/c floor."""
+    """Adjoint shape-opt (NeuralFoil) actually reduces drag, and by a lot.
+
+    This was asserted as `cd_optimized <= cd_baseline * 1.001` under the docstring "no
+    worse" -- a test named for a reduction that would have passed on a 0.1% INCREASE, and
+    equally on an optimiser that silently became a no-op. Measured 2026-08-28 on this
+    section: cd 0.009666 -> 0.007075 (-26.8%), L/D 72.9 -> 99.6 (+36.6%), with the t/c
+    floor holding at 0.100. A strong result deserves a guard that would notice losing it.
+
+    The floor below is set 5x under the measured gain, so it tracks the CAPABILITY rather
+    than the exact number: NeuralFoil model size, design CL and Re all move it a little.
+    """
     from tiltrotor.optimize_airfoil import optimize_airfoil
     inp = DesignInputs()
     r = evaluate(DV, inp)
     o = optimize_airfoil(DV, inp, r, model_size="xsmall")
-    assert o["cd_optimized"] <= o["cd_baseline"] * 1.001    # gradient search never worsens
+    assert o["cd_optimized"] < o["cd_baseline"] * 0.95, (
+        f"shape optimisation now buys {(1 - o['cd_optimized'] / o['cd_baseline']):.1%} of "
+        "drag, against 26.8% measured. Under 5% it is no longer worth the dependency, so "
+        "find out what stopped working rather than lowering this bar")
+    assert o["ld_optimized"] > o["ld_baseline"] * 1.05
     assert o["thickness_optimized"] >= 0.10 - 2e-3          # structural thickness floor held
-    assert o["ld_optimized"] >= o["ld_baseline"] * 0.999
 
 
 def test_analysis_report_pdf():

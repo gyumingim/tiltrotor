@@ -46,13 +46,45 @@ def test_sweep_all_divergence_positive_and_bounded_psi():
 
 
 def test_sweep_best_beats_baseline_and_sign_trend():
-    """Best (washout) orientation is >= the 0-deg baseline; psi trend flips across it."""
+    """Tailoring buys a real divergence-speed gain -- and its optimum sits on the bound.
+
+    `assert sw["best"]["V_divergence_ms"] >= base["V_divergence_ms"]` stood here. That is
+    TRUE BY CONSTRUCTION: `best` is the maximum over a table that contains the 0-deg row,
+    so a maximum cannot be below a member. Paired with `divergence_gain_pct >= 0.0`, the
+    test could not fail whatever the physics did. Measured instead (2026-08-28):
+
+        rot -20  psi -0.737  V_div 118.96
+        rot -10  psi -0.569  V_div 126.62
+        rot   0  psi  0.000  V_div 149.67   <- baseline
+        rot +10  psi +0.569  V_div 169.62
+        rot +20  psi +0.737  V_div 175.07   <- best, AND the top of the search range
+
+    So washout is worth 17.0% on divergence speed, which is the claim worth locking. But
+    note the second half: V_div rises monotonically to the +20 deg bound, so the OPTIMUM
+    IS THE BOUND, not a turning point -- the model has no mechanism that ever stops
+    rewarding more washout. That is the same shape as the delta-3 sweep pinning at -45
+    deg, and it means "+20 deg is best" is a statement about the search range. Anyone
+    building to it needs a laminate-manufacturability limit from outside this model.
+    """
     r = evaluate(DV, DesignInputs())
     sw = at.tailoring_sweep(DV, DesignInputs(), r)
     base = next(row for row in sw["table"] if row["rotation_deg"] == 0.0)
     assert abs(base["psi"]) < 1e-6                                   # 0-deg is uncoupled
-    assert sw["best"]["V_divergence_ms"] >= base["V_divergence_ms"]  # tailoring never worse
-    assert sw["divergence_gain_pct"] >= 0.0
+    assert sw["divergence_gain_pct"] > 5.0, (
+        f"tailoring now buys {sw['divergence_gain_pct']:.1f}% divergence speed, against "
+        "17.0% measured. Below 5% the whole feature stops paying for its complexity")
+    assert sw["best"]["V_divergence_ms"] > base["V_divergence_ms"] * 1.05
+
+    rows = sorted(sw["table"], key=lambda x: x["rotation_deg"])
+    assert all(b["V_divergence_ms"] > a["V_divergence_ms"]
+               for a, b in zip(rows, rows[1:])), (
+        f"V_divergence is no longer monotone in rotation: "
+        f"{[(r_['rotation_deg'], round(r_['V_divergence_ms'], 2)) for r_ in rows]}. If a "
+        "turning point has appeared INSIDE the range that is a real improvement -- the "
+        "optimum would stop being the bound -- so record why and rewrite this")
+    assert rows[-1]["rotation_deg"] == sw["best"]["rotation_deg"], (
+        "the optimum has left the top of the search range; if that is because the model "
+        "gained a mechanism that limits washout, say which")
     # sign trend: most-negative rotation washin (psi<0), most-positive washout (psi>0)
     by_rot = sorted(sw["table"], key=lambda x: x["rotation_deg"])
     assert by_rot[0]["psi"] < 0 < by_rot[-1]["psi"]
