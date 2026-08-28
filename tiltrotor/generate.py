@@ -486,9 +486,17 @@ def main():
             try:                                   # reliability-based margins (Monte Carlo)
                 from tiltrotor.reliability import reliability_analysis
                 rl = reliability_analysis(dv, inp, n=256)
-                w(f"  reliability (Monte Carlo): system {rl['system_reliability']*100:.0f}% "
-                  f"(beta {rl['system_beta']:.2f}), governing {rl['governing_constraint']} "
-                  f"(P {rl['governing_P']:.0%}) [probabilistic margins vs input uncertainty]")
+                # With the standard error, because this is a Monte-Carlo proportion and
+                # at these sample counts it is not precise: measured 2026-08-29, the same
+                # design on four seeds gave 2.1 / 5.2 / 4.2 / 2.1% at n=96. Quoting it
+                # bare is how "reliability is 2%" became a fact in this repo.
+                _se = rl.get("system_reliability_stderr")
+                _pm = f" +/- {_se*100:.1f}" if _se is not None else ""
+                w(f"  reliability (Monte Carlo, n={rl['n_samples']}): system "
+                  f"{rl['system_reliability']*100:.1f}{_pm}% (beta {rl['system_beta']:.2f}), "
+                  f"governing {rl['governing_constraint']} (P {rl['governing_P']:.0%}) "
+                  "[probabilistic margins vs input uncertainty; compare DESIGNS at the "
+                  "same seed, where the draws are identical and the comparison is paired]")
             except Exception as e:
                 w(f"  reliability: skipped ({type(e).__name__})")
             try:                                   # mission energy profile (independent of payload-range)

@@ -403,7 +403,10 @@ def _scorecard(D: dict, res) -> tuple[list, str]:
             v = "CAUTION"
         else:
             v = "NO-GO"
-        basis = (f"system beta {b:.2f} (P {rl['system_reliability']*100:.0f}%), "
+        _se = rl.get("system_reliability_stderr")
+        _pm = f"+/-{_se*100:.1f}" if _se is not None else ""
+        basis = (f"system beta {b:.2f} (P {rl['system_reliability']*100:.1f}{_pm}%, "
+                 f"n={rl.get('n_samples', '?')}), "
                  f"governing = {rl['governing_constraint']}")
     rows.append(["V&V / reliability", v, basis]); overall = _worse(overall, v)
 
