@@ -20,6 +20,23 @@ from dataclasses import dataclass
 
 ULTIMATE_FACTOR = 1.5          # ultimate = 1.5 x limit (standard airframe)
 
+# MANOEUVRE LIMIT LOAD FACTOR. This was the literal 3.5 inside the case list below,
+# with no source, and it turned out to be doing two very different jobs:
+#
+#   * structurally it does almost nothing on this aircraft. The wing is sized to the
+#     WORST of manoeuvre and gust, and the design gust already gives n = 3.44 -- so
+#     dropping the manoeuvre limit to 3.0 changes the sized wing by a fraction of a
+#     percent. This aircraft is GUST-critical, not manoeuvre-critical.
+#   * for the V-n diagram it is decisive: the manoeuvre corner is V_A = V_stall*sqrt(n),
+#     so it sets whether the envelope closes inside the dive speed at all.
+#
+# For reference, the certification values it sits between: FAR/CS-23 Normal category is
+# 3.8, Utility 4.4, Aerobatic 6.0. None of those apply to an uninhabited 7 kg aircraft;
+# a UAV's manoeuvre limit is a design choice about how hard it will ever be flown, and
+# it should be chosen knowing it prices the V-n envelope.
+MANOEUVRE_LIMIT_N = 3.5        # +n symmetric manoeuvre (limit)
+MANOEUVRE_LIMIT_NEG_N = 1.5    # -n symmetric manoeuvre (limit, magnitude)
+
 
 @dataclass
 class LoadCaseRow:
@@ -39,9 +56,9 @@ def margin_of_safety_table(dv, inp, res) -> dict:
 
     gust_n = pratt_gust_load(dv, inp, res)["n_total"]
     cases = [
-        ("maneuver +3.5g", 3.5),
+        (f"maneuver +{MANOEUVRE_LIMIT_N:.1f}g", MANOEUVRE_LIMIT_N),
         (f"gust {gust_n:.1f}g", gust_n),
-        ("maneuver -1.5g", 1.5),
+        (f"maneuver -{MANOEUVRE_LIMIT_NEG_N:.1f}g", MANOEUVRE_LIMIT_NEG_N),
     ]
     rows = []
     worst_ms = float("inf")
