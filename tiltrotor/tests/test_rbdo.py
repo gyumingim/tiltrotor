@@ -160,3 +160,61 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_robust_mass_headroom_is_the_measured_knee_not_a_round_number():
+    """`ROBUST_MTOW_HEADROOM` has to keep meaning what it was measured to mean.
+
+    The deterministic gate stops at the 7 kg line. Sitting ON the line is not compliance
+    under uncertainty: sampling `uq.UNCERTAIN` 400 times on the FRONT2 re-optimised
+    design gives MTOW mean 6.855 kg, sd 0.307 (4.5%), p95 7.320 -- so a design 2.9% under
+    the line clears it on 64% of feasible samples. Holding the distribution shape and
+    moving the design mass: 2.9% -> P 0.689, 5.7% -> P 0.889, 8.6% -> P 1.000.
+
+    0.08 is the knee of that curve, not a round number someone liked. What this pins is
+    the RELATIONSHIP: the buffer must be big enough to matter against a 4.5% spread and
+    small enough to leave a design space. It also checks the buffer is robust-only --
+    the deterministic path must keep the bare ceiling, because headroom is bought with
+    payload or endurance and that is the user's call, not the optimiser's.
+    """
+    from tiltrotor import mission
+    from tiltrotor.config import DesignVars
+    from tiltrotor.optimize import ROBUST_MTOW_HEADROOM, _constraint_penalty
+
+    assert 0.05 <= ROBUST_MTOW_HEADROOM <= 0.12, (
+        f"the mass buffer is {ROBUST_MTOW_HEADROOM:.0%}. Below ~5% it is inside the "
+        "4.5% MTOW spread and buys nothing; above ~12% it is asking the design to give "
+        "up most of a kilogram, which at span 2.0 m is most of the payload")
+
+    # A design between the robust cap and the bare ceiling: legal, but not robust.
+    # FRONT2, because that is the architecture the 400-sample measurement was made on --
+    # the same planform under ALL4 weighs 7.19 kg and is over the ceiling outright.
+    from tiltrotor.config import DesignInputs as _DI, TiltConfig as _TC
+    band_inp = _DI(tilt=_TC.FRONT2)
+    cap = (1.0 - ROBUST_MTOW_HEADROOM) * band_inp.mtow_limit_kg
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    res = mission.evaluate(dv, band_inp)
+    assert cap < res.mtow_kg < INP.mtow_limit_kg, (
+        f"the baseline ({res.mtow_kg:.3f} kg) no longer sits between the robust cap "
+        f"({cap:.3f}) and the ceiling ({band_inp.mtow_limit_kg}); this test needs a "
+        "design in "
+        "that band to show the two modes disagreeing")
+
+    det = _constraint_penalty(dv, band_inp, res, robust=False)
+    rob = _constraint_penalty(dv, band_inp, res, robust=True)
+    assert rob > det, "robust mode must ask for more than the deterministic ceiling"
+
+    # and the deterministic path must NOT be quietly carrying the buffer
+    from tiltrotor.config import DesignInputs
+    heavy = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.5, sweep_deg=1.0,
+                       twist_deg=-1.5, rotor_radius_m=0.16, airfoil="naca4412")
+    res_h = mission.evaluate(heavy, DesignInputs())
+    assert res_h.mtow_kg > DesignInputs().mtow_limit_kg, (
+        "this second design is supposed to be OVER the ceiling so the deterministic "
+        "gate has something to bite on")
+    assert _constraint_penalty(heavy, DesignInputs(), res_h, robust=False) > 0.0
+    free = _DI(tilt=_TC.FRONT2, mtow_limit_kg=None)
+    assert _constraint_penalty(dv, free, mission.evaluate(dv, free),
+                               robust=False) == 0.0, (
+        "with no ceiling set the deterministic path must charge nothing for mass")
