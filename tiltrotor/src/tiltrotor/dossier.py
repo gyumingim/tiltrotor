@@ -1623,6 +1623,19 @@ def _page_vv(dv, inp, res, D, overall):
         from .prop_forward import blade_ar_standing, fixed_pitch_fallback
         from .blade_structure import blade_material_consistent
         from .flightdynamics import inertia_tensor
+        # Regulatory take-off mass. Printed on the summary page since forever, never
+        # compared to the limit the whole project is built around -- and the 2026-08-28
+        # default run came back at 7.23 kg without one word of objection anywhere.
+        _lim = inp.mtow_limit_kg
+        if _lim:
+            _over = res.mtow_kg / _lim - 1.0
+            if _over > 0:
+                caveats.append(f"- MTOW {res.mtow_kg:.2f} kg is OVER the {_lim:.0f} kg "
+                               f"limit by {_over:+.1%} — not flyable in this class")
+            elif _over > -0.05:
+                caveats.append(f"- MTOW {res.mtow_kg:.2f} kg sits within 5% of the "
+                               f"{_lim:.0f} kg limit ({-_over:.1%} margin)")
+
         _cl = corner_speed_closure(dv, inp, res)
         if not _cl["closes"]:
             caveats.append(f"- V-n envelope does NOT close (needs cruise "
