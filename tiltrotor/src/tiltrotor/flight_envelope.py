@@ -165,11 +165,17 @@ def corner_speed_closure(dv, inp, res, rho: float = 1.225) -> dict:
         # The two ways out, priced. Closure is V_stall*sqrt(n_max) <= DIVE_FACTOR*V_C,
         # so it can be bought with cruise speed OR with a lower manoeuvre limit -- and
         # on this aircraft the second is nearly free, because the wing is sized by the
-        # design gust (n = 3.44), not by the manoeuvre case. Measured 2026-08-28,
-        # dropping the limit 3.5 -> 3.0 moved system reliability 0.021 -> 0.219 with the
-        # wing safety factor unchanged, while buying the same reliability with aspect
-        # ratio cost 1.1 kg and broke the 7 kg ceiling. Reported so the cheap lever is
-        # visible at the point where the constraint bites.
+        # design gust (n = 3.44), not by the manoeuvre case. Measured 2026-08-28 with
+        # the wing safety factor unchanged: dropping 3.5 -> 3.0 on THIS airframe moves
+        # system reliability 0.021 -> 0.073, and RE-OPTIMISING at 3.0 gives 0.010 ->
+        # 0.365 with MTOW FALLING 6.80 -> 6.62 kg -- the optimiser spends the freed
+        # margin on aspect ratio (10.4 -> 11.0) and the governing constraint moves off
+        # the envelope onto structural_sf. (An earlier note here said 0.219; that was
+        # measured before `cruise_cl_separation` joined the constraint set, and it is
+        # precisely the constraint that governs at n = 3.0 -- a missing constraint makes
+        # the lever it would block look bigger than it is.) Buying the same reliability
+        # with aspect ratio alone cost 1.1 kg and broke the 7 kg ceiling. Reported so the
+        # cheap lever is visible at the point where the constraint bites.
         "manoeuvre_limit_for_5pct_slack": (V_C * DIVE_FACTOR / 1.05 / V_stall) ** 2
                                           if V_stall > 0 else float("nan"),
         "manoeuvre_limit_used": n_max,

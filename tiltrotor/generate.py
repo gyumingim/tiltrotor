@@ -234,9 +234,13 @@ def main():
                 w(f"    the cheap way out is the MANOEUVRE LIMIT, not the speed: "
                   f"n <= {cl['manoeuvre_limit_for_5pct_slack']:.2f} gives 5% slack "
                   f"(now {cl['manoeuvre_limit_used']:.2f}). The wing is sized by the "
-                  "design gust, so lowering it costs almost no structure -- measured, "
-                  "3.5 -> 3.0 moved system reliability 0.021 -> 0.219 at unchanged "
-                  "safety factor, where buying the same with aspect ratio cost 1.1 kg")
+                  "design gust, so lowering it costs almost no structure. Measured "
+                  "2026-08-28 at unchanged safety factor: on THIS airframe, 3.5 -> 3.0 "
+                  "moves system reliability 0.021 -> 0.073; RE-OPTIMISED at 3.0 it is "
+                  "0.010 -> 0.365 and MTOW FALLS 6.80 -> 6.62 kg, because the optimiser "
+                  "spends the freed margin on aspect ratio (10.4 -> 11.0) and the "
+                  "governing constraint moves off the envelope. Buying the same "
+                  "reliability with aspect ratio alone cost 1.1 kg")
 
             ar = _pf.blade_ar_standing(inp)
             lo, hi = ar["validated_band"]
