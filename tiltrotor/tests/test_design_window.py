@@ -985,3 +985,59 @@ def test_a_constant_defined_in_two_modules_must_agree_in_both():
                 f"{name} is on the allowed-to-differ list but its values now agree "
                 f"({duplicated[name]}); if they are the same quantity after all, "
                 "single-source it and drop the exemption")
+
+
+def test_blade_mass_never_comes_from_a_fraction_again():
+    """Blade mass is geometry x density. The group mass RECEIVES it, never defines it.
+
+    `whirl_flutter.BLADE_MASS_FRACTION = 0.30` used to split the rotor-group mass into
+    blades and motor. It was calibrated when the group mass came from a disk-area law;
+    when a motor regression took that slot the denominator changed meaning underneath it
+    and nothing complained. Blade mass came out 29.93 g against 5.27 g from geometry --
+    5.7x -- on a blade whose whole 2-blade APC-sized equivalent is 19-22 g INCLUDING the
+    hub. The whirl-flutter margin reads that mass and the optimiser penalises it, so a
+    heavy phantom blade was steering the design.
+
+    The repair was a direction, not a better fraction, and the constant is now deleted
+    rather than left at 0.30 -- a live constant is an invitation to divide by it again.
+    What is asserted here is the physical signature of the geometric law
+    `m = fill * rho * c * t * (1-root) * R`, with `c = sigma*pi*R/Nb` and `t = tc*c`:
+
+      * m is EXACTLY cubic in R at fixed solidity (measured ratio 1.0000 over 0.12-0.24 m)
+      * m is EXACTLY proportional to the material density (4.247e-3 g per kg/m^3 across
+        composite 1500, catalogue_prop 1560, printed_pla 1240)
+
+    A mass taken as a share of the motor-driven group mass has neither property.
+    """
+    from tiltrotor import blade_structure as bs, whirl_flutter
+    from tiltrotor.config import DesignInputs, DesignVars
+
+    assert not hasattr(whirl_flutter, "BLADE_MASS_FRACTION"), (
+        "BLADE_MASS_FRACTION is back. Blade mass must come from geometry and density; "
+        "if something needs the blade share of the group mass, derive it FROM the blade "
+        "mass rather than reintroducing a calibrated split")
+
+    inp = DesignInputs()
+
+    def m_of(rotor_r, material="composite"):
+        dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.5, sweep_deg=1.0,
+                        twist_deg=-1.5, rotor_radius_m=rotor_r, airfoil="naca4412")
+        return bs.blade_mass_kg(dv, DesignInputs(blade_material=material))
+
+    r0, m0 = 0.12, m_of(0.12)
+    for rotor_r in (0.15, 0.18, 0.24):
+        ratio = (m_of(rotor_r) / m0) / ((rotor_r / r0) ** 3)
+        assert abs(ratio - 1.0) < 1e-6, (
+            f"blade mass is no longer cubic in rotor radius (ratio {ratio:.4f} at "
+            f"R={rotor_r}). At fixed solidity chord goes as R and thickness as chord, so "
+            "anything but R^3 means the mass has picked up a term from outside the blade")
+
+    per_density = {}
+    for material in ("composite", "catalogue_prop", "printed_pla"):
+        rho = bs.blade_material_props(DesignInputs(blade_material=material))["density_kg_m3"]
+        per_density[material] = m_of(0.15, material) / rho
+    spread = max(per_density.values()) / min(per_density.values())
+    assert abs(spread - 1.0) < 1e-9, (
+        f"blade mass is not proportional to material density: {per_density}. A mass "
+        "carrying a share of the motor/ESC group would not scale cleanly with the "
+        "BLADE material at all")

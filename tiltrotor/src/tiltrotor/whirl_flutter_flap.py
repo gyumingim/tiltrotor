@@ -88,7 +88,6 @@ import numpy as np
 # pylon and the shared aerodynamics are identical between the two models.
 from . import whirl_flutter as _wf
 from .whirl_flutter import (
-    BLADE_MASS_FRACTION,
     NACELLE_STRUCT_FRACTION,
     ROOT_CUTOUT,
     STRUCTURAL_DAMPING_ZETA,

@@ -74,7 +74,15 @@ STRUCTURAL_DAMPING_ZETA = 0.03   # assumed pylon structural damping ratio per mo
 NACELLE_STRUCT_FRACTION = 1.2    # PICKED: nacelle shell + tilt actuator + bearings mass as a
 #                                  multiple of the rotor-group mass (order-of-magnitude). Sets
 #                                  the whirling pitch/yaw inertia; see PROVENANCE_AUDIT.md.
-BLADE_MASS_FRACTION = 0.30       # blades' share of the rotor-group mass (rest = motor/ESC)
+# BLADE_MASS_FRACTION = 0.30 was here: the blades' share of the rotor-group mass.
+# It was calibrated when the group mass came from a disk-area law, and when a motor
+# regression took that slot the denominator changed meaning underneath it -- blade
+# mass came out 29.93 g against 5.27 g from geometry, 5.7x, on a blade whose whole
+# 2-blade APC-sized equivalent is 19-22 g INCLUDING the hub. Blade mass is now
+# computed from geometry and material density (`blade_structure.blade_mass_kg`,
+# 6.46 g/blade) and the group mass receives it, so the fraction has no readers left.
+# Deleted rather than left at 0.30: a live constant is an invitation to divide by it
+# again. `test_blade_mass_never_comes_from_a_fraction_again` guards the direction.
 ROOT_CUTOUT = 0.15               # proprotor blade root cut-out (r/R), matches bemt.py
 
 

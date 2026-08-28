@@ -76,9 +76,9 @@ physics and the trends, not three-significant-figure precision.
 
 Blade planform: chord from the rotor solidity ``c = sigma*pi*R/Nb`` (the same
 representative chord ``whirl_flutter`` and ``bemt`` use), thickness
-``t = tc*c``. Blade mass from ``propulsion.rotor_mass_kg`` split by the shared
-``BLADE_MASS_FRACTION`` (reused from ``whirl_flutter`` so blade vs hub/motor mass
-splits identically), one of ``Nb`` blades.
+``t = tc*c``. Blade mass from that SAME geometry and the material density
+(``blade_mass_kg``), not from a share of the rotor-group mass -- the group mass
+receives the blades, not the other way round.
 
 HONEST SCOPE
 ------------
@@ -103,7 +103,7 @@ import math
 
 # Reuse the SAME blade-mass split and root cut-out the whirl-flutter models use,
 # so "how much of the rotor group is blade" is defined in exactly one place.
-from .whirl_flutter import BLADE_MASS_FRACTION, ROOT_CUTOUT
+from .whirl_flutter import ROOT_CUTOUT
 
 # --- section / material assumptions (documented, easy to audit) --------------
 E_BLADE = 20.0e9        # DEFAULT effective spanwise modulus, for callers with no
