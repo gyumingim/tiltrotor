@@ -38,6 +38,23 @@
 신뢰도 집합에서 빠져 있을 때 잰 것이고, 하필 그 빠진 제약이 n=3.0의 지배 제약이었다.
 가드는 `test_every_optimiser_gate_is_either_counted_or_explicitly_exempt`.
 
+**7 kg 상한이 제약이 아니었다 (2026-08-29 발견·수정).** 이 프로젝트의 전제인 3종 상한을
+**아무것도 강제하지 않고 있었다.** MTOW는 목적함수의 부드러운 항(`w.weight·mtow/5.0`)으로만
+들어갔고 상한이 없었다. 그래서 기본 `generate.py` 실행이 **MTOW 7.23 kg · 스팬 2040 mm**로
+나왔다 — 두 머리 요구를 동시에 벗어난 기체다. 세 곳에 넣었다: `DesignInputs.mtow_limit_kg=7.0`,
+최적화기의 등급 벌점, 그리고 **신뢰도 한계상태 `mtow_ceiling`**(`g = limit/MTOW − 1`).
+
+가장 중요한 건 세 번째다. `uq.UNCERTAIN`에서 탑재 1.8~2.2 kg·`structure_calibration`
+0.9~1.2가 MTOW를 크게 흔드는데 **상한을 넘길 확률을 아무도 안 세고 있었다.** 재보니
+**P(`mtow_ceiling`) = 0.492 — 이 설계는 7 kg을 넘길 확률이 51%다.** `kind`는 `physical`도
+`margin`도 아닌 **`regulatory`**로 새로 뒀다(7 kg은 우리가 고른 값이 아니고, 넘겨도 부품은
+안 부서진다). 그래서 `system_reliability_physical`에서는 빼고 시스템 값에는 넣는다 —
+못 날게 하는 것은 똑같기 때문이다.
+
+부수적으로 드러난 사실: `mission.evaluate`가 **`feasible`이라 부르는 7.687 kg 설계가 있다.**
+`feasible`은 물리와 미션에 대한 진술이지 합법에 대한 진술이 아니다. 그 간극이 이 한계상태가
+존재하는 이유이고, `test_every_limit_state_moves_the_way_its_physics_says`가 주장으로 잠갔다.
+
 **구조적 사실 (2026-08-28 정밀격자로 정정)**: 스팬 2.0m에서 7kg을 지키면서 비행영역이
 닫히는 설계는 **존재한다** — AR 10.0, MTOW **6.988kg**(여유 12g), 영역 여유 0.8%,
 P_sys 0.042. 앞서 "양립하지 않는다"고 적은 것은 **성긴 격자의 산물**이었다.
