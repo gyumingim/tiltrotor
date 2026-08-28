@@ -235,8 +235,12 @@ def validate_inputs(inp: "DesignInputs") -> list[str]:
     b = inp.bounds
     for name, (lo, hi) in [("스팬", b.span_m), ("가로세로비", b.aspect_ratio),
                            ("테이퍼", b.taper), ("로터반지름", b.rotor_radius_m)]:
-        if lo >= hi:
-            p.append(f"{name} 탐색범위 하한이 상한보다 크거나 같습니다.")
+        # lo == hi PINS the variable, which is a normal thing to ask for -- this
+        # project fixes span at 2.0 m. Only an inverted range is an error. Rejecting
+        # equality meant the tool could not express its own headline requirement:
+        # `Bounds(span_m=(2.0, 2.0))` raised, and a `generate.py span=2.0` run crashed.
+        if lo > hi:
+            p.append(f"{name} 탐색범위 하한이 상한보다 큽니다.")
         if lo <= 0:
             p.append(f"{name} 하한은 0보다 커야 합니다.")
     if not inp.airfoils:

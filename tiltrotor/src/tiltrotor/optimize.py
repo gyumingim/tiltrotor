@@ -55,8 +55,20 @@ class OptResult:
     history: list  # per-airfoil best (airfoil, score)
 
 
+PIN_EPS = 1e-9      # width given to a PINNED (lo == hi) bound so DE stays well-posed
+
+
 def _bounds_vector(b: Bounds) -> list[tuple[float, float]]:
-    return [b.span_m, b.aspect_ratio, b.taper, b.sweep_deg, b.twist_deg, b.rotor_radius_m]
+    """Search box for differential evolution, with pinned variables kept legal.
+
+    A caller pins a variable by giving it a zero-width range -- `Bounds(span_m=(2.0,
+    2.0))` for an airframe whose span is fixed. `differential_evolution` needs lb < ub
+    strictly, so a pin is widened by PIN_EPS: 1e-9 m of span is nine orders of magnitude
+    below anything the mission model resolves, so the variable is fixed in every sense
+    that matters while the sampler stays well-posed.
+    """
+    raw = [b.span_m, b.aspect_ratio, b.taper, b.sweep_deg, b.twist_deg, b.rotor_radius_m]
+    return [(lo, hi if hi > lo else lo + PIN_EPS) for lo, hi in raw]
 
 
 def _vector_to_dv(x, airfoil: str) -> DesignVars:
