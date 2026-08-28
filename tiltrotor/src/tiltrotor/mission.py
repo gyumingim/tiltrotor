@@ -227,28 +227,24 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
             return _prop_cache_put(key, None, {
                 "physically_infeasible": True,
                 "reason": info.get("reason", "no blade pitch hovers this thrust")})
-        if inp.variable_pitch:
-            sch = pf.cruise_rpm_schedule(dv, inp, drag_N, inp.mission.cruise_speed_ms,
-                                         rho)
-            if not sch["ok"]:
-                return _prop_cache_put(key, None, {"reason": sch["reason"]})
-            info.update({"eta": sch["eta"], "rpm_fraction": sch["rpm_fraction"],
-                         "architecture": "variable pitch"})
-            return _prop_cache_put(key, sch["eta"], info)
-        # Peak shaft torque one motor must deliver, at the rotor-speed limit the
-        # control-authority target needs. This is what sizes the MOTOR (weights.py):
-        # motor mass follows torque, not disk area.
+        # MOTOR SIZING — both architectures. This block used to sit AFTER the
+        # variable-pitch early return, so a variable-pitch design never got a sized
+        # motor at all: `rotor_group_mass_per_rotor` found no `info["motor"]` and fell
+        # back to the 0.12*(R/0.20)^2 disk-area law that its own docstring calls "2-3x
+        # light". Measured 2026-08-29 on the same planform: 279.3 g per rotor group
+        # sized against 68.1 g from the fallback, a factor of 4.1, and MTOW 7.187 kg
+        # (fixed) against 6.391 kg (variable). Four rotors x 211 g = 845 g of motor that
+        # was simply absent -- and the architecture trade, which is an OPEN USER
+        # DECISION with a stated break-even of ~96 g per pitch mechanism, was being read
+        # off that difference. An unmodelled mass is not a saving.
+        #
+        # CONTINUOUS (hover) torque is what sizes the motor: the shear stress in the
+        # sizing regressions is steady-state and thermally limited, so feeding it the
+        # control-authority PEAK over-sizes the machine. Hover torque is architecture-
+        # independent -- both trim to the same hover thrust at the same rotor speed --
+        # so the sizing call is shared.
+        omega_h = inp.rotor_tip_speed_ms / R
         try:
-            from .flight import MAX_ROTOR_SPEED_FRACTION as _ovs
-            omega_h = inp.rotor_tip_speed_ms / R
-            omega_max = _ovs * omega_h
-            info["peak_torque_Nm"] = pf.bemt_hover_nl(
-                omega_max, R, inp.rotor_blades, chord, pitch, rho,
-                n_stations=CRUISE_BEMT_STATIONS)["torque_Nm"]
-            # CONTINUOUS (hover) torque is what sizes the motor — the shear stress in
-            # the sizing regressions is a steady-state, thermally-limited quantity, and
-            # feeding it the control-authority PEAK over-sizes the machine. The peak is
-            # checked separately as a burst.
             info["hover_torque_Nm"] = pf.bemt_hover_nl(
                 omega_h, R, inp.rotor_blades, chord, pitch, rho,
                 n_stations=CRUISE_BEMT_STATIONS)["torque_Nm"]
@@ -260,7 +256,34 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
                                               _motor.DEFAULT_STATOR_ASPECT_RATIO))
             if sized.get("ok"):
                 info["motor"] = sized
-                info["burst"] = _motor.burst_margin(sized, info["peak_torque_Nm"])
+        except Exception:
+            info["hover_torque_Nm"] = None
+
+        if inp.variable_pitch:
+            sch = pf.cruise_rpm_schedule(dv, inp, drag_N, inp.mission.cruise_speed_ms,
+                                         rho)
+            if not sch["ok"]:
+                return _prop_cache_put(key, None, {"reason": sch["reason"]})
+            # No burst check here yet: a variable-pitch rotor gets control authority
+            # from COLLECTIVE, not from the rotor overspeed the fixed-pitch peak below
+            # assumes, so that peak does not describe it. Stated rather than borrowed.
+            info.update({"eta": sch["eta"], "rpm_fraction": sch["rpm_fraction"],
+                         "architecture": "variable pitch",
+                         "peak_torque_Nm": None,
+                         "burst_note": "collective-authority peak torque not modelled"})
+            return _prop_cache_put(key, sch["eta"], info)
+
+        # Peak shaft torque one FIXED-pitch motor must deliver, at the rotor-speed limit
+        # the control-authority target needs -- fixed pitch has no other control.
+        try:
+            from .flight import MAX_ROTOR_SPEED_FRACTION as _ovs
+            info["peak_torque_Nm"] = pf.bemt_hover_nl(
+                _ovs * omega_h, R, inp.rotor_blades, chord, pitch, rho,
+                n_stations=CRUISE_BEMT_STATIONS)["torque_Nm"]
+            if info.get("motor"):
+                from . import motor as _motor
+                info["burst"] = _motor.burst_margin(info["motor"],
+                                                    info["peak_torque_Nm"])
         except Exception:
             info["peak_torque_Nm"] = None
         cr = pf.fixed_pitch_cruise(inp, R, t_cruise, inp.mission.cruise_speed_ms,
