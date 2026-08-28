@@ -123,6 +123,13 @@ ROBUST_SF_BUFFER = 0.20            # require SF >= MIN_SAFETY_FACTOR + this (1.6
 # payload or the drag margin moves, and `uq.UNCERTAIN` already spreads cruise speed over
 # 18-22 m/s, which alone can open it. So robust mode asks for real slack.
 ROBUST_ENVELOPE_HEADROOM = 0.05       # V_D must clear V_A by this fraction
+# CRUISE SEPARATION headroom. The deterministic term below only penalises cruise CL once
+# it is already past the 3-D-RANS separation limit, so the optimum sits on it -- and
+# measured 2026-08-28 the constraint then fails in 37% of perturbed samples, the third
+# worst in the set after the V-n envelope and the (self-imposed) structural gate. It was
+# also missing from `reliability` entirely until the same day. Robust mode asks for real
+# distance from the separation knee, the way it does for gust and hover thrust.
+ROBUST_CL_HEADROOM = 0.06             # cruise CL kept this far below the separation cap
 ROBUST_HOVER_THRUST_HEADROOM = 0.15   # static thrust available beyond hover need
 ROBUST_CRUISE_RPM_HEADROOM = 0.15     # cruise rpm kept this far below its own limit
 # CONTINUOUS turbulence (Dryden) is deliberately NOT a design constraint here, and the
@@ -289,6 +296,10 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
         _slack = _cl["V_D"] / _cl["V_A"] - 1.0 if _cl["V_A"] > 0 else -1.0
         if _slack < ROBUST_ENVELOPE_HEADROOM:
             pen += 6.0 * (ROBUST_ENVELOPE_HEADROOM - _slack)
+        # and real distance from the cruise separation knee, not just the near side of it
+        _cl_room = (CRUISE_CL_SEPARATION_LIMIT - res.cruise_CL) / CRUISE_CL_SEPARATION_LIMIT
+        if _cl_room < ROBUST_CL_HEADROOM:
+            pen += 4.0 * (ROBUST_CL_HEADROOM - _cl_room)
     return pen
 
 
