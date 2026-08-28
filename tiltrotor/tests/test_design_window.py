@@ -614,3 +614,50 @@ def test_inertia_says_which_of_its_numbers_are_floors():
         "no inertia is floor-bound any more; the lumped mass sums must have gained the "
         "fuselage/booms/payload terms they were missing -- update this test and the "
         "STATUS entry rather than deleting the guard")
+
+
+def test_roll_inertia_counts_the_tail_and_the_booms():
+    """Two real masses were missing from the roll/yaw sums, one of them on purpose.
+
+    `Ixx` was written as `m_wing*b^2/12 + m_rotor*y^2 + m_tail*(0.3b)^2 * 0.0` -- the
+    tail term computed and then multiplied by ZERO, with no comment and no reason. A
+    tail has span and does contribute. The booms were absent outright: two tubes running
+    fore-aft at +-y_rotor, 0.26 kg of them, which for roll are point masses at that
+    offset.
+
+    Measured on the 2026-08-28 design, putting both back moves the COMPUTED Ixx from
+    0.363 to 0.453 and Izz from 0.458 to 0.546 -- closing about two thirds of the gap to
+    the floors that were swallowing them, and bringing Izz to within 1% of its floor.
+
+    The test drives the inputs rather than pinning numbers: a bigger tail and longer
+    booms must both raise the computed roll inertia. If either stops mattering, a term
+    has gone missing again.
+    """
+    import dataclasses as dc
+    from tiltrotor import flightdynamics as fdm, layout
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.mission import evaluate
+
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
+    dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                    twist_deg=-3.0, rotor_radius_m=0.15, airfoil="naca4412")
+    res = evaluate(dv, inp)
+    assert res.feasible
+    lay = layout.compute_layout(dv, inp, res)
+    base = fdm.inertia_tensor(dv, inp, res, lay)
+
+    # a tail with no area cannot contribute; the computed roll inertia must drop
+    class _NoTail:
+        S_h_m2 = 0.0
+        S_v_m2 = 0.0
+    lay_no_tail = dc.replace(lay, tail=_NoTail())
+    no_tail = fdm.inertia_tensor(dv, inp, res, lay_no_tail)
+    assert no_tail["Ixx_computed"] < base["Ixx_computed"] - 1e-6, (
+        "the tail term is not reaching Ixx -- it was multiplied by 0.0 once before")
+    assert no_tail["Izz_computed"] < base["Izz_computed"] - 1e-6
+
+    # longer booms are more mass at the same lateral offset
+    lay_long = dc.replace(lay, boom_len_mm=lay.boom_len_mm * 2.0)
+    longer = fdm.inertia_tensor(dv, inp, res, lay_long)
+    assert longer["Ixx_computed"] > base["Ixx_computed"] + 1e-6, (
+        "boom mass is not reaching Ixx; the booms were absent from every sum before")

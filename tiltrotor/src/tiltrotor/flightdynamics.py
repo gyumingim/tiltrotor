@@ -55,12 +55,30 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
     rotor_x = [x / MM - x_cg for x, _ in lay.rotors_xy_mm]
 
     # Ixx (roll): spanwise spread dominates -> wing as a rod (m b^2/12) + rotors at +-y
-    Ixx = m_wing * b ** 2 / 12 + m_rotor * y_rotor ** 2 + m_tail * (0.3 * b) ** 2 * 0.0
+    # Booms: two carbon/printed tubes running fore-aft at +-y_rotor, so for roll they
+    # are point masses at that offset. They were simply absent from every sum below.
+    m_boom = weights.printed_boom_mass_kg(lay.boom_len_mm / MM, 2, mat)
+    # Fuselage about its own long axis, as a box of the layout's pod section. Small,
+    # but it is the only thing the centreline masses (battery, payload, avionics)
+    # legitimately contribute to roll, so leaving it out was not conservative, just
+    # incomplete.
+    fus_w, fus_h = lay.fus_width_mm / MM, lay.fus_height_mm / MM
+    I_fus_roll = m_fus * (fus_w ** 2 + fus_h ** 2) / 12.0
+
+    # Ixx (roll): spanwise spread dominates -> wing as a rod (m b^2/12) + rotors and
+    # booms at +-y + the tail's own span + the fuselage about its axis.
+    # The tail term used to be written and then multiplied by 0.0, with no comment and
+    # no reason: a tail has span and does contribute, and that one term is over half of
+    # what was missing (0.060 of 0.089 on the 2026-08-28 design).
+    Ixx = (m_wing * b ** 2 / 12 + (m_rotor + m_boom) * y_rotor ** 2
+           + m_tail * (0.3 * b) ** 2
+           + I_fus_roll)
     # Iyy (pitch): fore/aft spread -> tail arm, rotors fore/aft, battery offset
     Iyy = (m_tail * x_tail ** 2 + (m_rotor / len(rotor_x)) * sum(x ** 2 for x in rotor_x)
            + m_batt * x_batt ** 2 + m_wing * x_wing ** 2)
     # Izz (yaw): fore/aft AND lateral spread (roughly Ixx + Iyy for a flat vehicle)
-    Izz = Iyy + m_rotor * y_rotor ** 2 + m_wing * b ** 2 / 12
+    Izz = (Iyy + (m_rotor + m_boom) * y_rotor ** 2 + m_wing * b ** 2 / 12
+           + m_tail * (0.3 * b) ** 2)
     # Floors so a light lumped estimate never gives absurdly small inertia. They are
     # PICKED, and on this aircraft two of the three are what the answer actually is:
     # measured 2026-08-28, Ixx computes to 0.363 against a floor of 0.503 and Izz to

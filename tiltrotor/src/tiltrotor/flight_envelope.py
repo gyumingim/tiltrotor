@@ -64,6 +64,17 @@ _N_MAX_FALLBACK = 3.5
 _N_MIN_FALLBACK = -1.5
 
 
+# CLmax is a pure function of the planform and the cruise condition -- it does not
+# depend on the mission Result at all -- but getting it costs a full AeroBuildup polar.
+# That was fine while `flight_envelope` was a report run once per design. It is not fine
+# now that `optimize._constraint_penalty` calls `corner_speed_closure` on EVERY
+# candidate: measured, the uncached call is 20.5 ms against a 36 ms total constraint
+# evaluation, so it more than doubled the optimiser's inner loop. Same discipline as
+# `prop_forward._BLADE_CACHE`: key on the inputs, answer is bit-identical.
+_CLMAX_CACHE: dict = {}
+_CLMAX_CACHE_MAX = 4096
+
+
 def _clmax(dv, inp) -> tuple[float, float]:
     """Wing CLmax and reference area from the SAME AeroBuildup polar the rest of
     the tool uses for the stall speed (see ``ardupilot._stall_speed``)."""
@@ -71,10 +82,23 @@ def _clmax(dv, inp) -> tuple[float, float]:
     from .geometry import build_airplane
     from .mission import _cruise_extra_CDA
 
+    key = (round(dv.span_m, 6), round(dv.aspect_ratio, 6), round(dv.taper, 6),
+           round(dv.sweep_deg, 6), round(dv.twist_deg, 6), dv.airfoil,
+           round(dv.rotor_radius_m, 6), int(getattr(inp, "n_wings", 1)),
+           round(inp.mission.cruise_speed_ms, 6), round(inp.mission.altitude_m, 3),
+           bool(getattr(inp, "model_component_drag", True)),
+           bool(getattr(inp, "hub_faired", True)))
+    hit = _CLMAX_CACHE.get(key)
+    if hit is not None:
+        return hit
+
     ap = build_airplane(dv, n_wings=inp.n_wings)
     polar = aero.cruise_polar(ap, inp.mission.cruise_speed_ms, inp.mission.altitude_m,
                               _cruise_extra_CDA(dv, inp))
-    return float(np.max(polar["CL"])), float(polar["s_ref"])
+    out = (float(np.max(polar["CL"])), float(polar["s_ref"]))
+    if len(_CLMAX_CACHE) < _CLMAX_CACHE_MAX:
+        _CLMAX_CACHE[key] = out
+    return out
 
 
 def _structural_limits(dv, inp, res) -> tuple[float, float]:
