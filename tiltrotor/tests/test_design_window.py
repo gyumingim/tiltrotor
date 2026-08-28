@@ -407,3 +407,55 @@ def test_the_blade_is_one_part_not_two():
     assert bs.blade_dynamics(dv, dc.replace(inp, blade_material="printed_pla",
                                             blade_surface_finish="pla_0.1mm"),
                              res)["material_consistent"]["ok"]
+
+
+def test_the_tool_says_when_the_blade_leaves_its_validation_band():
+    """Blade aspect ratio does not depend on rotor radius — it cancels:
+
+        c_mean = sigma*pi*R/Nb,  blade length = (1-root)*R
+        =>  AR = (1-root)*Nb/(sigma*pi)
+
+    so AR is fixed by solidity and blade count alone. The section model and hover BEMT
+    are anchored on six UIUC propellers whose blade AR runs 4.86-5.00, and the default
+    (2 blades, sigma 0.10) sits at 5.41 — just outside, close enough to trust.
+
+    Two design moves walk straight out of that band, and both came up on 2026-08-28:
+    the solidity 0.22 a PRINTED PLA blade needs to survive its own root stress gives
+    AR 2.46 (half the validated value), and 3 blades gives 8.12. Numbers out there are
+    extrapolation. Before this guard the tool computed them silently, which is how the
+    printed-blade route briefly looked like a tie on MTOW and cruise power.
+    """
+    import dataclasses as dc
+    from tiltrotor import prop_forward as pf
+    from tiltrotor.config import DesignInputs
+
+    inp = DesignInputs()
+    lo, hi = pf.BLADE_AR_VALIDATED
+
+    # radius really does cancel
+    ar = pf.blade_aspect_ratio(inp)
+    assert abs(ar - (1.0 - pf.ROOT_CUTOUT) * inp.rotor_blades
+               / (inp.rotor_solidity * math.pi)) < 1e-9
+
+    base = pf.blade_ar_standing(inp)
+    assert base["standing"] in ("validated", "near"), (
+        f"the DEFAULT blade must not be an extrapolation: AR {base['blade_aspect_ratio']:.2f} "
+        f"against a validated band of {lo:.2f}-{hi:.2f}")
+
+    fat = pf.blade_ar_standing(dc.replace(inp, rotor_solidity=0.22))
+    assert fat["standing"] == "extrapolated" and fat["note"], (
+        "the printable-solidity blade is half the validated aspect ratio and the tool "
+        "must say so rather than quietly reporting its numbers")
+    assert fat["blade_aspect_ratio"] < base["blade_aspect_ratio"]
+
+    three = pf.blade_ar_standing(dc.replace(inp, rotor_blades=3))
+    assert three["standing"] == "extrapolated"      # 8.12, off the other end
+
+    # and the standing must travel with the blade the mission actually designs
+    from tiltrotor.config import DesignVars, TiltConfig
+    from tiltrotor.mission import evaluate
+    dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                    twist_deg=-3.0, rotor_radius_m=0.15, airfoil="naca4412")
+    res = evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2))
+    assert res.feasible
+    assert (res.prop_info or {}).get("blade_ar_standing") in ("validated", "near")

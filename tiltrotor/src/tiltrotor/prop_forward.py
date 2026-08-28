@@ -532,6 +532,59 @@ def max_static_thrust(omega, R, n_blades, chord_over_R, pitch_rad, rho,
             "saturating": best_deg < max_collective_deg - 1e-9}
 
 
+# --- Blade aspect ratio: where this model was validated, and where it is extrapolating
+# The section model and this BEMT are anchored on six UIUC propellers. Those are 10-12 in
+# two-bladed props whose BLADE aspect ratio -- blade length over mean chord -- runs
+# 4.86-5.00. That is a narrow band, and blade AR does not depend on rotor radius at all:
+#
+#     c_mean = sigma*pi*R/Nb,  blade length = (1-ROOT_CUTOUT)*R
+#     =>  AR = (1 - ROOT_CUTOUT) * Nb / (sigma * pi)          -- R cancels
+#
+# So AR is fixed by solidity and blade count alone. The default (2 blades, sigma 0.10)
+# gives 5.41: just above the validation band, which is why the blade model can be
+# trusted. Moving either input walks straight out of it -- 3 blades at sigma 0.10 gives
+# 8.12, and the solidity 0.22 that a PRINTED PLA blade would need to survive its own
+# root stress gives 2.46, half the validated value. A low-AR blade loses more to tip and
+# root than the Prandtl factor here models and its 2-D section data over-predicts lift,
+# so numbers out there are optimistic extrapolation, not prediction.
+#
+# This is reported rather than clamped: the tool's job is to say when it is outside its
+# evidence, not to refuse to compute.
+BLADE_AR_VALIDATED = (4.86, 5.00)     # the six UIUC anchor propellers
+BLADE_AR_TOLERANCE = 0.30             # how far outside the band still counts as "near"
+
+
+def blade_aspect_ratio(inp, root: float = ROOT_CUTOUT) -> float:
+    """Blade length / mean chord. Independent of rotor radius (it cancels)."""
+    sigma = float(getattr(inp, "rotor_solidity", 0.10))
+    nb = int(getattr(inp, "rotor_blades", 2))
+    return (1.0 - root) * nb / (sigma * math.pi) if sigma > 0 else float("inf")
+
+
+def blade_ar_standing(inp, root: float = ROOT_CUTOUT) -> dict:
+    """Is this blade inside the aspect-ratio band the model was validated on?"""
+    ar = blade_aspect_ratio(inp, root)
+    lo, hi = BLADE_AR_VALIDATED
+    span = hi - lo
+    inside = lo <= ar <= hi
+    near = (lo - BLADE_AR_TOLERANCE * max(span, lo)) <= ar <= (hi + BLADE_AR_TOLERANCE * max(span, hi))
+    if inside:
+        standing, note = "validated", ""
+    elif near:
+        standing, note = "near", (
+            f"blade AR {ar:.2f} is outside the validated {lo:.2f}-{hi:.2f} band but "
+            "close to it; treat differences of a few percent as model form")
+    else:
+        standing, note = "extrapolated", (
+            f"blade AR {ar:.2f} is {ar / hi:.2f}x the top of the validated "
+            f"{lo:.2f}-{hi:.2f} band" if ar > hi else
+            f"blade AR {ar:.2f} is {ar / lo:.2f}x the bottom of the validated "
+            f"{lo:.2f}-{hi:.2f} band -- a blade this stubby loses more to tip and root "
+            "than this model's Prandtl factor captures, so its numbers are optimistic")
+    return {"blade_aspect_ratio": ar, "validated_band": BLADE_AR_VALIDATED,
+            "standing": standing, "inside_validated_band": inside, "note": note}
+
+
 def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
                            washout_deg: float = 20.0, chord_shape: str = "ellipse",
                            rho: float = 1.225, taper: float = 0.6,
@@ -621,7 +674,10 @@ def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
             hi = mid
     tip_deg = 0.5 * (lo + hi)
     pitch = shaped_pitch(tip_deg)
+    _ar = blade_ar_standing(inp)
     info = {"tip_pitch_deg": tip_deg, "root_pitch_deg": tip_deg + washout_deg,
+            "blade_aspect_ratio": _ar["blade_aspect_ratio"],
+            "blade_ar_standing": _ar["standing"], "blade_ar_note": _ar["note"],
             "hover_FM": out["FM"], "hover_power_W": out["power_W"],
             "hover_thrust_N": out["thrust_N"],
             "pitch_solved": True,
