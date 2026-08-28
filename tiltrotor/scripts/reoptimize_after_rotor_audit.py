@@ -17,6 +17,31 @@ disk loading (good) but also lowers cruise thrust coefficient (bad), and the sec
 half simply did not exist before. An optimum found without it is not a stale number,
 it is an answer to a different question.
 
+RESULT (2026-08-28), including a prediction of mine that was wrong
+------------------------------------------------------------------
+This file used to close by saying "read the rotor radius first: if the corrected
+optimum moved to a SMALLER rotor, that is the cruise thrust-coefficient trade
+appearing." It moved BIGGER — 0.161 m to 0.170-0.172 m. The cruise-CT trade is real,
+but the motor-mass correction made the aircraft heavier, disk loading rose with it,
+and the flyable window's FLOOR (blade stall in hover) bites before its ceiling
+(windmilling in cruise). What constrains this rotor is hover stall, not cruise
+efficiency.
+
+Aspect ratio went the other way too, 12.4 -> 10.4-11.2. Hand-sweeping mission.evaluate
+alone had suggested ever-higher AR because that sweep carries no structural, flutter or
+gust penalties; with the full constraint set high AR does not win.
+
+    case                    R       AR     MTOW    L/D    eta    FM
+    OLD physics (control)   0.161   12.42  5.45    14.91  -      -
+    corrected ALL4          0.172   10.36  7.20    12.97  0.539  0.593
+    corrected FRONT2        0.170   11.24  6.66    11.13  0.626  0.612
+    FRONT2, bare hubs       0.170   10.75  6.95     9.71  0.666  0.592
+
+MTOW is 22% (FRONT2) to 32% (ALL4) above the old-physics optimum. That gap is what the
+audit was worth: the 5.45 kg aircraft did not exist. And ALL4 now exceeds the 7 kg
+Korean class-3 ceiling while FRONT2 does not, so stopping the rear rotors is no longer
+a preference — it is what keeps the design inside its weight class.
+
 The wing span is pinned at the user's 2.0 m. Everything else is searched.
 
 Run: .venv/Scripts/python.exe scripts/reoptimize_after_rotor_audit.py [budget]
@@ -101,9 +126,13 @@ def main() -> int:
         print(f"  aspect ratio {base['aspect_ratio']:.2f} -> {r['aspect_ratio']:.2f}")
         print(f"  MTOW         {base['mtow_kg']:.2f} -> {r['mtow_kg']:.2f} kg"
               f"  ({(r['mtow_kg'] / base['mtow_kg'] - 1) * 100:+.1f}%)")
-    print("\nRead the rotor radius first: if the corrected optimum moved to a SMALLER")
-    print("rotor, that is the cruise thrust-coefficient trade appearing for the first")
-    print("time, and it is the concrete answer to what the audit changed about the design.")
+    print()
+    print("Read the rotor radius first. When this was written it predicted a SMALLER")
+    print("rotor (the cruise thrust-coefficient trade finally being visible). Measured,")
+    print("it went BIGGER: the motor-mass correction made the aircraft heavier, disk")
+    print("loading rose with it, and the flyable window's FLOOR - blade stall in hover -")
+    print("bites before its ceiling. What constrains this rotor is hover stall, not")
+    print("cruise efficiency.")
     return 0
 
 

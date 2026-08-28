@@ -30,13 +30,20 @@ from tiltrotor.layout import compute_layout
 _ARGS = [a.lower() for a in sys.argv[1:]]
 BUDGET = next((a for a in _ARGS if a in ("fast", "normal", "thorough")), "fast")
 ROBUST = "robust" in _ARGS          # `python generate.py thorough robust` -> RBDO-lite design
+# `python generate.py normal front2` stops the rear rotors in cruise. Not a preference:
+# with the corrected rotor physics the ALL4 optimum comes out at 7.20 kg, over the 7 kg
+# Korean class-3 ceiling, while FRONT2 lands at 6.66 kg. It carries a build requirement
+# (folding props, or an ESC that parks the stopped blades streamwise) because a
+# fixed-pitch prop cannot feather -- see STATUS.md.
+FRONT2 = "front2" in _ARGS
 OUT = Path(__file__).resolve().parent / "outputs"
 OUT.mkdir(exist_ok=True)
 DATE = datetime.date.today().isoformat()
 
 
 def main():
-    inp = DesignInputs()
+    from tiltrotor.config import TiltConfig
+    inp = DesignInputs(tilt=TiltConfig.FRONT2) if FRONT2 else DesignInputs()
     print(f"[1/6] optimizing ({BUDGET}{', robust' if ROBUST else ''}) ...", flush=True)
     try:
         best = optimize(inp, budget=BUDGET, robust=ROBUST) if ROBUST else optimize(inp, budget=BUDGET)
