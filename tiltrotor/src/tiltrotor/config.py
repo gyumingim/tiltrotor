@@ -127,9 +127,29 @@ class DesignInputs:
     #   rotor_tip_speed_ms. 65 was 25 until 2026-08-28; 25 gave only 10.3 deg of twist
     #   between 0.30R and the tip, LESS than every one of the six measured propellers
     #   (21.1-32.8 deg) and far less than a real proprotor (XV-15/V-22 ~35-40 deg total).
-    #   65 puts 26.8 deg there, mid-band, and is where mission energy minimises with a
-    #   genuine interior optimum (it turns back up past 80) rather than at a sweep edge.
+    #   65 puts 26.8 deg there, mid-band. It was ALSO the mission-energy minimum when it
+    #   was chosen -- but that was before the same day's solidity fix widened the blade
+    #   ~24%, which moved the minimum to 58 deg. Re-measured 2026-08-28 at three rotor
+    #   radii, battery mass (= mission energy at fixed mission) is FLAT from 55 to 65 deg
+    #   (1.251-1.257 kg at R=0.15, a 0.5% spread, below this model's own validated
+    #   accuracy), so 65 stays: the honest statement is insensitivity, not an optimum.
+    #   Hover thrust margin is NOT what washout buys -- that is set by rotor RADIUS and
+    #   barely moves with twist (0.17 at R=0.15 across 25-80 deg). See STATUS.md.
     blade_chord_shape: str = "ellipse"    # "ellipse" | "betz" | "linear"
+    # BLADE MATERIAL — one input, because it was two incompatible assumptions.
+    # `blade_structure` has always sized the blade as a carbon-skin/foam-core COMPOSITE
+    # (allowable 200 MPa, E 20 GPa) while `blade_surface_finish` below charged it FDM
+    # PRINT roughness. Measured 2026-08-28 on the R=0.15 design, the blade root runs
+    # 61.3 MPa: safe as a composite (margin of safety 1.17), but 2.8x over a printed PLA
+    # blade's 22 MPa (40 MPa yield x 0.55 FDM knockdown) BEFORE the 1.5 safety factor,
+    # and the finding held across the whole assumption band (section fill 0.40-0.68,
+    # blade mass fraction 0.15-0.30) at 2.8-5.2x over. So at this solidity the blade
+    # cannot be printed, and "composite" is the only assumption the numbers support.
+    # `blade_material_consistent()` checks this against the surface finish; the finish
+    # is deliberately NOT auto-changed, because which blade to build (printed at higher
+    # solidity / moulded composite / catalogue propeller) is an open design decision
+    # with different validation standing -- see STATUS.md.
+    blade_material: str = "composite"     # "composite" | "printed_pla"
     # Blade SURFACE FINISH. The section model is anchored on injection-moulded UIUC
     # propellers; FDM-printed blades are hydraulically rough at the blade's own Reynolds
     # number (k_s ~ 5 Ra runs 1.4-3.3x the admissible 26 um). This is not cosmetic:

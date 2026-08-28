@@ -359,3 +359,51 @@ def test_thrust_ceiling_is_the_curve_maximum_not_an_asserted_collective():
         "no longer does, the stall model or the chord normalisation has changed")
     assert got["betz"][1] < got["linear"][1], (
         "and peaking earliest must cost it thrust margin against the linear blade")
+
+
+def test_the_blade_is_one_part_not_two():
+    """The blade was described by two models that could not see each other:
+    `blade_structure` sized it as a carbon-skin/foam-core COMPOSITE (allowable 200 MPa)
+    while `blade_surface_finish` charged it FDM PRINT roughness (Ra 9.1 um).
+
+    Measured on the design, the blade root runs 61.3 MPa. Against 200 MPa that is a
+    margin of safety of 1.17; against a printed PLA blade's 22 MPa (40 MPa yield x 0.55
+    FDM interlayer knockdown) it is 2.8x over BEFORE the 1.5 safety factor — and that
+    held across the whole assumption band (section fill 0.40-0.68, blade mass fraction
+    0.15-0.30) at 2.8-5.2x. Both descriptions cannot be true.
+
+    `blade_material` is now the single input. This test locks three things:
+      1. it actually drives the allowable (so a printed blade is judged as one),
+      2. the mismatch with the surface finish is REPORTED, and
+      3. it is not repaired silently — which blade to build is an open decision.
+    """
+    import dataclasses as dc
+    from tiltrotor import blade_structure as bs
+    from tiltrotor.config import DesignInputs, DesignVars
+    from tiltrotor.mission import evaluate
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
+                    twist_deg=-2.0, rotor_radius_m=0.16, airfoil="naca4412")
+    inp = DesignInputs()
+    res = evaluate(dv, inp)
+    assert res.feasible
+
+    comp = bs.blade_dynamics(dv, inp, res)
+    assert comp["blade_allowable_MPa"] == 200.0          # composite, as always
+    assert comp["margin_of_safety"] > 0.0
+
+    pla = bs.blade_dynamics(dv, dc.replace(inp, blade_material="printed_pla"), res)
+    assert abs(pla["blade_allowable_MPa"] - 40.0 * 0.55) < 1e-9
+    assert pla["margin_of_safety"] < 0.0, (
+        "a printed PLA blade must FAIL at this root stress; if it passes, either the "
+        "allowable or the stress model has moved and the material finding is stale")
+
+    # the conflict must be visible, and must not be silently repaired
+    assert not comp["material_consistent"]["ok"]
+    assert comp["material_consistent"]["reason"]
+    assert inp.blade_surface_finish == "pla_0.1mm", (
+        "the surface finish must not have been auto-changed: which blade to build is "
+        "a design decision, not something the tool picks on its own")
+    assert bs.blade_dynamics(dv, dc.replace(inp, blade_material="printed_pla",
+                                            blade_surface_finish="pla_0.1mm"),
+                             res)["material_consistent"]["ok"]

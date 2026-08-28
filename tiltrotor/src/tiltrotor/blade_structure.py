@@ -96,6 +96,51 @@ POISSON = 0.3           # -> shear modulus G = E / (2*(1+nu))
 BLADE_TC_RATIO = 0.12   # blade section thickness / chord (proprotor airfoil)
 SECTION_FILL = 0.5      # structural material fraction of the chord x thickness box
 BLADE_ALLOWABLE_MPA = 200.0  # working allowable of the smeared blade material [MPa]
+
+# The blade was TWO parts in one tool: sized here as a composite, charged FDM print
+# roughness in prop_forward. One material now drives allowable, modulus and the surface
+# finish it implies, so the two cannot disagree unnoticed. Defaults keep the composite
+# numbers this module has always used, so nothing moves until the material is changed.
+BLADE_MATERIALS = {
+    "composite": {"allowable_MPa": 200.0, "E_Pa": 20.0e9,
+                  "density_kg_m3": 1500.0, "surface_finish": "smoothed"},
+    # 40 MPa printed PLA yield x 0.55 FDM interlayer knockdown (structures.py)
+    "printed_pla": {"allowable_MPa": 40.0 * 0.55, "E_Pa": 3.5e9,
+                    "density_kg_m3": 1240.0, "surface_finish": "pla_0.1mm"},
+}
+
+
+def blade_material_props(inp) -> dict:
+    """Allowable / modulus / density / implied surface finish for the blade material."""
+    name = getattr(inp, "blade_material", "composite")
+    return BLADE_MATERIALS.get(name, BLADE_MATERIALS["composite"])
+
+
+def blade_material_consistent(inp) -> dict:
+    """Do the STRUCTURAL material and the AERODYNAMIC surface finish describe the same
+    blade? They did not: the structure was a composite and the surface was a 3-D print.
+
+    This reports rather than repairs. Which blade to build is an open decision (printed
+    at higher solidity, moulded composite, or a catalogue propeller) and they do not
+    have the same validation standing, so the tool must not pick one silently.
+    """
+    name = getattr(inp, "blade_material", "composite")
+    props = blade_material_props(inp)
+    finish = getattr(inp, "blade_surface_finish", "pla_0.1mm")
+    implied = props["surface_finish"]
+    printed_finishes = {"pla_0.1mm", "pla_0.2mm", "petg_0.1mm"}
+    finish_is_printed = finish in printed_finishes
+    material_is_printed = name == "printed_pla"
+    ok = finish_is_printed == material_is_printed
+    return {
+        "ok": ok, "blade_material": name, "surface_finish": finish,
+        "implied_surface_finish": implied,
+        "allowable_MPa": props["allowable_MPa"],
+        "reason": "" if ok else (
+            f"blade_material={name!r} (allowable {props['allowable_MPa']:.1f} MPa, "
+            f"implies {implied!r}) but blade_surface_finish={finish!r}: the structural "
+            "model and the aerodynamic model are describing different blades"),
+    }
 SOUTHWELL_K = 1.1       # fundamental-flap Southwell coefficient (~1.0-1.15)
 SOUTHWELL_K_LAG = 0.2   # PICKED: weak in-plane (edgewise) Southwell centrifugal-stiffening
 #                         coefficient. Edgewise stiffening is genuinely small (chordwise EI
@@ -188,7 +233,7 @@ def blade_dynamics(dv, inp, res) -> dict:
 
     # combined root stress (CF tension + bending add on the tension fibre)
     sigma_comb = sigma_cf + sigma_bend
-    allow_Pa = BLADE_ALLOWABLE_MPA * 1e6
+    allow_Pa = blade_material_props(inp)["allowable_MPa"] * 1e6
     margin_of_safety = allow_Pa / (SF_ULT * sigma_comb) - 1.0 if sigma_comb > 0 else float("inf")
     blade_safe = bool(sigma_comb > 0 and (allow_Pa / (SF_ULT * sigma_comb)) >= 1.0)
 
@@ -231,7 +276,9 @@ def blade_dynamics(dv, inp, res) -> dict:
         "flap_bending_moment_Nm": M_flap,
         "flap_bending_stress_MPa": sigma_bend / 1e6,
         "combined_root_stress_MPa": sigma_comb / 1e6,
-        "blade_allowable_MPa": BLADE_ALLOWABLE_MPA,
+        "blade_allowable_MPa": blade_material_props(inp)["allowable_MPa"],
+        "blade_material": getattr(inp, "blade_material", "composite"),
+        "material_consistent": blade_material_consistent(inp),
         "safety_factor_ult": SF_ULT,
         "margin_of_safety": margin_of_safety,
         "blade_safe": blade_safe,

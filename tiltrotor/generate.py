@@ -32,7 +32,8 @@ BUDGET = next((a for a in _ARGS if a in ("fast", "normal", "thorough")), "fast")
 ROBUST = "robust" in _ARGS          # `python generate.py thorough robust` -> RBDO-lite design
 # `python generate.py normal front2` stops the rear rotors in cruise. Not a preference:
 # with the corrected rotor physics the ALL4 optimum comes out at 7.20 kg, over the 7 kg
-# Korean class-3 ceiling, while FRONT2 lands at 6.66 kg. It carries a build requirement
+# Korean class-3 ceiling, while FRONT2 lands well under it (6.28 kg on the AR-13 sweep
+# after the 2026-08-28 blade audit; it read 6.66 kg before). It carries a build requirement
 # (folding props, or an ESC that parks the stopped blades streamwise) because a
 # fixed-pitch prop cannot feather -- see STATUS.md.
 FRONT2 = "front2" in _ARGS
