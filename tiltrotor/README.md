@@ -136,7 +136,7 @@ tests/test_smoke.py  코어 회귀 테스트 + 분야별 test_*.py 24종
 | **구조** | `fem3d.py`·`fem_shell.py`·`composite.py` | CalculiX 3D FEM(솔리드+얇은벽 쉘, 쉘=1.83배 유연)·좌굴·복합재 ply(CLT+Tsai-Wu) |
 | **공탄성** | `flutter_modal.py`·`whirl_assessment.py`·`whirl_delta3.py` | 모달 p-k 플러터·테일러링·**프롭로터 훨플러터**(블레이드 실ν+δ₃, 틸트로터 정의 불안정성) |
 | **비행역학·제어** | `jsbsim_fdm.py`·`handling_qualities.py`·`control_schedule.py` | 6-DOF(JSBSim)·돌풍+FCS·조종성(MIL-STD-1797)·게인스케줄 SAS(전엔벨로프 Level 1) |
-| **MDO** | `oas_mdo.py`·`optimize.py robust` | 연성 공력-구조(OpenAeroStruct)·RBDO 강건최적(신뢰성 21→99.6%) |
+| **MDO** | `oas_mdo.py`·`optimize.py robust` | 연성 공력-구조(OpenAeroStruct)·RBDO 강건최적. **신뢰성 수치는 2026-08-29에 정정됐다** — 여기 적혀 있던 '21→99.6%'는 제약 집합이 자라기 전(V-n 영역·순항 CL 분리·7 kg 규제 상한이 모두 빠져 있던 때)의 값이다. 현재 실측은 결정론 설계 P_sys 0.021~0.055, 강건 설계 0.27~0.64이고 **지배 제약은 V-n 영역**이다. 최신 숫자와 그 표본오차는 `STATUS.md`와 `docs/VV_CREDIBILITY.md` |
 | **추진·블레이드** | `bemt.py`·`blade_structure.py`·`cfd/openfoam/rotor` | BEMT·블레이드 동역학(flap/lag/torsion·CF장력)·로터 다운로드 CFD |
 | **V&V/UQ** | `uq.py`·`reliability.py`·`dossier.py` | Sobol UQ·신뢰성 β·NASA-STD-7009B 신뢰성척도·9페이지 설계 dossier |
 | **작동·안전·시스템** | `conversion_corridor.py`·`survivability.py`·`thermal.py`·`acoustics.py`·`flight_envelope.py` | 전환 코리도·파워손실 생존성·열해석·음향/피탐·V-n 엔벨로프·페이로드-항속 |
