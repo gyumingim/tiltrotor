@@ -14,7 +14,7 @@ the rotor wake presses on the wing in a tiltrotor.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import aero, propulsion, weights
 from .config import DesignInputs, DesignVars, TiltConfig
@@ -24,6 +24,11 @@ G = 9.81
 STOPPED_BLADE_CD = 0.15              # feathered/folded blade drag coeff (drag = Cd*sigma*A_disk)
 TAIL_CF = 0.010                      # skin-friction coeff for tail wetted-area drag
 MIN_CLIMB_HEIGHT_M = 50.0            # climb at least to a safe altitude
+CRUISE_BEMT_STATIONS = 24            # blade stations for the cruise BEMT on the sizing
+#                                      path. 24 vs 40 moves eta by 0.0005 -- two orders
+#                                      below the model's validated 0.052 MAE -- and the
+#                                      optimizer calls this thousands of times.
+ETA_OUTER_TOL = 0.003                # cruise-efficiency outer-loop convergence
 
 
 @dataclass
@@ -38,6 +43,8 @@ class Result:
     static_margin: float = 0.0   # 0 = no tail (neutral, FC-stabilized)
     transition_power_W: float = 0.0
     climb_power_W: float = 0.0
+    cruise_prop_eta: float = 0.0     # 0 = the flat ETA_PROP_CRUISE was used
+    prop_info: dict = field(default_factory=dict)
     reason: str = ""
 
 
@@ -91,12 +98,124 @@ def _slung_payload_CDA(inp: DesignInputs) -> float:
     return SLUNG_PAYLOAD_CD * frontal_area
 
 
+def _component_CDA(dv: DesignVars, inp: DesignInputs) -> float:
+    """Booms, nacelles, hubs and junction interference — see parasite_drag.py.
+
+    The booms were already being charged for MASS from the same rotor spacing; only
+    their drag was missing. Nacelles, hubs and junction interference were absent
+    outright."""
+    if not getattr(inp, "model_component_drag", False):
+        return 0.0
+    try:
+        from . import parasite_drag
+        from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
+                             fuselage_dims_m)
+        v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
+        _, fus_w, _ = fuselage_dims_m((v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN)
+        comp = parasite_drag.buildup(dv, inp, inp.mission.cruise_speed_ms, fus_w,
+                                     hub_faired=getattr(inp, "hub_faired", True))
+        return comp["total_CDA"]
+    except Exception:
+        return 0.0
+
+
 def _cruise_extra_CDA(dv: DesignVars, inp: DesignInputs) -> float:
     # stopped-rotor drag from blade-area theory: CDA = Cd * solidity * disk area
     n_stopped = _n_stopped_rotors(inp)
     disk = math.pi * dv.rotor_radius_m ** 2
     stopped = n_stopped * STOPPED_BLADE_CD * inp.rotor_solidity * disk
-    return _fuselage_form_drag_CDA(inp) + stopped + _slung_payload_CDA(inp)
+    return (_fuselage_form_drag_CDA(inp) + stopped + _slung_payload_CDA(inp)
+            + _component_CDA(dv, inp))
+
+
+
+def _cruise_interference_factor(dv, inp, weight_N: float, rho: float, V_ms: float) -> float:
+    """Fleet thrust factor from fore/aft rotor-pair interference IN CRUISE.
+
+    Only applies when the trailing rotors are actually turning. With the rear pair
+    stopped (FRONT2) nothing sits in a powered rotor's wake, so the 24% cruise loss
+    that rotor_interference measures simply does not occur — which is one of the two
+    reasons that architecture wins, the other being disk loading (see
+    `_cruise_prop_efficiency`).
+    """
+    if _n_stopped_rotors(inp) > 0:
+        return 1.0
+    try:
+        from . import rotor_interference as _ri
+        from .layout import CLEARANCE_MM as _CLR
+        R = dv.rotor_radius_m
+        dx = 2.0 * (0.5 * dv.mean_chord_m + R + _CLR / 1000.0)
+        vi = math.sqrt(max(1e-9, weight_N / (2.0 * rho * math.pi * R * R * inp.n_rotors)))
+        return _ri.quad_thrust_factor(V_ms, vi, 0.0, dx, R)
+    except Exception:
+        return 1.0
+
+
+_PROP_CACHE: dict = {}
+PROP_CACHE_MAX = 4096
+
+
+def _prop_cache_put(key, eta, info):
+    if len(_PROP_CACHE) < PROP_CACHE_MAX:
+        _PROP_CACHE[key] = (eta, info)
+    return eta, info
+
+
+def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
+                            download: float) -> tuple[float | None, dict]:
+    """Propulsive efficiency of THIS blade at THIS cruise point.
+
+    Replaces the flat ETA_PROP_CRUISE. The blade is not free-floating: its pitch
+    level is solved so it hovers at the design tip speed (`design_blade_for_hover`),
+    which is the same rotor speed whirl_flutter, acoustics and blade_structure all
+    read. The cruise point is then whatever that blade does when asked for the cruise
+    thrust, split over the rotors that are still turning.
+
+    Returns (eta, info); eta is None when the blade cannot make the cruise thrust at
+    all, in which case the caller keeps the constant and the reason is in info.
+    """
+    from . import prop_forward as pf
+    R = dv.rotor_radius_m
+    n_powered = max(1, inp.n_rotors - _n_stopped_rotors(inp))
+    t_hover = download * weight_N / inp.n_rotors
+    t_cruise = drag_N / n_powered
+    if t_hover <= 0 or t_cruise <= 0:
+        return None, {"reason": "non-positive thrust"}
+    # Same reasoning as prop_forward's blade cache: the weight closure and the
+    # optimizer re-ask this with barely different thrust. Key on 0.1%-rounded inputs,
+    # far below the model's validated accuracy, so repeats cost nothing.
+    key = (round(R, 6), n_powered, float(f"{t_hover:.4g}"), float(f"{t_cruise:.4g}"),
+           round(inp.mission.cruise_speed_ms, 4), round(inp.blade_washout_deg, 3),
+           inp.blade_chord_shape, inp.rotor_blades, round(inp.rotor_solidity, 5),
+           round(inp.rotor_tip_speed_ms, 4), round(rho, 5), bool(inp.variable_pitch))
+    hit = _PROP_CACHE.get(key)
+    if hit is not None:
+        return hit
+    try:
+        chord, pitch, info = pf.design_blade_for_hover(
+            inp, R, t_hover, inp.blade_washout_deg, inp.blade_chord_shape, rho)
+        if not info["pitch_solved"]:
+            return _prop_cache_put(key, None, {"reason": info.get(
+                "reason", "blade pitch level did not solve for hover thrust")})
+        if inp.variable_pitch:
+            sch = pf.cruise_rpm_schedule(dv, inp, drag_N, inp.mission.cruise_speed_ms,
+                                         rho)
+            if not sch["ok"]:
+                return _prop_cache_put(key, None, {"reason": sch["reason"]})
+            info.update({"eta": sch["eta"], "rpm_fraction": sch["rpm_fraction"],
+                         "architecture": "variable pitch"})
+            return _prop_cache_put(key, sch["eta"], info)
+        cr = pf.fixed_pitch_cruise(inp, R, t_cruise, inp.mission.cruise_speed_ms,
+                                   chord, pitch, rho, n_stations=CRUISE_BEMT_STATIONS)
+        info["blade_FM"] = info["hover_FM"]
+        if not cr["feasible"]:
+            return _prop_cache_put(key, None, {"reason": cr["reason"]})
+        info.update({"eta": cr["eta"], "rpm_fraction": cr["rpm_fraction"],
+                     "J": cr["J"], "n_powered": n_powered,
+                     "architecture": "fixed pitch"})
+        return _prop_cache_put(key, cr["eta"], info)
+    except Exception as exc:                      # never let the model break a sizing run
+        return None, {"reason": f"prop model failed: {exc}"}
 
 
 def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
@@ -127,7 +246,17 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     q = 0.5 * rho * m.cruise_speed_ms ** 2
     clmax = float(max(polar["CL"]))
 
-    def hover_P_of(thrust_N):  # BEMT figure of merit, tilt download included by caller
+    def hover_P_of(thrust_N, fm_override=None):
+        """Hover power. `fm_override` is the figure of merit of the ACTUAL blade,
+        from the stall-aware BEMT validated against the UIUC static sweeps. The
+        lumped `figure_of_merit_bemt` it replaces has no stall model and reads ~11%
+        high for this blade (0.73 against a validated 0.66) -- and up to +66% for
+        blades that really are stalled in hover. One blade, one figure of merit."""
+        if fm_override and fm_override > 0.05:
+            per = thrust_N / inp.n_rotors
+            disk = math.pi * dv.rotor_radius_m ** 2
+            p_ideal = per ** 1.5 / math.sqrt(2 * rho * disk)
+            return inp.n_rotors * (p_ideal / fm_override) / propulsion.ETA_MOTOR
         return propulsion.hover_power_W(
             thrust_N, dv.rotor_radius_m, inp.n_rotors, rho,
             tip_speed_ms=inp.rotor_tip_speed_ms, solidity=inp.rotor_solidity,
@@ -159,68 +288,85 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     batt_kg = 0.0
     hover_P = cruise_P = trans_P = climb_P = cruise_CL = cruise_CD = 0.0
 
-    for _ in range(max_iter):
-        weight_N = mtow * G
-        cruise_CL = weight_N / (q * s_ref)
-        cruise_CD = aero.cd_at_cl(polar, cruise_CL) * inp.drag_margin  # (4) VLM under-predict
-        if not math.isfinite(cruise_CD) or cruise_CD <= 0:
-            return Result(False, mtow, 0.0, 0.0, 0.0, 0.0, cruise_CL,
-                          reason="cruise stalled (required CL exceeds CLmax)")
+    # Cruise propulsive efficiency is a property of the blade at the cruise point, and
+    # the blade is sized by the HOVER thrust, which depends on MTOW, which depends on
+    # cruise power. So eta sits in an OUTER loop around the weight closure: converge
+    # the weight at the current eta, recompute eta for the resulting blade, repeat.
+    # `None` means "use the flat ETA_PROP_CRUISE" and is also the fallback whenever
+    # the blade model cannot produce an answer.
+    eta_prop = None
+    blade_FM = None
+    prop_info: dict = {}
+    converged = False
+    for _outer in range(4):
+      for _ in range(max_iter):
+          weight_N = mtow * G
+          cruise_CL = weight_N / (q * s_ref)
+          cruise_CD = aero.cd_at_cl(polar, cruise_CL) * inp.drag_margin  # (4) VLM under-predict
+          if not math.isfinite(cruise_CD) or cruise_CD <= 0:
+              return Result(False, mtow, 0.0, 0.0, 0.0, 0.0, cruise_CL,
+                            reason="cruise stalled (required CL exceeds CLmax)")
 
-        hover_P = hover_P_of(download * weight_N)
-        drag_N = q * s_ref * cruise_CD
-        # Fore/aft rotor-pair interference in cruise (rotor_interference). The
-        # longitudinal hub separation follows from the same rule the layout uses
-        # (lx = MAC/2 + R + clearance) and needs no fuselage, so it is available here
-        # without a layout call.
-        k_int = 1.0
-        try:
-            from . import rotor_interference as _ri
-            from .layout import CLEARANCE_MM as _CLR
-            _R = dv.rotor_radius_m
-            _dx = 2.0 * (0.5 * dv.mean_chord_m + _R + _CLR / 1000.0)
-            _vi = math.sqrt(max(1e-9, weight_N / (2.0 * rho * math.pi * _R * _R * inp.n_rotors)))
-            k_int = _ri.quad_thrust_factor(m.cruise_speed_ms, _vi, 0.0, _dx, _R)
-        except Exception:
-            k_int = 1.0
-        cruise_P = propulsion.cruise_power_W(drag_N, m.cruise_speed_ms, k_int)
+          hover_P = hover_P_of(download * weight_N, blade_FM)
+          drag_N = q * s_ref * cruise_CD
+          # Fore/aft rotor-pair interference in cruise (rotor_interference). The
+          # longitudinal hub separation follows from the same rule the layout uses
+          # (lx = MAC/2 + R + clearance) and needs no fuselage, so it is available here
+          # without a layout call.
+          k_int = _cruise_interference_factor(dv, inp, weight_N, rho, m.cruise_speed_ms)
+          cruise_P = propulsion.cruise_power_W(drag_N, m.cruise_speed_ms, k_int, eta_prop)
 
-        # (8) climb: extra power to gain height at ROC
-        climb_P = cruise_P + weight_N * m.climb_rate_ms / (
-            propulsion.ETA_PROP_CRUISE * propulsion.ETA_MOTOR)
+          # (8) climb: extra power to gain height at ROC
+          climb_P = cruise_P + weight_N * m.climb_rate_ms / (
+              propulsion.ETA_PROP_CRUISE * propulsion.ETA_MOTOR)
 
-        # (2) transition: sweep the hover->cruise tilt corridor. At each airspeed the
-        # rotors must supply the thrust VECTOR T = hypot(W - L_wing, D) the wing can't
-        # yet carry; the momentum power follows from that thrust. The worst point sets
-        # the segment power. No hand-tuned factors -- clmax is the wing's, the drag
-        # polar CD0 is backed out of the converged cruise point, e is the Oswald value.
-        v_stall = math.sqrt(2 * weight_N / (rho * s_ref * clmax))
-        e_osw = 0.8
-        cd0 = max(cruise_CD - cruise_CL ** 2 / (math.pi * e_osw * dv.aspect_ratio), 0.01)
-        trans_P = 0.0
-        for k in range(1, 13):
-            V = v_stall * k / 12.0
-            q_t = 0.5 * rho * V * V
-            lift_wing = min(q_t * s_ref * clmax, weight_N)
-            CL = lift_wing / (q_t * s_ref)
-            drag = q_t * s_ref * (cd0 + CL ** 2 / (math.pi * e_osw * dv.aspect_ratio))
-            thrust = math.hypot(weight_N - lift_wing, drag)
-            trans_P = max(trans_P, hover_P_of(download * thrust))
+          # (2) transition: sweep the hover->cruise tilt corridor. At each airspeed the
+          # rotors must supply the thrust VECTOR T = hypot(W - L_wing, D) the wing can't
+          # yet carry; the momentum power follows from that thrust. The worst point sets
+          # the segment power. No hand-tuned factors -- clmax is the wing's, the drag
+          # polar CD0 is backed out of the converged cruise point, e is the Oswald value.
+          v_stall = math.sqrt(2 * weight_N / (rho * s_ref * clmax))
+          e_osw = 0.8
+          cd0 = max(cruise_CD - cruise_CL ** 2 / (math.pi * e_osw * dv.aspect_ratio), 0.01)
+          trans_P = 0.0
+          for k in range(1, 13):
+              V = v_stall * k / 12.0
+              q_t = 0.5 * rho * V * V
+              lift_wing = min(q_t * s_ref * clmax, weight_N)
+              CL = lift_wing / (q_t * s_ref)
+              drag = q_t * s_ref * (cd0 + CL ** 2 / (math.pi * e_osw * dv.aspect_ratio))
+              thrust = math.hypot(weight_N - lift_wing, drag)
+              trans_P = max(trans_P, hover_P_of(download * thrust, blade_FM))
 
-        energy_Wh = (cruise_P * endurance_h + hover_P * hover_h
-                     + trans_P * trans_h + climb_P * climb_h)
-        batt_kg = weights.battery_mass_kg(energy_Wh / (1 - m.reserve_fraction))  # (8) reserve
-        new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg,
-                                   inp.material, tail_kg, inp.structure_calibration,
-                                   fuselage_kg=fuselage_kg)
+          energy_Wh = (cruise_P * endurance_h + hover_P * hover_h
+                       + trans_P * trans_h + climb_P * climb_h)
+          batt_kg = weights.battery_mass_kg(energy_Wh / (1 - m.reserve_fraction))  # (8) reserve
+          new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg,
+                                     inp.material, tail_kg, inp.structure_calibration,
+                                     fuselage_kg=fuselage_kg)
 
-        if abs(new_mtow - mtow) < tol:
-            mtow = new_mtow
-            break
-        mtow = new_mtow
-    else:
-        return Result(False, mtow, hover_P, cruise_P, cruise_CL / cruise_CD,
-                      batt_kg, cruise_CL, reason="weight loop did not converge")
+          if abs(new_mtow - mtow) < tol:
+              mtow = new_mtow
+              break
+          mtow = new_mtow
+      else:
+          return Result(False, mtow, hover_P, cruise_P,
+                        cruise_CL / cruise_CD if cruise_CD else 0.0,
+                        batt_kg, cruise_CL, reason="weight loop did not converge")
+      converged = True
+
+      if not inp.model_cruise_prop:
+          break
+      new_eta, info = _cruise_prop_efficiency(dv, inp, mtow * G, drag_N, rho, download)
+      if new_eta is None:                 # keep the constant, remember why
+          prop_info = {"eta": propulsion.ETA_PROP_CRUISE, "fallback": True, **info}
+          break
+      prop_info = info
+      blade_FM = info.get("hover_FM")
+      if eta_prop is not None and abs(new_eta - eta_prop) < ETA_OUTER_TOL:
+          eta_prop = new_eta
+          break
+      eta_prop = new_eta
 
     return Result(
         feasible=True,
@@ -233,4 +379,6 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
         static_margin=static_margin,
         transition_power_W=trans_P,
         climb_power_W=climb_P,
+        cruise_prop_eta=eta_prop or 0.0,
+        prop_info=prop_info,
     )

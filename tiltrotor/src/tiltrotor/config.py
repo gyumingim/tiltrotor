@@ -113,6 +113,30 @@ class DesignInputs:
     rotor_solidity: float = 0.10          # blade area / disk area (BEMT)
     blade_cd0: float = 0.02               # blade profile drag coefficient (BEMT)
     rotor_blades: int = 2                 # blades per rotor (acoustics / prop spec)
+    # --- Proprotor blade + cruise architecture (prop_forward.py) ------------------
+    # Cruise efficiency used to be the constant ETA_PROP_CRUISE = 0.70, which quietly
+    # assumed the rotor operates near its peak advance ratio. It does not: these
+    # rotors are sized by HOVER and need only ~7% of hover thrust in cruise, so they
+    # run at a fifth of the thrust coefficient of a well-matched propeller and their
+    # real efficiency is far lower. These inputs make that blade explicit.
+    variable_pitch: bool = False          # False = fixed-pitch blade, rpm is the only
+    #                                       control (what a printed multirotor has);
+    #                                       True = collective pitch (4 pitch mechanisms)
+    blade_washout_deg: float = 65.0       # root(0.15R)-to-tip twist DIFFERENCE. The
+    #   pitch LEVEL is not an input: it is solved so the blade hovers at
+    #   rotor_tip_speed_ms. 65 was 25 until 2026-08-28; 25 gave only 10.3 deg of twist
+    #   between 0.30R and the tip, LESS than every one of the six measured propellers
+    #   (21.1-32.8 deg) and far less than a real proprotor (XV-15/V-22 ~35-40 deg total).
+    #   65 puts 26.8 deg there, mid-band, and is where mission energy minimises with a
+    #   genuine interior optimum (it turns back up past 80) rather than at a sweep edge.
+    blade_chord_shape: str = "ellipse"    # "ellipse" | "betz" | "linear"
+    model_cruise_prop: bool = True        # False falls back to the flat ETA_PROP_CRUISE
+    # --- Component parasite drag (parasite_drag.py) -------------------------------
+    # The booms were charged for MASS and not for DRAG; nacelles, hubs and junction
+    # interference were absent entirely. Fairing the four hubs with printed spinners
+    # is worth ~14% of the whole airframe drag area, at nearly no mass.
+    model_component_drag: bool = True
+    hub_faired: bool = True               # printed spinner over each rotor hub
     # Battery pack electrical spec (for the discharge-current / C-rate check — a
     # VTOL pack must deliver the hover/takeoff *current*, not just store the energy).
     battery_cells_S: int = 6              # LiPo cells in series (pack voltage = 3.7*S)

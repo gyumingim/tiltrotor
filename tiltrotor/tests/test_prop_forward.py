@@ -1,0 +1,436 @@
+"""Cruise propulsive efficiency — the constant that turned out to be an architecture.
+
+`ETA_PROP_CRUISE = 0.70` is a measured PEAK efficiency, and using it as the cruise
+value silently assumed the proprotor operates near its peak advance ratio. It does
+not. These rotors are sized by hover and are asked for ~7% of hover thrust in cruise,
+so they run at a fifth of a matched propeller's thrust coefficient. What is locked
+down here:
+
+1. The forward-flight BEMT is anchored to MEASURED propeller data (UIUC), not to
+   itself — specifically to the LOCATION of the efficiency peak, which is what the
+   rotor-speed logic consumes.
+2. The blade is ONE object: the same chord/twist that hovers is the one that cruises.
+   A hover-optimal blade makes NEGATIVE thrust in cruise, and that must stay visible.
+3. The blade's pitch LEVEL is not free — it is solved so the rotor hovers at
+   `rotor_tip_speed_ms`, the same rotor speed whirl flutter, acoustics and blade
+   structure all read.
+4. Cruise disk loading, not advance ratio, is what limits this aircraft: powering
+   fewer rotors raises CT and therefore efficiency.
+5. Slowing the rotor is NOT free — Reynolds number falls with it and profile drag
+   rises. A model that forgets that would recommend an unphysically slow rotor.
+6. The old flat-constant behaviour is still reachable exactly, for comparison.
+"""
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tiltrotor import mission, prop_forward as pf, propulsion
+from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+DATA = Path(__file__).resolve().parent.parent / "validation" / "data" / "uiuc"
+
+DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.6, sweep_deg=2.0,
+                twist_deg=-2.0, rotor_radius_m=0.168, airfoil="naca4412")
+R = DV.rotor_radius_m
+T_HOVER = 15.5      # N per rotor at the reference MTOW
+T_CRUISE = 4.24     # N total
+
+
+def _read_geom(path):
+    rows = []
+    for line in path.read_text().splitlines()[1:]:
+        p = line.split()
+        if len(p) >= 3:
+            try:
+                rows.append((float(p[0]), float(p[1]), math.radians(float(p[2]))))
+            except ValueError:
+                pass
+    rows.sort()
+    xs = [r[0] for r in rows]
+
+    def mk(idx):
+        vals = [r[idx] for r in rows]
+
+        def f(x):
+            if x <= xs[0]:
+                return vals[0]
+            if x >= xs[-1]:
+                return vals[-1]
+            for i in range(len(xs) - 1):
+                if xs[i] <= x <= xs[i + 1]:
+                    t = (x - xs[i]) / (xs[i + 1] - xs[i])
+                    return vals[i] + t * (vals[i + 1] - vals[i])
+            return vals[-1]
+        return f
+    return mk(1), mk(2), xs[0]
+
+
+def test_peak_advance_ratio_matches_measured_propellers():
+    """The anchor. Against six measured APC props with their own geometry and ONE
+    section model, the predicted efficiency peak must land near the measured one."""
+    errs = []
+    for sw in sorted(DATA.glob("*jsweep*")):
+        base = "_".join(sw.stem.split("_")[:2])
+        geom = DATA / f"{base}_geom.txt"
+        if not geom.exists():
+            continue
+        rpm = float(sw.stem.split("_")[-1])
+        chord, pitch, root = _read_geom(geom)
+        D = float(base.split("_")[1].split("x")[0]) * 0.0254
+        omega, n_rev = rpm * 2 * math.pi / 60, rpm / 60.0
+        meas = []
+        for line in sw.read_text().splitlines()[1:]:
+            p = line.split()
+            if len(p) >= 4:
+                try:
+                    meas.append((float(p[0]), float(p[3])))
+                except ValueError:
+                    pass
+        pred = [(J, pf.bemt_forward(J * n_rev * D, omega, D / 2, 2, chord, pitch,
+                                    root=root)["eta"]) for J, _ in meas]
+        j_meas = max(meas, key=lambda t: t[1])[0]
+        j_pred = max(pred, key=lambda t: t[1])[0]
+        errs.append(abs(j_pred - j_meas) / j_meas)
+    assert len(errs) >= 5, "the UIUC validation set went missing"
+    mean = sum(errs) / len(errs)
+    assert mean < 0.08, (
+        f"peak advance ratio drifted to {mean:.1%} against measurement; the rotor-speed "
+        "logic is built on this being right")
+
+
+def test_the_hover_optimal_blade_is_unusable_in_cruise():
+    """The finding that forced the blade to become a single shared object.
+
+    An ideal-hover (Betz) blade puts its widest chord and highest twist inboard; in
+    cruise those stations see an inflow angle far above their blade angle, so the
+    widest part of the blade pulls BACKWARD. Evaluating hover and cruise on two
+    different imaginary blades hid this completely.
+    """
+    inp = DesignInputs()
+    chord, pitch = pf.design_blade(inp, 32.0, 12.0, "betz")
+    omega_h = inp.rotor_tip_speed_ms / R
+    for frac in (0.5, 0.7, 0.9, 1.0):
+        out = pf.bemt_forward(20.0, frac * omega_h, R, inp.rotor_blades, chord, pitch)
+        assert out["thrust_N"] < 1.06, (
+            f"hover-ideal blade unexpectedly makes cruise thrust at {frac:.0%} rpm; "
+            "if a real change caused this, update the test WITH the reason")
+
+
+def test_pitch_level_is_solved_to_hover_at_the_design_tip_speed():
+    """Single source: the blade must hover at rotor_tip_speed_ms, because whirl
+    flutter, acoustics, blade structure and control allocation all read that same
+    number as the hover rotor speed."""
+    inp = DesignInputs()
+    chord, pitch, info = pf.design_blade_for_hover(inp, R, T_HOVER,
+                                                   inp.blade_washout_deg,
+                                                   inp.blade_chord_shape)
+    assert info["pitch_solved"]
+    # verified with the SAME model that solved it — checking a stall-aware solve with
+    # the linear model would just re-measure the disagreement between the two.
+    out = pf.bemt_hover_nl(inp.rotor_tip_speed_ms / R, R, inp.rotor_blades, chord, pitch)
+    assert abs(out["thrust_N"] - T_HOVER) / T_HOVER < 0.01
+    assert info["root_pitch_deg"] > info["tip_pitch_deg"], "washout must be nose-down to the tip"
+
+
+def test_fewer_powered_rotors_raise_thrust_coefficient_and_efficiency():
+    """Cruise is limited by DISK LOADING here, not advance ratio: the rotors are
+    hover-sized and 14x oversized for cruise, so spreading the cruise thrust over
+    fewer of them moves each one toward a sane CT."""
+    inp = DesignInputs()
+    chord, pitch, _ = pf.design_blade_for_hover(inp, R, T_HOVER, 25.0, "ellipse")
+    etas = []
+    for n_pow in (4, 2):
+        cr = pf.fixed_pitch_cruise(inp, R, T_CRUISE / n_pow, 20.0, chord, pitch)
+        assert cr["feasible"]
+        etas.append(cr["eta"])
+    assert etas[1] > etas[0] + 0.05, "halving the powered rotors must clearly help"
+
+
+def test_slowing_the_rotor_is_not_free():
+    """Guard against a free lunch: rpm only buys efficiency if the Reynolds penalty
+    it incurs is also charged. Drop Re dependence and the profile drag at low rotor
+    speed is understated."""
+    sec_re = pf.Section()
+    sec_blind = pf.Section(re_exp=0.0)
+    assert sec_re.cd0_at(4e4) > sec_re.cd0_at(2e5), "low Re must cost more drag"
+    assert sec_blind.cd0_at(4e4) == sec_blind.cd0_at(2e5)
+    # and the model must actually consult it
+    assert pf.SECTION.re_exp > 0.0
+
+
+def test_mission_uses_the_blade_not_the_constant():
+    res = mission.evaluate(DV, DesignInputs())
+    assert res.feasible
+    assert 0.2 < res.cruise_prop_eta < propulsion.ETA_PROP_CRUISE, (
+        "a hover-sized fixed-pitch proprotor cannot reach the measured PEAK efficiency "
+        "in cruise; if it does, the blade or the thrust split changed")
+    assert res.prop_info.get("hover_FM", 0) > 0.5
+
+
+def test_the_old_flat_constant_is_still_exactly_reachable():
+    """Regression anchor: turning the model off must reproduce the previous sizing,
+    so the change in MTOW is attributable and not a silent drift."""
+    off = mission.evaluate(DV, DesignInputs(model_cruise_prop=False))
+    assert off.cruise_prop_eta == 0.0
+    expected = propulsion.cruise_power_W(
+        off.mtow_kg * 9.81 / off.cruise_LD, DesignInputs().mission.cruise_speed_ms,
+        mission._cruise_interference_factor(DV, DesignInputs(), off.mtow_kg * 9.81,
+                                            1.225, 20.0))
+    assert abs(off.cruise_power_W - expected) / expected < 0.02
+
+
+def test_stopping_the_rear_rotors_removes_the_wake_loss():
+    """The two effects compound: with the rear pair stopped nothing sits in a powered
+    rotor's wake, so the 24% interference loss does not apply at all."""
+    inp4 = DesignInputs(tilt=TiltConfig.ALL4)
+    inp2 = DesignInputs(tilt=TiltConfig.FRONT2)
+    W = 6.2 * 9.81
+    k4 = mission._cruise_interference_factor(DV, inp4, W, 1.225, 20.0)
+    k2 = mission._cruise_interference_factor(DV, inp2, W, 1.225, 20.0)
+    assert k4 < 0.95, "all four turning: the trailing pair must pay the wake loss"
+    assert k2 == 1.0, "rear pair stopped: nothing is in a powered wake"
+
+
+def test_variable_pitch_result_is_labelled_as_an_upper_bound():
+    """The variable-pitch optimum sits in a flat region and ignores two real costs
+    (motor/ESC efficiency vs rpm, and the mass of four pitch mechanisms). It must
+    therefore report its own softness rather than being read as a prediction."""
+    sch = pf.cruise_rpm_schedule(DV, DesignInputs(), T_CRUISE, 20.0)
+    assert sch["ok"]
+    assert "bound_driven" in sch and "flat_width" in sch
+    assert sch["flat_width"] > 0.0, "a flat optimum must be reported as flat"
+
+
+def test_efficiency_collapse_agrees_with_a_route_that_uses_no_bemt():
+    """Independent confirmation of the single biggest number this batch changed.
+
+    Cruise efficiency fell from an assumed 0.70 to a measured ~0.46, which moves
+    cruise power by 75%. A result that large should not rest on one model, so check
+    it a second way, with no BEMT anywhere:
+
+      * Froude ideal propulsive efficiency 2/(1+sqrt(1+T/(0.5*rho*A*V^2))) comes out
+        at 0.99 — the disk is enormous next to the thrust asked of it, so INDUCED
+        loss cannot be the culprit.
+      * Profile power (1/8)*sigma*Cd0*rho*A*(Omega R)^3 does not care how little
+        thrust you ask for. Against a useful power of only T*V ~ 21 W it dominates.
+
+    The two routes must land on the same answer; if they diverge, one of them is
+    wrong and this test is how we find out.
+    """
+    inp = DesignInputs()
+    A = math.pi * R * R
+    rho, V, T, sigma = 1.225, 20.0, 1.06, inp.rotor_solidity
+
+    eta_froude = 2.0 / (1.0 + math.sqrt(1.0 + T / (0.5 * rho * A * V * V)))
+    assert eta_froude > 0.95, "induced loss must be negligible here; if not, the story changed"
+
+    chord, pitch, _ = pf.design_blade_for_hover(inp, R, T_HOVER, 25.0, "ellipse")
+    cr = pf.fixed_pitch_cruise(inp, R, T, V, chord, pitch)
+    assert cr["feasible"]
+
+    v_tip = cr["rpm_fraction"] * inp.rotor_tip_speed_ms
+    band = []
+    for cd0 in (0.020, 0.030):                     # plausible low-Re section drag
+        p_prof = 0.125 * sigma * cd0 * rho * A * v_tip ** 3
+        p_ind = T * (T / (2 * rho * A * V))
+        band.append(T * V / (T * V + p_ind + p_prof))
+    lo, hi = min(band), max(band)
+    assert lo - 0.05 <= cr["eta"] <= hi + 0.05, (
+        f"BEMT eta {cr['eta']:.3f} falls outside the independent momentum+profile "
+        f"estimate {lo:.3f}..{hi:.3f}; one of the two models is wrong")
+
+
+def _static_cases():
+    """(name, R, omega, CT_bemt, FM_measured) from the UIUC static sweeps."""
+    ct_conv, cp_conv = math.pi ** 3 / 4.0, math.pi ** 4 / 4.0
+    out = []
+    for st in sorted(DATA.glob("*static*")):
+        base = "_".join(st.stem.split("_")[:2])
+        geom = DATA / f"{base}_geom.txt"
+        if not geom.exists():
+            continue
+        chord, pitch, root = _read_geom(geom)
+        D = float(base.split("_")[1].split("x")[0]) * 0.0254
+        rows = []
+        for line in st.read_text().splitlines()[1:]:
+            p = line.split()
+            if len(p) >= 3:
+                try:
+                    rows.append(tuple(float(v) for v in p[:3]))
+                except ValueError:
+                    pass
+        if not rows:
+            continue
+        rpm, ct_m, cp_m = rows[len(rows) // 2]
+        ctb, cpb = ct_m / ct_conv, cp_m / cp_conv
+        out.append((base, D / 2, rpm * 2 * math.pi / 60, chord, pitch, root, ctb,
+                    (ctb ** 1.5 / math.sqrt(2)) / cpb))
+    return out
+
+
+def _trim_to_ct(fn, ct_target):
+    lo, hi, out = math.radians(-15), math.radians(25), None
+    for _ in range(45):
+        mid = 0.5 * (lo + hi)
+        out = fn(mid)
+        if out["CT"] < ct_target:
+            lo = mid
+        else:
+            hi = mid
+    return out
+
+
+def test_hover_bemt_reproduces_measured_figure_of_merit():
+    """The hover half, anchored at OUR scale.
+
+    `bemt.bemt_hover` solves a closed-form inflow that assumes Cl = a*alpha with NO
+    stall. Compared at matched thrust against the six UIUC STATIC sweeps it reads
+    ~+73-81% high on figure of merit, and the error tracks blade pitch exactly as
+    stall would. In hover a station's only inflow angle comes from its own induced
+    velocity, so a high-pitch blade separates; a model without stall cannot see it,
+    and it made "more blade pitch" look free.
+    """
+    from tiltrotor.bemt import bemt_hover
+    cases = _static_cases()
+    assert len(cases) >= 5, "the UIUC static set went missing"
+    e_old, e_new = [], []
+    for _name, R_, om, chord, pitch, root, ct, fm_meas in cases:
+        old = _trim_to_ct(lambda m: bemt_hover(R_, 2, om, 1.225, chord,
+                                               lambda x, mm=m: pitch(x) + mm, root=root), ct)
+        new = _trim_to_ct(lambda m: pf.bemt_hover_nl(om, R_, 2, chord,
+                                                     lambda x, mm=m: pitch(x) + mm,
+                                                     root=root), ct)
+        e_old.append((old["FM"] - fm_meas) / fm_meas)
+        e_new.append((new["FM"] - fm_meas) / fm_meas)
+    m_old = sum(e_old) / len(e_old)
+    m_new = sum(e_new) / len(e_new)
+    assert m_old > 0.40, (
+        "the linear-Cl hover model is supposed to be strongly optimistic here; if it "
+        "no longer is, bemt.py changed and this comparison needs rewriting")
+    assert abs(m_new) < 0.20, (
+        f"stall-aware hover FM drifted to {m_new:+.1%} against measurement (was "
+        f"{m_new:+.1%}); hover power and the whole blade trade ride on this")
+
+
+def test_hover_thrust_saturates_and_the_solver_reports_it():
+    """What stall actually does to a HOVER rotor — and the correction to my first guess.
+
+    I expected thrust to rise with pitch, peak, then FALL, and guarded the pitch solve
+    against settling on the far side. Measured, it does not fall: raising collective
+    raises the induced inflow, which self-limits angle of attack, and past stall Cl
+    clamps so thrust PLATEAUS (18.6 N/rotor here) instead of reversing.
+
+    The scan-then-refine solve still earns its place, for the other reason: when the
+    required thrust is above that plateau there is no solution at all, and a plain
+    bisection would silently hand back the top of its bracket as though it had one.
+    That case must be reported, because it means the rotor cannot lift the aircraft.
+    """
+    inp = DesignInputs()
+    chord, _ = pf.design_blade(inp, 0.0, 0.0, "ellipse")
+    omega = inp.rotor_tip_speed_ms / R
+
+    def thrust(tip_deg):
+        return pf.bemt_hover_nl(omega, R, inp.rotor_blades, chord,
+                                lambda x, t=math.radians(tip_deg): t)["thrust_N"]
+
+    lo_pitch, hi_pitch = thrust(20.0), thrust(68.0)
+    assert hi_pitch >= lo_pitch, "thrust should plateau, not reverse, in hover"
+    assert hi_pitch < 1.15 * thrust(32.0), (
+        "thrust must SATURATE past stall; if it keeps climbing the section is not "
+        "stalling and the hover model is back to being optimistic")
+
+    # above the plateau the solve must say so rather than inventing a blade
+    _c, _p, info = pf.design_blade_for_hover(inp, R, 5.0 * hi_pitch, 65.0, "ellipse")
+    assert not info["pitch_solved"]
+    assert "stall" in info.get("reason", "").lower()
+
+
+def test_control_thrust_target_is_reachable_by_the_actual_blade():
+    """`flight.TW_CONTROL_TARGET = 2.0` says each rotor can make twice its hover share.
+    Nothing checked that against a blade. With a validated blade model it can be:
+    T/W 2.0 needs ~140% of the design tip speed (M_tip 0.45), which is reachable — so
+    the corridor's premise stands, but it is a premise about ROTOR SPEED, and the
+    tip-Mach and electrical cost of getting there are now visible instead of assumed.
+    """
+    from tiltrotor import flight
+    from tiltrotor.propulsion import hover_download_factor
+    inp = DesignInputs()
+    res = mission.evaluate(DV, inp)
+    W = res.mtow_kg * 9.81
+    need = hover_download_factor(DV, inp) * W / inp.n_rotors
+    chord, pitch, _i = pf.design_blade_for_hover(inp, R, need, inp.blade_washout_deg,
+                                                 inp.blade_chord_shape)
+    omega = inp.rotor_tip_speed_ms / R
+    reached = None
+    for pct in range(100, 171, 5):
+        out = pf.bemt_hover_nl(omega * pct / 100.0, R, inp.rotor_blades, chord, pitch)
+        if out["thrust_N"] * inp.n_rotors / W >= flight.TW_CONTROL_TARGET:
+            reached = pct
+            break
+    assert reached is not None, (
+        f"the blade cannot reach T/W {flight.TW_CONTROL_TARGET} at any sane rotor "
+        "speed; the conversion corridor is assuming thrust that does not exist")
+    assert reached * inp.rotor_tip_speed_ms / 100.0 / 340.0 < 0.55, (
+        "reaching the control thrust drives the tip Mach past a sane limit")
+
+
+def test_blade_twist_sits_inside_the_measured_range():
+    """The default washout is not a guess: the six validated propellers carry 21.1 to
+    32.8 deg of twist between 0.30R and the tip. The old default (25 on this
+    parameter) put only 10.3 deg there — less than every real propeller measured."""
+    inp = DesignInputs()
+    _c, pitch, _i = pf.design_blade_for_hover(inp, R, T_HOVER, inp.blade_washout_deg,
+                                              inp.blade_chord_shape)
+    twist_030_tip = math.degrees(pitch(0.30) - pitch(1.0))
+    assert 21.1 <= twist_030_tip <= 32.8, (
+        f"blade twist {twist_030_tip:.1f} deg (0.30R to tip) is outside the range "
+        "covered by the validation propellers, so the model is extrapolating")
+
+
+def test_mission_hover_power_uses_the_validated_blade_FM():
+    """One blade, one figure of merit. The lumped `figure_of_merit_bemt` has no stall
+    model and reads high; hover power must come from the blade that was validated."""
+    res = mission.evaluate(DV, DesignInputs())
+    fm = res.prop_info.get("hover_FM")
+    assert fm and 0.4 < fm < 0.75, f"implausible hover FM {fm}"
+    off = mission.evaluate(DV, DesignInputs(model_cruise_prop=False))
+    assert res.hover_power_W > off.hover_power_W, (
+        "the stall-aware FM is lower than the lumped one, so hover power must be higher")
+
+
+def test_the_blade_caches_are_transparent():
+    """Both the blade solve and the cruise-efficiency solve are memoised on inputs
+    rounded to 0.1%, because the weight closure and the optimizer re-ask them
+    constantly (355 ms -> 17 ms per evaluate on a repeat). A cache that changes the
+    answer is a bug, so: clearing it must change nothing, and inputs that differ must
+    not collide."""
+    pf._BLADE_CACHE.clear()
+    mission._PROP_CACHE.clear()
+    cold = mission.evaluate(DV, DesignInputs())
+    warm = mission.evaluate(DV, DesignInputs())
+    assert warm.mtow_kg == cold.mtow_kg
+    assert warm.cruise_prop_eta == cold.cruise_prop_eta
+    assert warm.hover_power_W == cold.hover_power_W
+
+    pf._BLADE_CACHE.clear()
+    mission._PROP_CACHE.clear()
+    recold = mission.evaluate(DV, DesignInputs())
+    assert recold.mtow_kg == cold.mtow_kg, "results must not depend on cache state"
+
+    # a genuinely different aircraft must not read a cached answer
+    other = mission.evaluate(DV, DesignInputs(tilt=TiltConfig.FRONT2))
+    assert abs(other.cruise_prop_eta - cold.cruise_prop_eta) > 0.01, (
+        "FRONT2 powers half the rotors, so its cruise efficiency must differ; equal "
+        "values mean the cache key is missing an input")
+    hub = mission.evaluate(DV, DesignInputs(hub_faired=False))
+    assert hub.cruise_LD != cold.cruise_LD
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for fn in fns:
+        fn()
+        print(f"PASS {fn.__name__}")
+    print(f"\n{len(fns)} tests passed.")

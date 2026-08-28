@@ -1,0 +1,625 @@
+"""Forward-flight proprotor BEMT — cruise efficiency as a FUNCTION, not a constant.
+
+Why this exists
+---------------
+`propulsion.ETA_PROP_CRUISE` was a single number (0.70). A constant cannot answer
+the one question the literature says matters most for a tiltrotor's cruise:
+
+    "at what rotor speed should the proprotor turn in cruise?"
+
+Measured (LITERATURE_2020s.md §22): proprotor efficiency **0.6079 @3200 rpm ->
+0.7733 @2000 rpm, +27%**, and modern tilt-rotor systems cruise at **40-70% of
+hover rpm** where older ones held 83-100%. A fixed eta is blind to that entire
+design freedom: it reports the same cruise power whether the rotor is turning at
+its hover speed (bad) or slowed to its efficient advance ratio (good).
+
+The physics is just the advance ratio. A blade station at x = r/R sees the
+freestream V axially and Omega*r tangentially, so its angle of attack is
+    alpha(x) = theta(x) - atan( V(1+a) / (Omega r (1-a')) ).
+Hold Omega at the hover value and V/(Omega R) is small: every station runs at high
+alpha, high induced loss, low eta. Slow Omega and alpha falls toward the section's
+efficient point -- until Omega gets so low that alpha goes negative and the blade
+starts windmilling. Between those is a peak, and its location is what the rpm
+schedule needs.
+
+Model
+-----
+Standard propeller blade-element momentum theory (Glauert), one annulus per
+station, Prandtl tip loss, solved by damped fixed-point iteration on the axial
+and swirl induction factors (a, a'):
+
+    sigma'(x) = Nb*c(x) / (2*pi*r)                    local solidity
+    phi       = atan( V(1+a) / (Omega r (1-a')) )     inflow angle
+    alpha     = theta(x) - phi
+    Cn = Cl cos(phi) - Cd sin(phi);  Ct = Cl sin(phi) + Cd cos(phi)
+    a /(1+a ) = sigma' Cn / (4 F sin^2(phi))          axial momentum
+    a'/(1-a') = sigma' Ct / (4 F sin(phi) cos(phi))   angular momentum
+
+then T = int 0.5 rho W^2 Nb c Cn dr,  Q = int 0.5 rho W^2 Nb c Ct r dr,
+P = Omega Q, eta = T V / P, J = V/(nD), CT = T/(rho n^2 D^4), CP = P/(rho n^3 D^5).
+
+Validation
+----------
+`validation/validate_bemt_jsweep.py` runs this against SIX measured APC propeller
+J-sweeps (UIUC Propeller DB, Brandt & Selig AIAA 2011-1255) using each prop's own
+measured chord/twist distribution. The section model (`SECTION`) is set ONCE from
+low-Reynolds airfoil practice and is **not** tuned per propeller -- see
+`validate_bemt_jsweep.py` for the measured error, both in absolute eta and, more
+importantly for us, in the LOCATION of the efficiency peak, since that is what the
+rpm schedule actually consumes.
+
+Honest scope: this is a 2-D-section BEMT. It has no radial flow, no unsteady
+effects, no hub/spinner, and no compressibility. It is used here for the *trend*
+eta(J) and the *location* of its optimum; the absolute level is cross-checked
+against measurement and the residual error is reported by the validator rather
+than absorbed into a fudge factor.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Section:
+    """Low-Reynolds 2-D section model. One setting for every propeller — a per-prop
+    fit would make the validation meaningless."""
+    cl_alpha: float = 5.75      # 1/rad, thin-airfoil value knocked down for low Re
+    alpha0_deg: float = -2.5    # zero-lift angle of a mildly cambered prop section
+    cl_max: float = 1.15        # low-Re stall ceiling
+    cd0: float = 0.020          # profile drag at zero lift, AT re_ref
+    cd_k: float = 0.020         # induced/viscous quadratic term, Cd = cd0 + k*Cl^2
+    re_ref: float = 2.0e5       # Reynolds number the cd0 above is quoted at
+    re_exp: float = 0.25        # cd0 ~ Re^-0.25; see cd0_at() for the bracket
+    re_floor: float = 3.0e4     # below this the correlation is not extrapolated
+    re_cap: float = 1.0e6       # and above this the benefit is capped
+
+    def cd0_at(self, re: float) -> float:
+        """Profile drag scaled to the LOCAL Reynolds number.
+
+        This is not cosmetic: the rpm schedule works by slowing the rotor, which
+        lowers Re at every station (Re = W*c/nu, and W falls with Omega). With a
+        constant cd0 the model would collect the benefit of slowing down and pay
+        none of the cost, and would happily recommend an unphysically slow rotor.
+        The exponent is BRACKETED BY PHYSICS, not fitted: a laminar flat plate gives
+        Cf ~ Re^-0.5 and a turbulent one Re^-0.2, and a real low-Re section (laminar
+        bubble, turbulent reattachment) sits between them. Within that admissible
+        bracket the six-propeller validation gives a peak-J error of 3.6% (exp 0.25)
+        to 5.0% (exp 0.5) against 8.3% with no Re dependence at all. 0.25 is the
+        nominal because most of the blade runs above transition here; the bracket is
+        carried as model-form uncertainty and `validate_bemt_jsweep.py --bracket`
+        re-runs the rpm schedule at both ends to show the recommendation does not
+        depend on the choice.
+
+        Honest limit: the Re treatment does NOT improve the absolute LEVEL — the
+        cross-propeller spread of the eta error is 0.065 with it and 0.063 without.
+        The level error is dominated by what this model omits (hub, spinner, blade
+        thickness, real section data), which is why the mission path uses this model
+        as a RATIO against the measurement-anchored ETA_PROP_CRUISE.
+        """
+        r = min(max(re, self.re_floor), self.re_cap)
+        return self.cd0 * (self.re_ref / r) ** self.re_exp
+
+    def coeffs(self, alpha_rad: float, re: float | None = None) -> tuple[float, float]:
+        cl = self.cl_alpha * (alpha_rad - math.radians(self.alpha0_deg))
+        if cl > self.cl_max:            # post-stall: hold Cl, pay drag
+            cl, stalled = self.cl_max, True
+        elif cl < -self.cl_max:
+            cl, stalled = -self.cl_max, True
+        else:
+            stalled = False
+        cd = (self.cd0 if re is None else self.cd0_at(re)) + self.cd_k * cl * cl
+        if stalled:
+            cd += 0.10                  # separated-flow penalty
+        return cl, cd
+
+
+SECTION = Section()
+ROOT_CUTOUT = 0.15
+NU_AIR = 1.46e-5          # kinematic viscosity, m^2/s (sea level, 15 C)
+SCAN_STEP_DEG = 3.0       # pitch-scan step; the scan only brackets, the refine bisects
+SCAN_STATIONS = 14        # blade stations during that scan (full count for the refine)
+TRIM_TOL = 1e-3           # relative thrust tolerance; the trim bisections exit here
+#                           rather than burning a fixed 50 steps. The optimizer calls
+#                           this thousands of times, and 0.1% of thrust is far below
+#                           the model's own validated accuracy.
+
+
+def _prandtl_F(x: float, phi: float, n_blades: int) -> float:
+    """Prandtl tip-loss factor. Also applies the root loss at the hub cut-out."""
+    s = abs(math.sin(phi))
+    if s < 1e-6 or x >= 1.0:
+        return 1e-3 if x >= 1.0 else 1.0
+    f_tip = n_blades * (1.0 - x) / (2.0 * x * s)
+    F = 2.0 / math.pi * math.acos(min(1.0, math.exp(-f_tip)))
+    if x > ROOT_CUTOUT:
+        f_root = n_blades * (x - ROOT_CUTOUT) / (2.0 * x * s)
+        F *= 2.0 / math.pi * math.acos(min(1.0, math.exp(-f_root)))
+    return max(F, 1e-3)
+
+
+def bemt_forward(V_ms: float, omega_rad_s: float, radius_m: float, n_blades: int,
+                 chord_over_R, pitch_rad, rho: float = 1.225,
+                 section: Section = SECTION, n_stations: int = 40,
+                 root: float = ROOT_CUTOUT) -> dict:
+    """Axial-flow propeller BEMT. Returns thrust, power, eta, J, CT, CP.
+
+    ``chord_over_R(x)`` and ``pitch_rad(x)`` are callables of x = r/R; ``pitch_rad``
+    is the blade angle from the plane of rotation to the chord line (UIUC ``beta``).
+    """
+    R, Nb = radius_m, n_blades
+    if omega_rad_s <= 1e-6 or R <= 0:
+        return {"thrust_N": 0.0, "power_W": 0.0, "eta": 0.0, "J": float("inf"),
+                "CT": 0.0, "CP": 0.0, "converged": False}
+    dx = (1.0 - root) / n_stations
+    T = Q = 0.0
+    converged_all = True
+    for i in range(n_stations):
+        x = root + (i + 0.5) * dx
+        r = x * R
+        c = chord_over_R(x) * R
+        if c <= 0:
+            continue
+        sigma_p = Nb * c / (2.0 * math.pi * r)
+        theta = pitch_rad(x)
+        a, ap = 0.0, 0.0
+        ok = False
+        for _ in range(200):
+            v_ax = V_ms * (1.0 + a)
+            v_tan = omega_rad_s * r * (1.0 - ap)
+            if v_tan <= 1e-6:
+                break
+            phi = math.atan2(v_ax, v_tan)
+            F = _prandtl_F(x, phi, Nb)
+            re = math.hypot(v_ax, v_tan) * c / NU_AIR
+            cl, cd = section.coeffs(theta - phi, re)
+            cn = cl * math.cos(phi) - cd * math.sin(phi)
+            ct = cl * math.sin(phi) + cd * math.cos(phi)
+            s2 = max(math.sin(phi) ** 2, 1e-8)
+            sc = max(math.sin(phi) * math.cos(phi), 1e-8)
+            # a/(1+a) = K  ->  a = K/(1-K); guard the K->1 singularity
+            K = sigma_p * cn / (4.0 * F * s2)
+            a_new = K / (1.0 - K) if K < 0.95 else 19.0
+            Kp = sigma_p * ct / (4.0 * F * sc)
+            ap_new = Kp / (1.0 + Kp)
+            a_new = max(-0.5, min(2.0, a_new))
+            ap_new = max(-0.5, min(0.9, ap_new))
+            if abs(a_new - a) < 1e-6 and abs(ap_new - ap) < 1e-6:
+                a, ap, ok = a_new, ap_new, True
+                break
+            a += 0.35 * (a_new - a)          # damped fixed point
+            ap += 0.35 * (ap_new - ap)
+        converged_all &= ok
+        v_ax = V_ms * (1.0 + a)
+        v_tan = omega_rad_s * r * (1.0 - ap)
+        phi = math.atan2(v_ax, v_tan)
+        W2 = v_ax * v_ax + v_tan * v_tan
+        cl, cd = section.coeffs(theta - phi, math.sqrt(W2) * c / NU_AIR)
+        cn = cl * math.cos(phi) - cd * math.sin(phi)
+        ct = cl * math.sin(phi) + cd * math.cos(phi)
+        dr = dx * R
+        T += 0.5 * rho * W2 * Nb * c * cn * dr
+        Q += 0.5 * rho * W2 * Nb * c * ct * r * dr
+    P = omega_rad_s * Q
+    n_rev = omega_rad_s / (2.0 * math.pi)
+    D = 2.0 * R
+    J = V_ms / (n_rev * D) if n_rev > 0 else float("inf")
+    CT = T / (rho * n_rev ** 2 * D ** 4) if n_rev > 0 else 0.0
+    CP = P / (rho * n_rev ** 3 * D ** 5) if n_rev > 0 else 0.0
+    eta = (T * V_ms / P) if P > 1e-9 and T > 0 else 0.0
+    return {"thrust_N": T, "power_W": P, "eta": eta, "J": J, "CT": CT, "CP": CP,
+            "torque_Nm": Q, "converged": converged_all}
+
+
+# --------------------------------------------------------------------------
+# The tool's own blade, and the rpm schedule that is the point of this module
+# --------------------------------------------------------------------------
+
+def bemt_hover_nl(omega_rad_s: float, radius_m: float, n_blades: int,
+                  chord_over_R, pitch_rad, rho: float = 1.225,
+                  section: Section = SECTION, n_stations: int = 40,
+                  root: float = ROOT_CUTOUT) -> dict:
+    """Hover BEMT with a NONLINEAR section — i.e. one that can stall.
+
+    `bemt.bemt_hover` solves the classical closed-form hover inflow, which is only
+    closed-form because it assumes Cl = a*alpha with no stall. Validated against the
+    six UIUC STATIC sweeps at matched thrust, that assumption over-predicts figure of
+    merit by **73% on average** (predicted ~0.77 against measured 0.34-0.66), and the
+    error tracks blade pitch exactly as stall would: the high-pitch props (14x12,
+    14x13, 17x12) are the worst. In hover the only inflow angle a station gets comes
+    from its own induced velocity, so a high-pitch blade sits at a huge angle of
+    attack and separates. A model with no stall cannot see that, and it made "more
+    blade pitch" look free.
+
+    Solved per station: with swirl neglected and Prandtl tip/root loss F,
+        blade element   dT = 0.5 rho W^2 Nb c Cn dr,  W = Omega r / cos(phi)
+        momentum        dT = 4 pi rho v_i^2 r F dr,   v_i = Omega r tan(phi)
+    equating gives one nonlinear equation per station,
+        sigma' * Cn(theta - phi) = 4 F(phi) sin^2(phi),   sigma' = Nb c / (2 pi r)
+    which is bisected on phi. Cn comes from the SAME `Section` the cruise BEMT uses,
+    so one blade is described by one physics in both regimes.
+    """
+    R, Nb = radius_m, n_blades
+    if omega_rad_s <= 1e-6 or R <= 0:
+        return {"CT": 0.0, "CP": 0.0, "FM": 0.0, "thrust_N": 0.0, "power_W": 0.0}
+    dx = (1.0 - root) / n_stations
+    T = Q = 0.0
+    for i in range(n_stations):
+        x = root + (i + 0.5) * dx
+        r = x * R
+        c = chord_over_R(x) * R
+        if c <= 0:
+            continue
+        sigma_p = Nb * c / (2.0 * math.pi * r)
+        theta = pitch_rad(x)
+        v_tan = omega_rad_s * r
+
+        def residual(phi):
+            F = _prandtl_F(x, phi, Nb)
+            re = (v_tan / max(math.cos(phi), 1e-3)) * c / NU_AIR
+            cl, cd = section.coeffs(theta - phi, re)
+            cn = cl * math.cos(phi) - cd * math.sin(phi)
+            return sigma_p * cn - 4.0 * F * math.sin(phi) ** 2
+
+        lo, hi = 1e-4, max(1e-3, min(theta, math.radians(80.0)))
+        if residual(lo) <= 0.0:                 # no positive-thrust solution here
+            continue
+        if residual(hi) > 0.0:
+            phi = hi
+        else:
+            for _ in range(50):
+                phi = 0.5 * (lo + hi)
+                if hi - lo < 1e-5:
+                    break
+                if residual(phi) > 0.0:
+                    lo = phi
+                else:
+                    hi = phi
+            phi = 0.5 * (lo + hi)
+        W = v_tan / max(math.cos(phi), 1e-3)
+        re = W * c / NU_AIR
+        cl, cd = section.coeffs(theta - phi, re)
+        cn = cl * math.cos(phi) - cd * math.sin(phi)
+        ct_ = cl * math.sin(phi) + cd * math.cos(phi)
+        dr = dx * R
+        T += 0.5 * rho * W * W * Nb * c * cn * dr
+        Q += 0.5 * rho * W * W * Nb * c * ct_ * r * dr
+    P = omega_rad_s * Q
+    A = math.pi * R * R
+    v_tip = omega_rad_s * R
+    CT = T / (rho * A * v_tip ** 2) if v_tip > 0 else 0.0
+    CP = P / (rho * A * v_tip ** 3) if v_tip > 0 else 0.0
+    fm = (CT ** 1.5 / math.sqrt(2)) / CP if CP > 1e-12 and CT > 0 else 0.0
+    return {"CT": CT, "CP": CP, "FM": min(fm, 1.0), "thrust_N": T, "power_W": P,
+            "torque_Nm": Q, "tip_speed_ms": v_tip}
+
+
+def design_blade(inp, twist_root_deg: float = 32.0, twist_tip_deg: float = 12.0,
+                 chord_shape: str = "betz", taper: float = 0.6):
+    """(chord_over_R, pitch_rad) for a proprotor blade — ONE definition, used by both
+    the hover BEMT (`bemt.bemt_hover`) and the cruise BEMT here.
+
+    That sharing is the point. A blade that is optimal in hover is not merely
+    suboptimal in cruise, it is unusable: the ideal (Betz) hover blade puts its
+    LARGEST chord and its highest twist inboard, and in cruise those inboard stations
+    see an inflow angle far above their blade angle (at x=0.2, phi=42 deg against a
+    26 deg blade angle) so the widest part of the blade produces NEGATIVE thrust.
+    Measured with this model, the hover-ideal blade makes negative net thrust at every
+    rotor speed up to the hover value. Evaluating the two regimes on two different
+    imaginary blades would have hidden that completely.
+
+    chord_shape:
+      "betz"   hyperbolic c ~ 1/x, minimum induced power in HOVER
+      "linear" linearly tapered, the conventional compromise
+      "ellipse" elliptical, the cruise-favouring shape in the literature
+    """
+    Nb = inp.rotor_blades
+    c_bar = inp.rotor_solidity * math.pi / Nb
+
+    if chord_shape == "betz":
+        def chord_over_R(x):
+            return c_bar * min(2.0, 0.5 / max(x, 0.2))
+    elif chord_shape == "ellipse":
+        def chord_over_R(x):
+            return c_bar * 1.27 * math.sqrt(max(0.0, 1.0 - x * x))
+    else:
+        def chord_over_R(x):
+            return c_bar * (1.0 + taper) * (1.0 - (1.0 - taper) * x) / (1.0 + taper / 2)
+
+    t_root, t_tip = math.radians(twist_root_deg), math.radians(twist_tip_deg)
+
+    def pitch_rad(x):
+        f = (1.0 / max(x, 0.2) - 1.0) / (1.0 / ROOT_CUTOUT - 1.0)
+        return t_tip + (t_root - t_tip) * max(0.0, min(1.0, f))
+
+    return chord_over_R, pitch_rad
+
+
+_BLADE_CACHE: dict = {}
+BLADE_CACHE_MAX = 4096
+
+
+def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
+                           washout_deg: float = 20.0, chord_shape: str = "ellipse",
+                           rho: float = 1.225, taper: float = 0.6):
+    """The blade a fixed-pitch proprotor actually gets, in the order a designer works.
+
+    Hover tip speed is NOT an outcome — it is chosen first, from noise and tip Mach
+    (`inp.rotor_tip_speed_ms`), and every other module in this tool (whirl flutter,
+    acoustics, blade structure, control allocation) already reads it as the hover
+    rotor speed. So the blade PITCH LEVEL is not free: it is whatever makes the hover
+    thrust AT that tip speed. Sweeping pitch level as if it were free produced blades
+    that hovered at 73-114% of the design tip speed, i.e. four different aircraft.
+
+    That leaves the genuinely free shape parameters:
+      washout_deg   root-to-tip twist difference (the DISTRIBUTION, not the level)
+      chord_shape   "ellipse" | "betz" | "linear"
+
+    Returns (chord_over_R, pitch_rad, info) with the solved pitch level in `info`.
+    """
+    # The sizing loop and the optimizer re-solve this blade constantly with barely
+    # different thrust. Key on the inputs rounded to 0.1% -- three orders below the
+    # model's own validated accuracy -- so repeats are free without changing answers.
+    key = (round(radius_m, 6), float(f"{thrust_per_rotor_N:.4g}"), round(washout_deg, 3),
+           chord_shape, round(taper, 4), inp.rotor_blades,
+           round(inp.rotor_solidity, 5), round(inp.rotor_tip_speed_ms, 4),
+           round(rho, 5))
+    hit = _BLADE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    omega = inp.rotor_tip_speed_ms / radius_m
+    chord, _ = design_blade(inp, 0.0, 0.0, chord_shape, taper)
+
+    def shaped_pitch(tip_deg):
+        t_tip = math.radians(tip_deg)
+        t_root = math.radians(tip_deg + washout_deg)
+
+        def pitch_rad(x):
+            f = (1.0 / max(x, 0.2) - 1.0) / (1.0 / ROOT_CUTOUT - 1.0)
+            return t_tip + (t_root - t_tip) * max(0.0, min(1.0, f))
+        return pitch_rad
+
+    # Thrust is NOT monotonic in blade pitch once the section can stall: it rises,
+    # peaks, then falls as the blade separates. A bisection assumes monotonicity and
+    # can settle on the far (stalled) side of that peak, handing back a blade that
+    # "makes the thrust" only by being deeply separated. So scan first and take the
+    # FIRST (unstalled) crossing, then refine inside that bracket.
+    def thrust_at(tip_deg: float, n_st: int = SCAN_STATIONS) -> float:
+        return bemt_hover_nl(omega, radius_m, inp.rotor_blades, chord,
+                             shaped_pitch(tip_deg), rho, n_stations=n_st)["thrust_N"]
+
+    # The scan only has to BRACKET the crossing, so it runs coarse in both pitch and
+    # blade stations; the refine below runs at full resolution inside that bracket.
+    scan = [-10.0 + i * SCAN_STEP_DEG for i in range(int(70 / SCAN_STEP_DEG) + 1)]
+    lo = hi = None
+    prev_t, prev_a = thrust_at(scan[0]), scan[0]
+    for a in scan[1:]:
+        t = thrust_at(a)
+        if prev_t < thrust_per_rotor_N <= t:
+            lo, hi = prev_a, a
+            break
+        prev_t, prev_a = t, a
+    peak = max(prev_t, thrust_per_rotor_N) if lo is None else None
+    if lo is None:                                     # never reaches it: stall-limited
+        out = bemt_hover_nl(omega, radius_m, inp.rotor_blades, chord,
+                            shaped_pitch(scan[-1]), rho)
+        res = (chord, shaped_pitch(scan[-1]), {
+            "tip_pitch_deg": scan[-1], "root_pitch_deg": scan[-1] + washout_deg,
+            "hover_FM": out["FM"], "hover_power_W": out["power_W"],
+            "hover_thrust_N": out["thrust_N"], "pitch_solved": False,
+            "washout_deg": washout_deg, "chord_shape": chord_shape,
+            "reason": "no blade pitch hovers this thrust before the blade stalls"})
+        if len(_BLADE_CACHE) < BLADE_CACHE_MAX:
+            _BLADE_CACHE[key] = res
+        return res
+    out = None
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        out = bemt_hover_nl(omega, radius_m, inp.rotor_blades, chord,
+                            shaped_pitch(mid), rho)
+        if abs(out["thrust_N"] - thrust_per_rotor_N) <= TRIM_TOL * thrust_per_rotor_N:
+            lo = hi = mid
+            break
+        if out["thrust_N"] < thrust_per_rotor_N:
+            lo = mid
+        else:
+            hi = mid
+    tip_deg = 0.5 * (lo + hi)
+    pitch = shaped_pitch(tip_deg)
+    info = {"tip_pitch_deg": tip_deg, "root_pitch_deg": tip_deg + washout_deg,
+            "hover_FM": out["FM"], "hover_power_W": out["power_W"],
+            "hover_thrust_N": out["thrust_N"],
+            "pitch_solved": True,
+            "washout_deg": washout_deg, "chord_shape": chord_shape}
+    if len(_BLADE_CACHE) < BLADE_CACHE_MAX:
+        _BLADE_CACHE[key] = (chord, pitch, info)
+    return chord, pitch, info
+
+
+def hover_performance(inp, radius_m: float, thrust_per_rotor_N: float,
+                      chord_over_R, pitch_rad, rho: float = 1.225) -> dict:
+    """Hover FM of the SAME blade, trimmed to the hover thrust.
+
+    Uses the hover BEMT (bemt.py) because the forward-flight momentum balance here
+    degenerates at V=0 (dT = 4*pi*rho*V^2*a(1+a)*r*F vanishes). Variable pitch trims
+    the collective; fixed pitch trims the rotor SPEED instead, which is what a
+    fixed-pitch multirotor actually does.
+    """
+    omega_h = inp.rotor_tip_speed_ms / radius_m
+    lo, hi = math.radians(-10.0), math.radians(40.0)
+    out = None
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        out = bemt_hover_nl(omega_h, radius_m, inp.rotor_blades, chord_over_R,
+                            lambda x, m=mid: pitch_rad(x) + m, rho)
+        if out["thrust_N"] < thrust_per_rotor_N:
+            lo = mid
+        else:
+            hi = mid
+    return {"FM": out["FM"], "power_W": out["power_W"], "thrust_N": out["thrust_N"],
+            "collective_deg": math.degrees(0.5 * (lo + hi))}
+
+
+def fixed_pitch_hover(inp, radius_m: float, thrust_per_rotor_N: float,
+                      chord_over_R, pitch_rad, rho: float = 1.225,
+                      max_tip_mach: float = 0.60, a_sound_ms: float = 340.0) -> dict:
+    """Hover point of a FIXED-pitch blade: the rotor SPEED trims the thrust.
+
+    A fixed-pitch multirotor has no collective, so trimming hover with a collective
+    offset (as `hover_performance` does for the variable-pitch architecture) would
+    compare two different aircraft. Here the blade pitch is whatever it was designed
+    to be and the rpm moves instead — which also means a low-pitch blade must spin
+    FASTER to hover, so the hover tip Mach is an output, not an assumption.
+    """
+    lo, hi = 0.2, 2.0                     # multiples of the nominal hover tip speed
+    omega_nom = inp.rotor_tip_speed_ms / radius_m
+    out = None
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        out = bemt_hover_nl(mid * omega_nom, radius_m, inp.rotor_blades,
+                            chord_over_R, pitch_rad, rho)
+        if out["thrust_N"] < thrust_per_rotor_N:
+            lo = mid
+        else:
+            hi = mid
+    frac = 0.5 * (lo + hi)
+    v_tip = frac * inp.rotor_tip_speed_ms
+    return {"FM": out["FM"], "power_W": out["power_W"], "thrust_N": out["thrust_N"],
+            "rpm_fraction": frac, "tip_speed_ms": v_tip,
+            "tip_mach": v_tip / a_sound_ms,
+            "feasible": frac < 1.99 and v_tip / a_sound_ms <= max_tip_mach}
+
+
+def fixed_pitch_cruise(inp, radius_m: float, thrust_per_rotor_N: float, V_ms: float,
+                       chord_over_R, pitch_rad, rho: float = 1.225,
+                       max_rpm_fraction: float = 1.30, n_stations: int = 40) -> dict:
+    """Cruise point of a FIXED-pitch blade: rotor SPEED is the only control, so the
+    rpm is not chosen for efficiency — it is whatever meets the thrust. Returns
+    feasible=False when no rotor speed within the limit makes the required thrust,
+    which is the honest answer for a hover-optimised blade."""
+    omega_h = inp.rotor_tip_speed_ms / radius_m
+    lo, hi = 0.05 * omega_h, max_rpm_fraction * omega_h
+    t_hi = bemt_forward(V_ms, hi, radius_m, inp.rotor_blades, chord_over_R,
+                        pitch_rad, rho, n_stations=n_stations)["thrust_N"]
+    if t_hi < thrust_per_rotor_N:
+        return {"feasible": False, "eta": 0.0, "rpm_fraction": max_rpm_fraction,
+                "thrust_N": t_hi,
+                "reason": f"no rotor speed <= {max_rpm_fraction:.0%} of hover makes "
+                          f"the cruise thrust (best {t_hi:+.2f} N of "
+                          f"{thrust_per_rotor_N:.2f} N)"}
+    out = None
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        out = bemt_forward(V_ms, mid, radius_m, inp.rotor_blades, chord_over_R,
+                           pitch_rad, rho, n_stations=n_stations)
+        if abs(out["thrust_N"] - thrust_per_rotor_N) <= TRIM_TOL * thrust_per_rotor_N:
+            lo = hi = mid
+            break
+        if out["thrust_N"] < thrust_per_rotor_N:
+            lo = mid
+        else:
+            hi = mid
+    frac = 0.5 * (lo + hi) / omega_h
+    return {"feasible": True, "eta": out["eta"], "rpm_fraction": frac,
+            "rpm": 0.5 * (lo + hi) * 60 / (2 * math.pi), "J": out["J"],
+            "thrust_N": out["thrust_N"], "power_W": out["power_W"], "reason": ""}
+
+
+MIN_RPM_FRACTION = 0.35     # ASSERTED, not derived -- see the caveat below
+#   The variable-pitch optimum lands exactly ON this bound, which by the rule used
+#   everywhere else in this tool (proportions.bound_driven) means nothing designed it.
+#   Two pieces of physics that would actually set it are NOT modelled:
+#     1. motor/ESC efficiency vs rpm. ETA_MOTOR is a flat 0.85; the literature has
+#        ESC peak efficiency 73.3% at 10,000 rpm falling off at BOTH ends
+#        (LITERATURE_2020s.md line 194), so running at a third of hover rpm costs
+#        electrical efficiency that this model collects for free.
+#     2. the mass of four collective-pitch mechanisms, which `weights` does not carry.
+#   So `cruise_rpm_schedule` reports `bound_driven` and the variable-pitch numbers are
+#   an UPPER BOUND on what that architecture buys, not a prediction. Fixed pitch is
+#   the default for exactly this reason.
+MAX_RPM_FRACTION = 1.00     # never faster than the hover rotor speed
+TIP_MACH_LIMIT = 0.75       # helical tip Mach ceiling (compressibility + noise)
+
+
+def cruise_rpm_schedule(dv, inp, thrust_required_N: float, V_ms: float,
+                        rho: float = 1.225, a_sound_ms: float = 340.0,
+                        collective_trim: bool = True, n_stations: int = 24) -> dict:
+    """Choose the cruise rotor speed that maximises propulsive efficiency.
+
+    Sweeps rotor speed from MIN_RPM_FRACTION to MAX_RPM_FRACTION of the hover tip
+    speed. At each speed the collective is trimmed so the rotor makes the required
+    thrust (a real proprotor is variable-pitch; without the trim the comparison
+    would be between rotors producing different thrust, which is meaningless), and
+    the helical tip Mach number is checked. Returns the best point plus the whole
+    sweep so the caller can see the shape of the curve rather than a bare number.
+    """
+    R = dv.rotor_radius_m
+    omega_hover = inp.rotor_tip_speed_ms / R
+    chord, pitch0 = design_blade(inp)
+    per_rotor = thrust_required_N / inp.n_rotors
+
+    def run(omega: float, dtheta: float) -> dict:
+        return bemt_forward(V_ms, omega, R, inp.rotor_blades, chord,
+                            lambda x: pitch0(x) + dtheta, rho, n_stations=n_stations)
+
+    def trim(omega: float) -> tuple[dict, float]:
+        """Bisect a collective offset onto the required thrust."""
+        lo, hi = math.radians(-15.0), math.radians(45.0)
+        out = run(omega, 0.0)
+        if not collective_trim:
+            return out, 0.0
+        for _ in range(36):
+            mid = 0.5 * (lo + hi)
+            out = run(omega, mid)
+            if abs(out["thrust_N"] - per_rotor) <= TRIM_TOL * per_rotor:
+                return out, mid
+            if out["thrust_N"] < per_rotor:
+                lo = mid
+            else:
+                hi = mid
+        return out, 0.5 * (lo + hi)
+
+    sweep = []
+    best = None
+    n_pts = 14
+    for i in range(n_pts):
+        frac = MIN_RPM_FRACTION + (MAX_RPM_FRACTION - MIN_RPM_FRACTION) * i / (n_pts - 1)
+        omega = frac * omega_hover
+        v_tip = omega * R
+        m_helical = math.hypot(v_tip, V_ms) / a_sound_ms
+        out, dtheta = trim(omega)
+        feasible = (m_helical <= TIP_MACH_LIMIT
+                    and out["thrust_N"] >= 0.98 * per_rotor
+                    and out["eta"] > 0.0)
+        pt = {"rpm_fraction": frac, "rpm": omega * 60.0 / (2.0 * math.pi),
+              "tip_speed_ms": v_tip, "helical_tip_mach": m_helical,
+              "eta": out["eta"], "J": out["J"], "power_W": out["power_W"],
+              "collective_deg": math.degrees(dtheta),
+              "thrust_N": out["thrust_N"], "feasible": feasible}
+        sweep.append(pt)
+        if feasible and (best is None or pt["eta"] > best["eta"]):
+            best = pt
+
+    hover_pt = next((p for p in sweep if abs(p["rpm_fraction"] - 1.0) < 1e-9), None)
+    if best is None:                       # nothing trimmed: fall back, say so
+        return {"ok": False, "sweep": sweep, "eta": None, "rpm_fraction": 1.0,
+                "reason": "no feasible rotor speed met the thrust and tip-Mach limits"}
+    gain = (best["eta"] / hover_pt["eta"] - 1.0) if hover_pt and hover_pt["eta"] > 0 else 0.0
+    # How flat is the optimum? If several rotor speeds sit within a hair of the best
+    # eta, the exact pick is not meaningful (it moved from 0.35 to 0.40 merely on a
+    # change of blade-station count) even though the eta LEVEL is solid. Callers get
+    # the width so they quote the level and not a false-precision rpm.
+    near = [p["rpm_fraction"] for p in sweep
+            if p["feasible"] and p["eta"] >= best["eta"] - 0.01]
+    flat_width = (max(near) - min(near)) if near else 0.0
+    feas = [p for p in sweep if p["feasible"]]
+    at_low = bool(feas) and abs(best["rpm_fraction"] - min(p["rpm_fraction"] for p in feas)) < 1e-9
+    return {"ok": True, "bound_driven": at_low, "eta": best["eta"],
+            "rpm_fraction": best["rpm_fraction"],
+            "rpm": best["rpm"], "J": best["J"], "collective_deg": best["collective_deg"],
+            "helical_tip_mach": best["helical_tip_mach"],
+            "eta_at_hover_rpm": hover_pt["eta"] if hover_pt else None,
+            "gain_vs_hover_rpm": gain, "sweep": sweep,
+            "flat_width": flat_width,
+            "in_literature_band": 0.40 - 1e-9 <= best["rpm_fraction"] <= 0.70 + 1e-9,
+            "reason": ""}

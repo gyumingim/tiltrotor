@@ -60,7 +60,8 @@ def hover_power_W(thrust_total_N: float, rotor_radius_m: float, n_rotors: int,
     return n_rotors * p_shaft / ETA_MOTOR
 
 
-def cruise_power_W(drag_N: float, speed_ms: float, interference_factor: float = 1.0) -> float:
+def cruise_power_W(drag_N: float, speed_ms: float, interference_factor: float = 1.0,
+                   eta_prop: float | None = None) -> float:
     """Total electrical power in cruise for a given trimmed drag.
 
     `interference_factor` (<=1) is the fleet-average thrust multiplier from
@@ -69,9 +70,16 @@ def cruise_power_W(drag_N: float, speed_ms: float, interference_factor: float = 
     thrust for the same power. Making the SAME total thrust therefore costs more
     power, by 1/factor. Leaving it out (the old behaviour, factor = 1) flattered
     cruise power - and range with it - by ~12% on this layout.
+
+    `eta_prop` overrides the constant with the value computed for THIS blade at THIS
+    cruise point (prop_forward). The constant is a measured PEAK efficiency and so
+    assumes near-peak advance-ratio operation; a hover-sized proprotor asked for 7%
+    of its hover thrust does not operate there, so the constant is optimistic by a
+    large factor and is kept only as a fallback.
     """
     k = max(1e-3, min(1.0, float(interference_factor)))
-    return drag_N * speed_ms / (ETA_PROP_CRUISE * ETA_MOTOR * k)
+    eta = ETA_PROP_CRUISE if eta_prop is None else max(0.05, min(0.95, float(eta_prop)))
+    return drag_N * speed_ms / (eta * ETA_MOTOR * k)
 
 
 DOWNLOAD_CD = 0.5   # wing-in-downwash drag coefficient (partial, not full bluff)

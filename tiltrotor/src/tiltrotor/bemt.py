@@ -36,13 +36,24 @@ def _prandtl_F(x: float, phi: float, n_blades: int) -> float:
     return max(2 / math.pi * math.acos(min(1.0, math.exp(-f))), 1e-3)
 
 
+NU_AIR = 1.46e-5           # kinematic viscosity, m^2/s
+
+
 def bemt_hover(radius_m: float, n_blades: int, omega_rad_s: float, rho: float,
                chord_over_R, pitch_rad, cl_alpha: float = CL_ALPHA,
                cd0: float = BLADE_CD0, root: float = ROOT_CUTOUT, n: int = 80,
-               tip_loss: bool = True) -> dict:
+               tip_loss: bool = True, cd0_fn=None) -> dict:
     """Hover thrust/power/FM by integrating BEMT along the blade.
 
     chord_over_R(x) and pitch_rad(x) are callables of the normalized radius x=r/R.
+
+    ``cd0_fn(re)`` optionally replaces the constant blade profile drag with a
+    Reynolds-dependent one, evaluated at each station from the local relative speed
+    and chord. This is not decoration: validated against the six UIUC static sweeps
+    (validation/validate_bemt_static.py), the constant-cd0 form under-predicts hover
+    POWER by 40% across every propeller, which over-predicts figure of merit by ~37%
+    (predicted 0.79 against a measured 0.58). A blade trade that weighs hover against
+    cruise on top of that bias tips the wrong way and picks the wrong blade pitch.
     """
     xs = [root + (1.0 - root) * (i + 0.5) / n for i in range(n)]   # midpoint rule
     dx = (1.0 - root) / n
@@ -67,7 +78,12 @@ def bemt_hover(radius_m: float, n_blades: int, omega_rad_s: float, rho: float,
         cl = a * (th - phi)
         dCT = 0.5 * sigma * cl * x * x * dx
         CT += dCT
-        CP += lam * dCT + 0.5 * sigma * cd0 * x ** 3 * dx
+        cd = cd0
+        if cd0_fn is not None:
+            c_local = chord_over_R(x) * radius_m
+            w_local = math.hypot(omega_rad_s * x * radius_m, lam * omega_rad_s * radius_m)
+            cd = cd0_fn(w_local * c_local / NU_AIR)
+        CP += lam * dCT + 0.5 * sigma * cd * x ** 3 * dx
     A = math.pi * radius_m ** 2
     v_tip = omega_rad_s * radius_m
     T = CT * rho * A * v_tip ** 2
