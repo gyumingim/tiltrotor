@@ -136,8 +136,25 @@ def thermal_analysis(dv, inp, res) -> dict:
     # double-count it. So take the total from eta, and split copper out for reporting
     # (iron/mechanical = the remainder). If the explicit copper estimate exceeds the
     # eta-implied total, use it as the floor (the resistance estimate then dominates).
-    eta_motor = propulsion.ETA_MOTOR
-    p_copper = i_motor ** 2 * R_MOTOR_OHM
+    # Prefer the SIZED motor over the two assumptions this used to rest on. The sizing
+    # chain (motor.py, Aerospace 11(8) 649) gives the figure of merit km directly from
+    # geometry, and km = kt/sqrt(Rm) makes the copper loss exactly M^2/km^2 — so neither
+    # a guessed winding resistance (R_MOTOR_OHM was an outright ASSUMPTION at 0.10 ohm,
+    # against a stated 0.05-0.2 spread) nor a flat efficiency is needed. Both fall back
+    # if no sized motor is available.
+    _sized = None
+    try:
+        _sized = (res.prop_info or {}).get("motor")
+    except Exception:
+        _sized = None
+    if _sized and _sized.get("ok"):
+        eta_motor = _sized["efficiency"]
+        p_copper = _sized["loss_joule_W"]
+        r_motor_used = None            # not used: copper comes from km, not from I^2 R
+    else:
+        eta_motor = propulsion.ETA_MOTOR
+        p_copper = i_motor ** 2 * R_MOTOR_OHM
+        r_motor_used = R_MOTOR_OHM
     p_loss_motor = max((1.0 - eta_motor) * p_elec_motor, p_copper)
     p_iron = p_loss_motor - p_copper
 
@@ -248,7 +265,9 @@ def thermal_analysis(dv, inp, res) -> dict:
         "mission_hover_min": float(mission_hover_min),
         "thermal_ok": thermal_ok,
         "assumptions": {
-            "R_motor_ohm": R_MOTOR_OHM, "eta_motor": propulsion.ETA_MOTOR,
+            "R_motor_ohm": r_motor_used, "eta_motor": eta_motor,
+            "copper_loss_source": ("sized motor km (M^2/km^2)" if r_motor_used is None
+                                   else "assumed winding resistance"),
             "R_cell_ohm": R_CELL_OHM, "R_ds_on_ohm": R_DS_ON_OHM,
             "h_natural_W_m2K": H_NATURAL, "h_motor_forced_W_m2K": float(h_motor),
             "T_ambient_C": T_AMBIENT_C,
