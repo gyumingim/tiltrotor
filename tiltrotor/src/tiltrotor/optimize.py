@@ -320,12 +320,13 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
     # manoeuvre corner V_A past the dive speed V_D. The design it converged on (AR 13)
     # sat 5.9% outside its own envelope and no term in this function could see it.
     # Graded, because the shortfall is a smooth speed ratio, not a cliff.
-    from .flight_envelope import corner_speed_closure
+    from .flight_envelope import corner_speed_closure, wing_cruise_CL
     _cl = corner_speed_closure(dv, inp, res)
     if not _cl["closes"]:
         pen += 6.0 * (_cl["closure_ratio"] - 1.0)
-    if res.cruise_CL > CRUISE_CL_SEPARATION_LIMIT:
-        pen += 4.0 * (res.cruise_CL - CRUISE_CL_SEPARATION_LIMIT)   # 3-D CFD: cruise stalls
+    _wing_cl = wing_cruise_CL(inp, res)      # per WING; see the helper for why
+    if _wing_cl > CRUISE_CL_SEPARATION_LIMIT:
+        pen += 4.0 * (_wing_cl - CRUISE_CL_SEPARATION_LIMIT)       # 3-D CFD: cruise stalls
     if robust:
         pen += _robust_penalty(dv, inp, res, gust)     # RBDO buffers + whirl-flutter
         # FAIL-OPERATIONAL PITCH. A variable-pitch design here keeps four independent
@@ -352,7 +353,8 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
         if _slack < ROBUST_ENVELOPE_HEADROOM:
             pen += 6.0 * (ROBUST_ENVELOPE_HEADROOM - _slack)
         # and real distance from the cruise separation knee, not just the near side of it
-        _cl_room = (CRUISE_CL_SEPARATION_LIMIT - res.cruise_CL) / CRUISE_CL_SEPARATION_LIMIT
+        _cl_room = ((CRUISE_CL_SEPARATION_LIMIT - wing_cruise_CL(inp, res))
+                    / CRUISE_CL_SEPARATION_LIMIT)
         if _cl_room < ROBUST_CL_HEADROOM:
             pen += 4.0 * (ROBUST_CL_HEADROOM - _cl_room)
     return pen

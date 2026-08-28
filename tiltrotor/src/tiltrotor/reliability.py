@@ -187,8 +187,11 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
     #     optimiser gates (CG balance, battery current, transition corridor, torsional
     #     divergence) were checked the same way and fail in 0% of samples, so they are
     #     not carried here: they cost analysis time and would report P = 1.
+    from .flight_envelope import wing_cruise_CL
     from .optimize import CRUISE_CL_SEPARATION_LIMIT
-    _cl_cruise = float(getattr(res, "cruise_CL", 0.0) or 0.0)
+    # PER WING. `res.cruise_CL` is on AeroSandbox's s_ref, which for n_wings=2 is half
+    # the planform, so the raw value carries the whole aircraft on one wing's area.
+    _cl_cruise = wing_cruise_CL(inp, res)
     g_cl_sep = (CRUISE_CL_SEPARATION_LIMIT / _cl_cruise - 1.0) if _cl_cruise > 0 else 1.0
 
     # --- Regulatory take-off mass ceiling. g = limit/MTOW - 1, so g > 0 iff the
@@ -226,7 +229,7 @@ _G_DEFS = {
     "thermal": "g = +1 if hover thermal_ok else -1 (binary)",
     "vn_envelope": "g = V_D/V_A - 1,  V_A = V_stall*sqrt(n_max), V_D = 1.4*V_cruise",
     "hover_thrust": "g = MAX_DISK_LOADING / hover_disk_loading - 1",
-    "cruise_cl_separation": "g = CRUISE_CL_SEPARATION_LIMIT / cruise_CL - 1 "
+    "cruise_cl_separation": "g = CRUISE_CL_SEPARATION_LIMIT / cruise_CL_per_wing - 1 "
                             "(3-D RANS: this wing separates above CL ~ 0.8)",
     "mtow_ceiling": "g = mtow_limit_kg / MTOW - 1  (regulatory: Korean class-3 <= 7 kg; "
                     "+inf when no limit is set)",

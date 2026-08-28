@@ -129,6 +129,25 @@ def _gust_slope(dv, inp, res, rho: float, WS: float) -> dict:
     return {"slope": slope, "Kg": Kg, "mu": pr["mass_ratio_mu"], "a": a}
 
 
+def wing_cruise_CL(inp, res) -> float:
+    """Cruise lift coefficient OF ONE WING, which is what the separation limit is about.
+
+    `res.cruise_CL` is referenced to AeroSandbox's s_ref, and for `n_wings=2` that is the
+    FIRST wing -- half the planform -- so the reported coefficient carries the whole
+    aircraft's lift on half the area and comes back twice as large. Comparing that to
+    `CRUISE_CL_SEPARATION_LIMIT`, which is a 3-D RANS result for ONE wing separating
+    above CL ~ 0.8, failed every tandem design at CL 1.37 when each of its wings was
+    actually working at 0.68.
+
+    Tandem lift split is taken as even. That is the conceptual-design assumption --
+    a real tandem carries more on the front wing -- and it is stated rather than hidden:
+    the rear wing flies in the front wing's downwash and its true CL is lower, so an
+    even split is the CONSERVATIVE side for the front wing.
+    """
+    n_wings = max(1, int(getattr(inp, "n_wings", 1)))
+    return float(res.cruise_CL) / n_wings
+
+
 def corner_speed_closure(dv, inp, res, rho: float = 1.225) -> dict:
     """Does the V-n envelope CLOSE — is the manoeuvre corner inside the dive speed?
 
@@ -149,16 +168,29 @@ def corner_speed_closure(dv, inp, res, rho: float = 1.225) -> dict:
     the optimiser had converged on (AR 13) missed by 5.9%.
     """
     W = float(res.mtow_kg) * G
-    S = float(dv.span_m) ** 2 / float(dv.aspect_ratio)
-    CLmax, _ = _clmax(dv, inp)
+    S_total = float(dv.span_m) ** 2 / float(dv.aspect_ratio)
+    # V_stall must use the area CLmax is REFERENCED TO, not the geometric total. With
+    # one wing they are the same. With `n_wings=2` they are not: `build_airplane` splits
+    # the same total planform into a front and a rear wing, AeroSandbox reports s_ref as
+    # the FIRST wing (half the area), and CLmax comes back on that basis (2.657 rather
+    # than 1.329). Dividing the total-area wing loading by a half-area CLmax made
+    # V_stall a factor of sqrt(2) too LOW -- measured 10.15 m/s against a consistent
+    # 14.35 -- and that turned the tandem's V-n slack from +4.3% into +47.5%. The one
+    # quantity that governs this whole design, flattered by a factor of two, in the one
+    # configuration nothing tested.
+    CLmax, S_ref = _clmax(dv, inp)
     n_max, _ = _structural_limits(dv, inp, res)
-    V_stall = math.sqrt(2.0 * W / (rho * S * CLmax))
+    V_stall = math.sqrt(2.0 * W / (rho * S_ref * CLmax))
     V_A = V_stall * math.sqrt(n_max)
     V_C = float(inp.mission.cruise_speed_ms)
     V_D = DIVE_FACTOR * V_C
     return {
         "V_stall": V_stall, "V_A": V_A, "V_C": V_C, "V_D": V_D,
-        "n_max": n_max, "CLmax": CLmax, "wing_loading_Nm2": W / S,
+        # wing loading on the GEOMETRIC total area (the physical quantity a reader
+        # wants), and separately the reference area CLmax is on -- for one wing they
+        # are equal, for a tandem they differ by 2 and mixing them is the bug above.
+        "n_max": n_max, "CLmax": CLmax, "wing_loading_Nm2": W / S_total,
+        "wing_area_total_m2": S_total, "clmax_reference_area_m2": S_ref,
         "closure_ratio": V_A / V_D if V_D > 0 else float("inf"),
         "closes": bool(V_A <= V_D),
         "cruise_speed_required_ms": math.sqrt(n_max) / DIVE_FACTOR * V_stall,
