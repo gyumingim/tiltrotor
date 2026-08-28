@@ -83,3 +83,52 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_the_cg_envelope_uses_this_configuration_s_neutral_point():
+    """Sixth instance of one root cause: `lay.tail is None` read as "monoplane defaults".
+
+    `_weight_balance` had `np_mac = tail.np_mac if tail else X_AC_WING`, which was the
+    whole story while only a monoplane could reach it. A tandem has no tail -- the rear
+    wing is the stabiliser -- and its neutral point sits near 0.96 MAC. The fallback gave
+    0.25, so the swept static margins came out at -0.62 to -0.49 and `envelope_ok` came
+    back False: a stable aircraft reported as violently unstable, because this module had
+    no way to know what configuration it was in.
+
+    The neutral point now rides on the `Layout`, computed once by whoever knows the
+    configuration. Measured after: tandem np 0.957, SM 0.150, swept range 0.086-0.214,
+    envelope closes -- and the monoplane is untouched at np 0.400, SM 0.150, 0.089-0.211.
+    """
+    from tiltrotor import cg_envelope as cge, layout, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    got = {}
+    for n_wings in (1, 2):
+        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings)
+        res = mission.evaluate(dv, inp)
+        lay = layout.compute_layout(dv, inp, res)
+        got[n_wings] = (lay, cge.cg_envelope(dv, inp, res, lay))
+
+    mono_lay, mono_env = got[1]
+    tand_lay, tand_env = got[2]
+
+    assert tand_lay.tail is None and mono_lay.tail is not None
+    assert tand_lay.np_mac > 0.6, (
+        f"the tandem neutral point is back at {tand_lay.np_mac:.3f} MAC. Anything near "
+        "0.25 is the single-wing default leaking through `tail is None` again, and every "
+        "static margin computed from it is meaningless")
+    assert abs(mono_lay.np_mac - mono_lay.tail.np_mac) < 1e-12, (
+        "the monoplane must still take its neutral point from its sized tail")
+
+    for n_wings, (lay, env) in got.items():
+        assert env["np_mac"] == lay.np_mac, (
+            f"n_wings={n_wings}: cg_envelope is using {env['np_mac']:.3f} while the "
+            f"layout says {lay.np_mac:.3f}; one of them is re-deriving it")
+        lo, hi = env["sm_range"]
+        assert lo > 0.0, (
+            f"n_wings={n_wings}: the aft-most loading state gives a NEGATIVE static "
+            f"margin ({lo:.3f}); that is an unstable aeroplane, not a reporting quirk")
+        assert env["envelope_ok"], f"n_wings={n_wings}: CG envelope does not close"

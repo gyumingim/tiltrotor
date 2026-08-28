@@ -232,6 +232,10 @@ class Layout:
     battery_x_mm: float = 0.0           # required battery longitudinal position
     balance_ok: bool = True             # battery fits inside the fuselage?
     static_margin_actual: float = 0.0   # from the achieved CG (fraction of MAC)
+    # Neutral point of THIS configuration (monoplane tail-sized, or tandem). Carried
+    # so `cg_envelope` does not have to re-derive it and get 0.25 for a tandem.
+    np_mac: float = X_AC_MAC_FRAC
+
 
 
 def fuselage_dims_m(internal_volume_m3: float):
@@ -340,8 +344,10 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     total_len = aft_extent - (x_front - R)
 
     # --- weight & balance: real CG from component masses; place battery to trim ---
+    np_mac_cfg = (tail.np_mac if tail is not None
+                  else (tandem_np["np_mac"] if tandem_np is not None else X_AC_WING))
     wb = _weight_balance(dv, inp, res, mean_chord_mm, x_cg, fus_len,
-                         rotors, tail, tail_x_ac)
+                         rotors, tail, tail_x_ac, np_mac=np_mac_cfg)
 
     return Layout(
         x_cg_mm=x_cg, fus_len_mm=fus_len, fus_width_mm=fus_w, fus_height_mm=fus_h,
@@ -349,12 +355,14 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
         boom_len_mm=boom_len, boom_y_mm=boom_y, rotors_xy_mm=rotors,
         total_length_mm=total_len, tail=tail, tail_x_ac_mm=tail_x_ac,
         cg_target_mm=x_cg, cg_actual_mm=wb["cg_actual"], battery_x_mm=wb["battery_x"],
+        np_mac=np_mac_cfg,
         balance_ok=wb["ok"], static_margin_actual=wb["sm_actual"],
     )
 
 
 def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
-                    x_target: float, fus_len: float, rotors, tail, tail_x_ac) -> dict:
+                    x_target: float, fus_len: float, rotors, tail, tail_x_ac,
+                    np_mac: float | None = None) -> dict:
     """Solve for the battery position that trims CG to 25% MAC; check feasibility.
 
     Moment balance about the wing-root LE: sum(m_i * x_i) = M_total * x_cg.
@@ -396,7 +404,12 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     ok = fx0 <= x_batt <= fx1
     x_batt_c = min(max(x_batt, fx0), fx1)
     cg_actual = (fixed_mx + m_batt * x_batt_c) / M
-    np_mac = (tail.np_mac if tail else X_AC_WING)
+    # The neutral point, PASSED IN when the caller knows it. `tail.np_mac if tail else
+    # X_AC_WING` was the whole story while only a monoplane could reach here; a tandem
+    # has no tail and its neutral point is at 0.94 MAC, so the fallback made
+    # `cg_envelope` report a static margin of -0.62 and an envelope that does not close.
+    if np_mac is None:
+        np_mac = (tail.np_mac if tail else X_AC_WING)
     return {"cg_actual": cg_actual, "battery_x": x_batt_c, "ok": ok,
             "sm_actual": np_mac - cg_actual / MAC,
             # component (mass_kg, x_mm) breakdown — consumed by cg_envelope.py to sweep

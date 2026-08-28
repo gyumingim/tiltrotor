@@ -61,8 +61,13 @@ def cg_envelope(dv: DesignVars, inp: DesignInputs, res: Result, lay=None) -> dic
     if lay is None:
         lay = compute_layout(dv, inp, res)
     MAC = dv.mean_chord_m * MM
+    # Take the neutral point from the LAYOUT. Re-deriving it here gave 0.25 MAC for a
+    # tandem (no tail -> single-wing default), and the swept static margins came out at
+    # -0.62 to -0.49 with `envelope_ok=False` -- a stable aircraft reported as violently
+    # unstable, because this module had no way to know what configuration it was in.
     wb = _weight_balance(dv, inp, res, MAC, lay.cg_target_mm, lay.fus_len_mm,
-                         lay.rotors_xy_mm, lay.tail, lay.tail_x_ac_mm)
+                         lay.rotors_xy_mm, lay.tail, lay.tail_x_ac_mm,
+                         np_mac=getattr(lay, "np_mac", None))
     comp = wb["components"]
     np_mac = wb["np_mac"]
 
