@@ -80,16 +80,38 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
     Izz = (Iyy + (m_rotor + m_boom) * y_rotor ** 2 + m_wing * b ** 2 / 12
            + m_tail * (0.3 * b) ** 2)
     # Floors so a light lumped estimate never gives absurdly small inertia. They are
-    # PICKED, and on this aircraft two of the three are what the answer actually is:
-    # measured 2026-08-28, Ixx computes to 0.363 against a floor of 0.503 and Izz to
-    # 0.458 against 0.550, so both come back as their floors while only Iyy is a model
-    # output. That is worth saying out loud rather than returning three numbers that
-    # look equally derived -- roll subsidence, dutch roll and spiral all read Ixx/Izz,
-    # so those modes are floor-driven, not mass-driven. It is also why tripling the
-    # rotor-group mass (a real correction, same day) moved Iyy by 55% and Ixx not at all.
+    # PICKED, and it is worth being exact about what they still do.
     #
-    # The honest repair is not a different floor but a fuller mass distribution --
-    # fuselage, booms, payload and avionics are all missing from the lumped sums above.
+    # Adding the boom, tail and fuselage-own-axis terms above (2026-08-28) lifted the
+    # baseline clear: on the optimised design all three are now model outputs, Ixx
+    # 0.586 against a floor of 0.575. But clear by 1.9% is not clear, so it was swept.
+    # Over 45 feasible-mass designs (4.0-8.5 kg, AR 8-12, R 0.13-0.16, taper 0.4-0.7):
+    #
+    #   Ixx  computed/floor 0.765-1.298   floor binds on 20/45   k_x/b 0.124-0.161
+    #   Iyy  computed/floor 1.750-3.289   never binds            k_y/b 0.049-0.083
+    #   Izz  computed/floor 0.833-1.132   floor binds on  8/45   k_z/b 0.133-0.181
+    #
+    # The Ixx floor implies a FIXED k_x/b of sqrt(0.02) = 0.141, and the computed values
+    # run 0.124-0.161. So it is not a floor at all: it sits in the middle of this
+    # aircraft's own physics and clips the lower half of the design space. A floor is
+    # supposed to catch a broken model, not to bisect the answer distribution. It reads
+    # low here because over half of MTOW -- payload, battery, avionics -- sits ON the
+    # centreline, where it contributes almost nothing to roll; the 0.02*m*b^2 form
+    # assumes span-distributed mass (wing fuel, wing engines) and this aircraft has none.
+    # It gets worse with weight, not better: the extra mass of a heavy design is battery,
+    # so the floor grows with m while the computed value barely moves.
+    #
+    # Left as-is deliberately, because the consequence was measured rather than assumed:
+    # across those designs, disabling the floors changes ZERO airworthiness verdicts --
+    # not one stable/well_damped flag in `flight_modes` (45 designs) and not one ADS-33
+    # hover rating in `ads33_hover_handling` (27 designs). What it does change is the
+    # reported roll time constant, by up to 23.5%, and the <ixx> written into the JSBSim
+    # aircraft XML. So the floors are harmless to every GATE and material to two REPORTED
+    # numbers, which is exactly why `floor_binding` is published and why
+    # `test_the_inertia_floor_never_decides_airworthiness` locks the harmlessness.
+    #
+    # If that test ever fires, do not raise the floor: finish the mass distribution
+    # (payload, battery and avionics own-inertia are still absent from the sums above).
     m = res.mtow_kg
     ixx_raw, iyy_raw, izz_raw = Ixx, Iyy, Izz
     ixx_floor = 0.02 * m * b ** 2
@@ -104,8 +126,18 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
             "floor_binding": {"Ixx": Ixx > ixx_raw + 1e-12,
                               "Iyy": Iyy > iyy_raw + 1e-12,
                               "Izz": Izz > izz_raw + 1e-12},
-            "note": ("a floor-bound inertia is a PICKED value, not a model output; the "
-                     "lumped sums omit fuselage, booms, payload and avionics")}
+            "radius_of_gyration_over_b": {"x": (Ixx / m) ** 0.5 / b,
+                                          "y": (Iyy / m) ** 0.5 / b,
+                                          "z": (Izz / m) ** 0.5 / b},
+            "note": ("a floor-bound inertia is a PICKED value, not a model output. The "
+                     "Ixx floor implies a fixed k_x/b of 0.141 while this aircraft "
+                     "computes 0.124-0.161, so it clips the lower half of the design "
+                     "space rather than catching a broken model -- over half of MTOW is "
+                     "on the centreline and contributes almost nothing to roll. Measured "
+                     "harmless to every gate (0 verdict changes in flight_modes over 45 "
+                     "designs and ads33_hover_handling over 27) but worth up to 23.5% on "
+                     "the reported roll time constant and on the JSBSim <ixx>. The "
+                     "lumped sums still omit payload, battery and avionics own-inertia.")}
 
 
 def _mode(omega: float, zeta: float) -> dict:

@@ -596,10 +596,12 @@ def test_inertia_says_which_of_its_numbers_are_floors():
     the tool has to say which.
 
     `inertia_tensor` ends with three `max(..., floor)` guards described as protection
-    against "a light lumped estimate". On this aircraft the guards are the answer:
-    Ixx computes to 0.363 against a floor of 0.503, and Izz to 0.458 against 0.550, so
-    both come back as their floors while only Iyy is computed. Roll subsidence, dutch
-    roll and spiral all read Ixx and Izz, so those modes are floor-driven.
+    against "a light lumped estimate". On this aircraft the guards are often the answer.
+    Swept 2026-08-28 over 45 feasible-mass designs, the Ixx floor binds on 20 of them
+    and the Izz floor on 8, while Iyy never binds (it computes to 1.75-3.29x its floor).
+    Roll subsidence, dutch roll and spiral all read Ixx and Izz, so on those designs the
+    modes are floor-driven. The Ixx floor implies a fixed k_x/b of 0.141 against computed
+    values of 0.124-0.161 -- it sits inside the physics rather than below it.
 
     This is how it was found: correcting the rotor-group mass (it had been taking the
     fallback path `rotor_mass_kg`'s own docstring calls "2-3x light") tripled that mass
@@ -776,3 +778,90 @@ def test_blade_mass_stays_anchored_to_a_real_propeller():
 
     # all blades on one rotor, which is what the whirl models need
     assert abs(bs.rotor_blades_mass_kg(dv, inp) - m * inp.rotor_blades) < 1e-12
+
+
+def test_the_inertia_floor_never_decides_airworthiness():
+    """The inertia floors are tolerable for exactly one reason, and it is measurable.
+
+    `Ixx_floor = 0.02*m*b^2` implies a FIXED roll radius of gyration k_x/b = 0.141. This
+    aircraft computes 0.124-0.161, so the "floor" sits in the middle of its own physics
+    and clips the lower half of the design space -- it binds on 20 of 45 feasible-mass
+    designs. It reads that low honestly: over half of MTOW is payload, battery and
+    avionics ON the centreline, contributing almost nothing to roll, while the 0.02*m*b^2
+    form assumes span-distributed mass this configuration does not have.
+
+    So why leave it? Because the consequence was measured, not assumed: disabling the
+    floors changes ZERO airworthiness verdicts -- no stable/well_damped flag in
+    `flight_modes` (45 designs) and no ADS-33 hover rating (27 designs). What it does
+    change is the reported roll time constant (up to 23.5%) and the <ixx> written into
+    the JSBSim aircraft XML, which is why `floor_binding` is published.
+
+    That harmlessness is a measurement with a shelf life. This test is its guard: it
+    picks designs where the floor actually binds and checks that every verdict survives
+    turning the floor off. If it fires, the fix is not a bigger floor -- it is finishing
+    the mass distribution (payload, battery and avionics own-inertia are still absent).
+    """
+    from tiltrotor import flightdynamics as fdm, layout
+    import tiltrotor.ads33_hover as A
+    from tiltrotor.config import DesignInputs, DesignVars
+    from tiltrotor.mission import evaluate
+
+    def _verdicts(d, pre="", out=None):
+        out = {} if out is None else out
+        for k, v in d.items():
+            key = f"{pre}.{k}" if pre else k
+            if isinstance(v, dict):
+                _verdicts(v, key, out)
+            elif isinstance(v, (bool, str)):
+                out[key] = v
+        return out
+
+    orig = fdm.inertia_tensor
+
+    def nofloor(dv, inp, res, lay):
+        I = dict(orig(dv, inp, res, lay))
+        for k in ("Ixx", "Iyy", "Izz"):
+            I[k] = I[f"{k}_computed"]
+        return I
+
+    inp = DesignInputs()
+    bound = 0
+    for AR, R, tp in ((8.0, 0.145, 0.7), (10.0, 0.145, 0.55),
+                      (10.0, 0.16, 0.7), (12.0, 0.13, 0.4)):
+        dv = DesignVars(span_m=2.0, aspect_ratio=AR, taper=tp, sweep_deg=1.0,
+                        twist_deg=-1.5, rotor_radius_m=R, airfoil="naca4412")
+        res = evaluate(dv, inp)
+        if not (4.0 < res.mtow_kg < 8.5):
+            continue
+        lay = layout.compute_layout(dv, inp, res)
+        fb = orig(dv, inp, res, lay)["floor_binding"]
+        if not (fb["Ixx"] or fb["Izz"]):
+            continue
+        bound += 1
+        try:
+            fdm.inertia_tensor = orig
+            A.inertia_tensor = orig
+            on_modes = _verdicts(fdm.flight_modes(dv, inp, res))
+            on_ads = _verdicts(A.ads33_hover_handling(dv, inp, res))
+            fdm.inertia_tensor = nofloor
+            A.inertia_tensor = nofloor
+            off_modes = _verdicts(fdm.flight_modes(dv, inp, res))
+            off_ads = _verdicts(A.ads33_hover_handling(dv, inp, res))
+        finally:
+            fdm.inertia_tensor = orig
+            A.inertia_tensor = orig
+
+        for what, on, off in (("flight_modes", on_modes, off_modes),
+                              ("ads33_hover", on_ads, off_ads)):
+            diff = {k: (on[k], off[k]) for k in on
+                    if k in off and on[k] != off[k] and not k.startswith("inertia.")}
+            assert not diff, (
+                f"AR{AR} R{R} taper{tp}: the inertia floor now DECIDES {what} -- {diff}. "
+                "A picked constant is choosing airworthiness. Finish the lumped mass "
+                "distribution (payload/battery/avionics own-inertia) instead of raising "
+                "the floor, and re-measure before changing this test")
+
+    assert bound >= 2, (
+        "no sampled design is floor-bound any more, so this guard is no longer testing "
+        "anything -- either the mass sums grew up (good: re-sweep and retire this) or "
+        "the sample set drifted off the designs where the floor binds")
