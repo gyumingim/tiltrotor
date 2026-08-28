@@ -1602,6 +1602,39 @@ def _page_vv(dv, inp, res, D, overall):
         caveats.append("- ISR draw eats battery reserve")
     if not (D.get("hq") and D["hq"].get("available")):
         caveats.append("- flight dynamics ungraded (no AVL)")
+    # MODEL STANDING — places the tool is outside its own evidence, or where two of its
+    # models are describing different parts. These were computed but reached nothing
+    # until 2026-08-28; a verdict page that hides them is not an honest verdict page.
+    try:
+        from .flight_envelope import corner_speed_closure
+        from .prop_forward import blade_ar_standing, fixed_pitch_fallback
+        from .blade_structure import blade_material_consistent
+        from .flightdynamics import inertia_tensor
+        _cl = corner_speed_closure(dv, inp, res)
+        if not _cl["closes"]:
+            caveats.append(f"- V-n envelope does NOT close (needs cruise "
+                           f"{_cl['cruise_speed_required_ms']:.1f} m/s)")
+        elif _cl["V_D"] / _cl["V_A"] - 1.0 < 0.02:
+            caveats.append("- V-n envelope closes by <2%")
+        _ar = blade_ar_standing(inp)
+        if _ar["standing"] == "extrapolated":
+            caveats.append(f"- blade AR {_ar['blade_aspect_ratio']:.1f} outside "
+                           "validated band (extrapolation)")
+        _mc = blade_material_consistent(inp)
+        if not _mc["ok"]:
+            caveats.append(f"- blade structure ({_mc['blade_material']}) and surface "
+                           f"({_mc['surface_finish']}) describe different parts")
+        _fb = fixed_pitch_fallback(dv, inp, res)
+        if _fb["applicable"] and not _fb["ok"]:
+            caveats.append("- variable pitch has NO fixed-pitch fallback here")
+        _lay = D.get("layout")
+        if _lay is not None:
+            _I = inertia_tensor(dv, inp, res, _lay)
+            _b = [k for k, v in _I["floor_binding"].items() if v]
+            if _b:
+                caveats.append(f"- inertia {'/'.join(_b)} set by floor, not by mass model")
+    except Exception:                                  # pragma: no cover - defensive
+        caveats.append("- model-standing checks unavailable")
     if not caveats:
         caveats = ["- no flagged marginal items"]
     axv.text(0.5, 0.42, "flagged:", fontsize=7.5, weight="bold", ha="center")
