@@ -32,6 +32,38 @@ def _lift_curve_slope(AR: float) -> float:
     return a0 / (1 + a0 / (math.pi * LIFT_SLOPE_E * AR))
 
 
+def aircraft_lift_slope(dv, inp) -> float:
+    """Whole-aircraft CL_alpha on the TOTAL wing area, per radian.
+
+    For one wing this is the wing's own slope and nothing changes. For a TANDEM,
+    `geometry.build_airplane` splits the same total area into two panels that each keep
+    the full span, so each panel's aspect ratio is DOUBLE `dv.aspect_ratio` and its slope
+    is higher -- but the rear panel flies in the front one's downwash and at a reduced
+    dynamic pressure, so the area-weighted total comes out slightly LOWER than the
+    monoplane's, not higher.
+
+    Measured on the reference planform (AR 10.43): monoplane 5.273, tandem 5.032, a 4.6%
+    difference. Using the monoplane number for a tandem over-states its gust load factor
+    by the same amount -- conservative, but wrong, and this module's own gust margin is
+    what governs the tandem once the envelope stops doing so.
+    """
+    if int(getattr(inp, "n_wings", 1)) != 2:
+        return _lift_curve_slope(dv.aspect_ratio)
+
+    from .config import REAR_WING_X_LE_OVER_ROOT
+    from .geometry import _trapezoid_chords
+    from .stability_buildup import downwash_gradient
+
+    ar_panel = dv.span_m ** 2 / (dv.wing_area_m2 / 2.0)
+    a_panel = _lift_curve_slope(ar_panel)
+    c_root_half, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+    de_da = downwash_gradient(ar_panel, dv.taper,
+                              REAR_WING_X_LE_OVER_ROOT * c_root_half, dv.span_m,
+                              tail_height_m=0.0, sweep_c4_deg=dv.sweep_deg)
+    eta_rear = 0.95                      # same as stability_buildup.tandem_neutral_point
+    return 0.5 * a_panel + 0.5 * a_panel * eta_rear * (1.0 - de_da)
+
+
 def pratt_gust_load(dv, inp, res, U_de_ms: float = 9.0, load_limit: float = 3.5) -> dict:
     """Pratt-Walker discrete-gust load factor at cruise, plus the max survivable gust."""
     rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
@@ -40,7 +72,7 @@ def pratt_gust_load(dv, inp, res, U_de_ms: float = 9.0, load_limit: float = 3.5)
     W = res.mtow_kg * G
     WS = W / S
     MAC = dv.mean_chord_m
-    a = _lift_curve_slope(dv.aspect_ratio)
+    a = aircraft_lift_slope(dv, inp)
     mu = 2 * WS / (rho * G * MAC * a)                 # mass ratio
     Kg = 0.88 * mu / (5.3 + mu)                        # gust alleviation factor
     dn = Kg * rho * U_de_ms * V * a / (2 * WS)         # load-factor increment
@@ -66,7 +98,7 @@ def gust_response_1cosine(dv, inp, res, U_gust_ms: float = 9.0,
     W = res.mtow_kg * G
     m = res.mtow_kg
     MAC = dv.mean_chord_m
-    a = _lift_curve_slope(dv.aspect_ratio)
+    a = aircraft_lift_slope(dv, inp)
     q = 0.5 * rho * V * V
     H = gust_length_MAC * MAC
     t_gust = H / V
