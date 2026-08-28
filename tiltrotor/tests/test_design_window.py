@@ -1239,3 +1239,83 @@ def test_variable_pitch_declares_the_mass_it_does_not_carry():
     fixed = getattr(mission.evaluate(dv, DesignInputs(variable_pitch=False)),
                     "prop_info", None) or {}
     assert "pitch_mechanism_mass_kg" not in fixed
+
+
+def test_solidity_buys_hover_stall_margin_almost_free():
+    """The measurement that put blade solidity into the optimiser's outer loop.
+
+    100% of the infeasible uncertainty samples on the re-optimised design are hover
+    blade stall -- "no blade pitch hovers this thrust before the blade stalls", 84 of 256
+    on FRONT2 -- so the reliability ceiling IS the hover-stall edge and nothing else
+    reaches it. Windmilling, transition and battery current caught zero samples between
+    them.
+
+    That edge is cheap, and on some planforms it is free. Measured across six planforms
+    (FRONT2 and ALL4 x three AR/R pairs), solidity 0.10 -> 0.11:
+
+        FRONT2 AR11.5 R0.145   margin 0.043 -> 0.156   6.559 -> 6.509 kg   50 g LIGHTER
+        ALL4   AR10.4 R0.151   margin 0.024 -> 0.138   7.187 -> 7.120 kg   67 g LIGHTER
+        ALL4   AR11.5 R0.145   margin  none -> 0.109   6.891 -> 6.789 kg  101 g LIGHTER
+        the other three        margin x1.7-2.3         cost 24-94 g
+
+    On half the planforms 0.11 DOMINATES the 0.10 default outright -- more margin AND
+    less mass, because a rotor working further from stall is also working at a lower
+    profile-drag penalty, so hover power falls and the battery shrinks. On the other half
+    it buys a large margin for a small mass. In none of the six is 0.10 better on both
+    counts.
+
+    `rotor_solidity` is not in `DesignVars`, so the optimiser had never varied it: the
+    variable that set the ceiling was the one variable it could not touch. It now rides
+    the airfoil outer loop.
+
+    Asserted as RELATIONSHIPS. Numbers move; "more area stalls later" and "the default
+    is not dominant" are the claims.
+    """
+    import dataclasses
+
+    from tiltrotor import mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    def sweep(tilt, ar, rotor_r):
+        base = DesignInputs(tilt=tilt)
+        dv = DesignVars(span_m=2.0, aspect_ratio=ar, taper=0.47, sweep_deg=0.9,
+                        twist_deg=-1.0, rotor_radius_m=rotor_r, airfoil="clarky")
+        out = {}
+        for sigma in (0.10, 0.11, 0.12):
+            res = mission.evaluate(dv, dataclasses.replace(base, rotor_solidity=sigma))
+            if res.feasible:
+                out[sigma] = ((res.prop_info or {}).get("hover_thrust_margin"),
+                              res.mtow_kg)
+        return out
+
+    planforms = [(TiltConfig.FRONT2, 11.5, 0.145), (TiltConfig.FRONT2, 10.43, 0.1507),
+                 (TiltConfig.ALL4, 10.43, 0.1507), (TiltConfig.ALL4, 9.5, 0.16)]
+    dominated, checked = 0, 0
+    for tilt, ar, rotor_r in planforms:
+        out = sweep(tilt, ar, rotor_r)
+        got = {s: v for s, v in out.items() if v[0] is not None}
+        if len(got) < 2:
+            continue
+        checked += 1
+        sigmas = sorted(got)
+        margins = [got[s][0] for s in sigmas]
+        assert all(b > a for a, b in zip(margins, margins[1:])), (
+            f"{tilt} AR{ar}: hover-stall margin no longer rises with solidity "
+            f"{dict(zip(sigmas, margins))}. More blade area must mean lower blade "
+            "loading and later stall; if that reversed, the outer-loop sweep is now "
+            "pushing the wrong way")
+        if 0.10 in got and 0.11 in got:
+            m10, w10 = got[0.10]
+            m11, w11 = got[0.11]
+            assert not (w10 < w11 and m10 > m11), (
+                f"{tilt} AR{ar}: solidity 0.10 is now better on BOTH mass and margin. "
+                "That was true on none of the six planforms measured, and it is the "
+                "fact that made 0.10 a questionable default")
+            if w11 <= w10 and m11 > m10:
+                dominated += 1
+
+    assert checked >= 3, f"only {checked} planforms gave a usable sweep"
+    assert dominated >= 1, (
+        "solidity 0.11 no longer dominates the 0.10 default on any sampled planform. It "
+        "did on half of them -- if the blade or hover model has changed enough to undo "
+        "that, re-run the trade before trusting the default")
