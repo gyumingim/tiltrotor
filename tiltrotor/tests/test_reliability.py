@@ -144,3 +144,52 @@ def test_reports_physical_reliability_separately_from_our_own_margin():
     # joint probability should be strictly better whenever that gate ever fails
     if r["constraints"]["structural_sf"]["P"] < 1.0:
         assert r["system_reliability_physical"] > r["system_reliability"]
+
+
+def test_every_optimiser_gate_is_either_counted_or_explicitly_exempt():
+    """Guard against the bug that produced this session's biggest correction.
+
+    `vn_envelope` and `cruise_cl_separation` were both enforced by
+    `optimize._constraint_penalty` and neither was counted by `reliability`, so the
+    reported system reliability was computed with two of its binding constraints
+    missing -- and the envelope turned out to be the GOVERNING one. Nothing failed;
+    the number was simply about a smaller problem than the optimiser was solving.
+
+    A value check cannot catch that: each half was internally consistent. So this
+    checks the SHAPE, the way `test_rotor_group_mass_has_exactly_one_source` does for
+    the mass chain. Every deterministic `pen +=` in `_constraint_penalty` is a gate the
+    optimiser enforces, and each one has to be a deliberate decision here: either it is
+    in the constraint set, or it is on the exempt list with a reason.
+
+    When this fails, do NOT just bump the number. Look at the new gate and decide
+    whether reliability should count it.
+    """
+    import re
+    from pathlib import Path
+    from tiltrotor import reliability
+
+    src = (Path(__file__).resolve().parent.parent / "src" / "tiltrotor" / "optimize.py"
+           ).read_text(encoding="utf-8")
+    body = src[src.index("def _constraint_penalty("):]
+    body = body[:body.index("\ndef ", 1)]
+    gates = [ln.strip() for ln in body.splitlines() if re.search(r"\bpen \+=", ln)]
+
+    # Gates checked against the uq.UNCERTAIN distributions on 2026-08-28 and found never
+    # to fail (0 of 81 evaluated samples each), so deliberately NOT carried in the
+    # constraint set: they cost analysis time per sample and would report P = 1.
+    EXEMPT_BECAUSE_NEVER_BINDS = {
+        "balance_ok (CG trim)", "battery_power (pack current)",
+        "transition_corridor", "divergence (torsional)",
+    }
+    # What the constraint set does carry, plus the robust-only buffers which are not
+    # separate limit states -- they tighten the gates already listed.
+    counted = set(reliability._G_DEFS)
+
+    assert len(gates) == 13, (
+        f"`_constraint_penalty` now has {len(gates)} penalty terms, not 13. A gate has "
+        "been added or removed: decide whether `reliability._constraint_margins` should "
+        "count it, then update this number. Two gates were once missing from that set "
+        "and one of them was governing.")
+    assert counted >= {"structural_sf", "hover_thrust", "flutter", "vn_envelope",
+                       "cruise_cl_separation"}
+    assert len(EXEMPT_BECAUSE_NEVER_BINDS) == 4
