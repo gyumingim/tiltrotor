@@ -102,8 +102,18 @@ BLADE_ALLOWABLE_MPA = 200.0  # working allowable of the smeared blade material [
 # finish it implies, so the two cannot disagree unnoticed. Defaults keep the composite
 # numbers this module has always used, so nothing moves until the material is changed.
 BLADE_MATERIALS = {
+    # Carbon-skin / foam-core, moulded. The stiffness this module has always assumed.
     "composite": {"allowable_MPa": 200.0, "E_Pa": 20.0e9,
                   "density_kg_m3": 1500.0, "surface_finish": "smoothed"},
+    # A CATALOGUE propeller: APC and its peers are glass-filled nylon, not carbon.
+    # This matters more than it looks. Blade modulus sets the flap frequency ratio nu,
+    # nu sets the gimbal whirl-flutter speed, and that speed is the binding aeroelastic
+    # screen on this aircraft. Measured 2026-08-28 on the re-optimised design against a
+    # 32.2 m/s requirement: 49.4 m/s at 20 GPa (clears by 53%), 34.7 m/s at 9 GPa
+    # (clears by 7.6%), and it FAILS below about 7 GPa. So "buy the propeller" and
+    # "clear whirl flutter" are not independent choices.
+    "catalogue_prop": {"allowable_MPa": 90.0, "E_Pa": 9.0e9,
+                       "density_kg_m3": 1560.0, "surface_finish": "smoothed"},
     # 40 MPa printed PLA yield x 0.55 FDM interlayer knockdown (structures.py)
     "printed_pla": {"allowable_MPa": 40.0 * 0.55, "E_Pa": 3.5e9,
                     "density_kg_m3": 1240.0, "surface_finish": "pla_0.1mm"},
@@ -219,13 +229,21 @@ def blade_dynamics(dv, inp, res) -> dict:
     mu = m_blade / R                       # running mass, uniform blade 0->R [kg/m]
 
     # --- smeared section properties ----------------------------------------
+    # Modulus from the MATERIAL, not the module constant. E_BLADE stays as the default
+    # for callers with no inputs, but a blade whose density and allowable come from
+    # `blade_material` must take its stiffness from there too -- the three are one
+    # material. Leaving E hardcoded is how the whirl margin came to be quoted at +53%
+    # on a carbon-skin assumption while the mass model was anchored on a glass-nylon
+    # propeller that clears by 7.6%.
+    _mat = blade_material_props(inp)
+    E_b = float(_mat.get("E_Pa", E_BLADE))
     A_sec = SECTION_FILL * c * t                    # structural x-section area [m^2]
     I_flap = SECTION_FILL * c * t ** 3 / 12.0       # out-of-plane 2nd moment [m^4]
     I_lag = SECTION_FILL * t * c ** 3 / 12.0        # in-plane (edgewise) 2nd moment
     J_tor = SECTION_FILL * c * t ** 3 / 3.0         # thin-section torsion constant
-    G_BLADE = E_BLADE / (2.0 * (1.0 + POISSON))
-    EI_flap = E_BLADE * I_flap
-    EI_lag = E_BLADE * I_lag
+    G_BLADE = E_b / (2.0 * (1.0 + POISSON))
+    EI_flap = E_b * I_flap
+    EI_lag = E_b * I_lag
     GJ = G_BLADE * J_tor
 
     # ======================================================================
@@ -340,7 +358,7 @@ def blade_dynamics(dv, inp, res) -> dict:
             "single fundamental mode per axis; uncoupled flap/lag/torsion "
             "(no elastic flap-lag-torsion coupling, no delta_3 pitch-flap)",
             "uniform-ish blade (constant chord from solidity, mass spread 0->R)",
-            f"smeared section: effective E={E_BLADE/1e9:.0f} GPa, fill={SECTION_FILL}, "
+            f"smeared section: effective E={E_b/1e9:.0f} GPa, fill={SECTION_FILL}, "
             f"t/c={BLADE_TC_RATIO} — frequencies & stresses are sensitive to these",
             f"Southwell K={SOUTHWELL_K} (flap), {SOUTHWELL_K_LAG} (lag); "
             "torsion centrifugal (tennis-racket) stiffening neglected",

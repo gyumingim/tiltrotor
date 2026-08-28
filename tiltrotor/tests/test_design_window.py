@@ -678,3 +678,64 @@ def test_roll_inertia_counts_the_tail_and_the_booms():
     longer = fdm.inertia_tensor(dv, inp, res, lay_long)
     assert longer["Ixx_computed"] > base["Ixx_computed"] + 1e-6, (
         "boom mass is not reaching Ixx; the booms were absent from every sum before")
+
+
+def test_blade_material_drives_stiffness_too_not_just_strength():
+    """One material, three consequences — and the third was left hardcoded.
+
+    `blade_material` was wired to the allowable stress and the density but NOT to the
+    modulus, which stayed at the module's 20 GPa carbon-skin value. That is not a
+    cosmetic gap: blade modulus sets the flap frequency ratio nu, nu sets the gimbal
+    whirl-flutter speed, and that speed is the binding aeroelastic screen here.
+
+    Measured on the re-optimised design against a 32.2 m/s requirement:
+        20.0 GPa (carbon skin)     49.4 m/s   clears by 53%
+         9.0 GPa (glass-filled nylon, what a catalogue propeller actually is)
+                                   33.6 m/s   clears by 4%
+         3.5 GPa (printed PLA)     25.3 m/s   FAILS
+    So the comfortable whirl margin the tool was reporting belonged to an assumption
+    about what the blade is made of, and the mass model was meanwhile anchored on an
+    APC propeller -- glass nylon. Two materials, one blade, again.
+
+    Honest limit locked with it: the catalogue-prop constants are PICKED, and the
+    verdict they give (structurally marginal) disagrees with APC's own rpm rating,
+    which says this operating point is well inside the propeller's envelope. The test
+    asserts the coupling and the ordering, not the marginal verdict.
+    """
+    import dataclasses as dc
+    from tiltrotor import blade_structure as bs
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.mission import evaluate
+    from tiltrotor.whirl_assessment import whirl_assessment
+
+    inp0 = DesignInputs(tilt=TiltConfig.FRONT2)
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    res = evaluate(dv, inp0)
+    assert res.feasible
+
+    seen = {}
+    for m in ("composite", "catalogue_prop", "printed_pla"):
+        inp = dc.replace(inp0, blade_material=m)
+        props = bs.blade_material_props(inp)
+        dyn = bs.blade_dynamics(dv, inp, res)
+        whirl = whirl_assessment(dv, inp, res)["cases"]["flap_real_nu"]["V_whirl_ms"]
+        seen[m] = (props["E_Pa"], dyn["gimbal_freq_ratio_computed"], whirl)
+
+    # the modulus must actually differ per material, or the wiring did nothing
+    assert len({v[0] for v in seen.values()}) == 3
+    # and it must reach nu, and nu must reach the whirl speed, in that order
+    for a, b in (("composite", "catalogue_prop"), ("catalogue_prop", "printed_pla")):
+        assert seen[a][0] > seen[b][0], f"{a} must be stiffer than {b}"
+        assert seen[a][1] > seen[b][1], (
+            f"a stiffer blade must give a higher flap nu: {a} {seen[a][1]:.4f} vs "
+            f"{b} {seen[b][1]:.4f}")
+        assert seen[a][2] > seen[b][2], (
+            f"a higher flap nu must give a higher whirl speed: {a} {seen[a][2]:.2f} vs "
+            f"{b} {seen[b][2]:.2f} m/s")
+
+    # the spread must stay large enough that the choice matters — if it collapses,
+    # something has stopped propagating and this guard is asleep
+    assert seen["composite"][2] / seen["printed_pla"][2] > 1.5, (
+        "blade modulus should move the whirl speed by tens of percent; if it no "
+        "longer does, check that E is still reaching EI_flap")
