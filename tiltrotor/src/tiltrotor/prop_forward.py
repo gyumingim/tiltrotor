@@ -731,7 +731,16 @@ def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
     tip_deg = 0.5 * (lo + hi)
     pitch = shaped_pitch(tip_deg)
     _ar = blade_ar_standing(inp)
+    # GEOMETRIC PITCH of the blade this function just solved, at 0.75R -- the station a
+    # propeller's catalogue "D x P" is quoted at. The BOM used to assume P = 0.5*D
+    # ("typical"), which on this design is 14% off the pitch actually solved for
+    # (P/D 0.57), so the parts list described a different propeller from the one
+    # analysed. Reported here so there is one number, not two.
+    _x75 = 0.75
+    _p75 = 2.0 * math.pi * _x75 * radius_m * math.tan(pitch(_x75))
     info = {"tip_pitch_deg": tip_deg, "root_pitch_deg": tip_deg + washout_deg,
+            "geometric_pitch_075R_m": _p75,
+            "pitch_over_diameter": _p75 / (2.0 * radius_m),
             "blade_aspect_ratio": _ar["blade_aspect_ratio"],
             "blade_ar_standing": _ar["standing"], "blade_ar_note": _ar["note"],
             "hover_FM": out["FM"], "hover_power_W": out["power_W"],

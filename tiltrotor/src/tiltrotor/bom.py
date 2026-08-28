@@ -46,7 +46,12 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
 
     # (7) Motor/prop matching: prop pitch speed matched to cruise -> required KV.
     prop_dia_in = 2 * dv.rotor_radius_m / 0.0254
-    prop_pitch_in = 0.5 * prop_dia_in                    # typical pitch ~ 50% diameter
+    # The pitch the BLADE DESIGNER solved, not a rule of thumb. This was
+    # `0.5 * prop_dia_in` ("typical pitch ~ 50% diameter") while `design_blade_for_hover`
+    # had already solved P/D = 0.57 on the same design -- 14% out, so the parts list
+    # specified a different propeller from the one every other module analysed.
+    _pd = ((res.prop_info or {}).get("pitch_over_diameter"))
+    prop_pitch_in = (_pd if _pd and _pd > 0 else 0.5) * prop_dia_in
     pitch_m = prop_pitch_in * 0.0254
     rpm_cruise = inp.mission.cruise_speed_ms / pitch_m * 60
     kv = rpm_cruise / (0.7 * voltage)                    # cruise ~ 70% throttle
