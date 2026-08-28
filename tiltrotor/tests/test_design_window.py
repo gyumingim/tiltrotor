@@ -739,3 +739,40 @@ def test_blade_material_drives_stiffness_too_not_just_strength():
     assert seen["composite"][2] / seen["printed_pla"][2] > 1.5, (
         "blade modulus should move the whirl speed by tens of percent; if it no "
         "longer does, check that E is still reaching EI_flap")
+
+
+def test_blade_mass_stays_anchored_to_a_real_propeller():
+    """The blade mass now comes from the part's own geometry and material:
+
+        m_blade = SECTION_FILL * rho * c * t * (1 - root) * R
+
+    It used to come from a FRACTION of the rotor-group mass, and when the group was
+    replaced by a motor regression that fraction quietly started multiplying a different
+    quantity -- three blade masses were in circulation at one design point (10.12 g here,
+    29.93 g from the motor split, 6.4 g from the blade).
+
+    A formula can drift too, so this pins it to something outside the tool: an APC 12x6E
+    (R = 0.152 m, glass-filled nylon) is 19-22 g for the whole two-bladed propeller
+    INCLUDING the hub, i.e. roughly 7 g of blade each. A model that predicts a blade of
+    that size at half or double that mass has lost the plot regardless of how tidy its
+    derivation is.
+    """
+    from tiltrotor import blade_structure as bs
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.152, airfoil="clarky")
+    m = bs.blade_mass_kg(dv, inp)
+    assert 0.0035 < m < 0.0140, (
+        f"blade mass {m * 1000:.2f} g at R = 152 mm; an APC 12x6E blade of the same "
+        "size is about 7 g, so anything outside 3.5-14 g has drifted off the anchor")
+
+    # and it must scale with the PART, not with anything else: mass ~ c*t*L ~ R^3
+    big = bs.blade_mass_kg(dv.__class__(**{**dv.__dict__, "rotor_radius_m": 0.304}), inp)
+    assert abs(big / m - 8.0) < 0.2, (
+        f"doubling the radius must give 8x the blade (c ~ R, t ~ R, L ~ R); got "
+        f"{big / m:.2f}x -- the mass is not coming from the geometry any more")
+
+    # all blades on one rotor, which is what the whirl models need
+    assert abs(bs.rotor_blades_mass_kg(dv, inp) - m * inp.rotor_blades) < 1e-12
