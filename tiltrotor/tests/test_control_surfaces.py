@@ -80,3 +80,33 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_avl_control_verdicts_reach_the_dossier():
+    """`control_effectiveness` runs AVL and its three verdicts reached NOTHING.
+
+    Found 2026-08-29 by scanning for verdict-shaped dict keys that no other module or
+    test reads: `elevator_ok`, `rudder_ok` and `trim_ok` are computed from AVL runs --
+    elevator power Cm_de, rudder power Cn_dr and the cruise trim deflection -- and the
+    function's only caller, `model_form`, takes the XFOIL drag out of the same module
+    and drops the rest.
+
+    Measured, all three pass: Cm_de -0.0138 against a -0.002 floor (7x), Cn_dr 0.00100
+    against 0.0005 (2x), elevator trim -8.1 deg against a 20 deg limit. But `rudder_ok`
+    is the thin one, on an aircraft whose own summary says it "loses yaw on 3 rotors" --
+    the last verdict that should have been silent. It is now a dossier caveat.
+
+    This asserts the WIRING, not the numbers: an independent higher-fidelity check must
+    not be computed and discarded. The thresholds themselves live in `verify`.
+    """
+    import inspect
+    from tiltrotor import dossier
+
+    src = inspect.getsource(dossier)
+    assert "control_effectiveness" in src, (
+        "the dossier no longer consults verify.control_effectiveness. AVL's elevator, "
+        "rudder and trim verdicts would go back to being computed and thrown away")
+    for key in ("elevator_ok", "rudder_ok", "trim_ok"):
+        assert key in src, f"the dossier stopped reading {key}"
+    assert "binaries_available" in src, (
+        "the AVL call must stay gated; without the binaries it has to skip, not fail")

@@ -1623,6 +1623,31 @@ def _page_vv(dv, inp, res, D, overall):
         from .prop_forward import blade_ar_standing, fixed_pitch_fallback
         from .blade_structure import blade_material_consistent
         from .flightdynamics import inertia_tensor
+        # AVL control effectiveness. `verify.control_effectiveness` computes elevator
+        # power, rudder power and the cruise trim deflection with AVL -- an independent,
+        # higher-fidelity check than the strip estimates -- and its three verdicts were
+        # reaching NOTHING: the only caller, `model_form`, reads the XFOIL drag out of
+        # the same module and drops the rest. Measured 2026-08-29 they all pass, but
+        # `rudder_ok` passes by about 2x (Cn_dr 0.0010 against a 0.0005 floor) on an
+        # aircraft that loses yaw entirely with one rotor out, so it is the last verdict
+        # that should have been silent. 4 s with the binaries present; skipped without.
+        try:
+            from .verify import binaries_available, control_effectiveness
+            if binaries_available():
+                _ce = control_effectiveness(dv, inp, res)
+                if _ce.get("available"):
+                    for _k, _msg in (("elevator_ok", "elevator power"),
+                                     ("rudder_ok", "rudder power"),
+                                     ("trim_ok", "cruise elevator trim")):
+                        if _k in _ce and not _ce[_k]:
+                            caveats.append(f"- AVL says {_msg} is INADEQUATE ({_k})")
+                    _cn = _ce.get("Cn_dr")
+                    if _cn is not None and abs(_cn) < 0.0010:
+                        caveats.append(f"- rudder power Cn_dr {_cn:+.5f}/deg is within 2x "
+                                       "of the floor; yaw is this quad's weak axis")
+        except Exception:
+            pass          # AVL is optional; its absence is reported elsewhere
+
         # Regulatory take-off mass. Printed on the summary page since forever, never
         # compared to the limit the whole project is built around -- and the 2026-08-28
         # default run came back at 7.23 kg without one word of objection anywhere.
