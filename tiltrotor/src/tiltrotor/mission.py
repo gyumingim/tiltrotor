@@ -294,7 +294,7 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         # the ROTOR SPEED and a faster rotor sees a smaller inflow angle. What actually
         # runs out is rotor-speed headroom, so measure that directly: how far the
         # trimmed cruise rpm sits below the limit it is allowed to use.
-        cap = 1.30                       # fixed_pitch_cruise's max_rpm_fraction
+        from .prop_forward import FIXED_PITCH_MAX_RPM_FRACTION as cap
         info["cruise_rpm_headroom"] = (cap - cr["rpm_fraction"]) / cap
         info["tip_pitch_margin_deg"] = info["tip_pitch_deg"] - math.degrees(
             math.atan2(inp.mission.cruise_speed_ms, cap * inp.rotor_tip_speed_ms))

@@ -802,9 +802,20 @@ def fixed_pitch_hover(inp, radius_m: float, thrust_per_rotor_N: float,
             "feasible": frac < 1.99 and v_tip / a_sound_ms <= max_tip_mach}
 
 
+# How far above hover rpm a FIXED-pitch rotor is allowed to spin in cruise. It has no
+# other control, so it must overspeed to make cruise thrust -- unlike the variable-pitch
+# sweep below, which is capped at MAX_RPM_FRACTION = 1.00 because collective does the
+# work instead. The two limits are different quantities with confusingly similar names;
+# this one is named so `mission` can read it rather than repeat the literal, which it was
+# doing (`cap = 1.30  # fixed_pitch_cruise's max_rpm_fraction`) with nothing keeping the
+# copy in step.
+FIXED_PITCH_MAX_RPM_FRACTION = 1.30
+
+
 def fixed_pitch_cruise(inp, radius_m: float, thrust_per_rotor_N: float, V_ms: float,
                        chord_over_R, pitch_rad, rho: float = 1.225,
-                       max_rpm_fraction: float = 1.30, n_stations: int = 40,
+                       max_rpm_fraction: float = FIXED_PITCH_MAX_RPM_FRACTION,
+                       n_stations: int = 40,
                        section: Section | None = None) -> dict:
     """Cruise point of a FIXED-pitch blade: rotor SPEED is the only control, so the
     rpm is not chosen for efficiency — it is whatever meets the thrust. Returns
