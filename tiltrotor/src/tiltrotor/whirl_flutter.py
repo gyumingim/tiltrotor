@@ -86,8 +86,24 @@ def _pylon_overhang_m(dv) -> float:
     It is NOT read from the CAD here on purpose: in the quad-boom layout the fore/aft
     rotor arms differ and the cruise (airplane-mode) shaft geometry is not the hover
     CAD, so a config-representative ~1 R estimate is the honest screen-level value.
-    The whirl margin's sensitivity to this lever (and to R) is reported by the trade
-    study; see PROVENANCE_AUDIT.md for the value's basis and impact band."""
+    MEASURED SENSITIVITY (2026-08-28) — the value is uncertain but does not govern.
+    There is a physical reason to think it could be larger here: on the XV-15 the pylon
+    hangs off the WINGTIP and the elastic axis is the wing, so the lever is the pylon
+    length; on this airframe the rotors sit on BOOMS running fore and aft from the wing,
+    so a boom-root pivot would give a ~ the boom half-length (262 mm on the reference
+    design, 1.5x the picked 172 mm). Sweeping the lever over that whole disagreement and
+    beyond:
+
+        a = 100 mm -> V_whirl 76.0 m/s   2.36x required
+        a = 172 mm -> V_whirl 68.4 m/s   2.12x required   (picked)
+        a = 262 mm -> V_whirl 60.7 m/s   1.88x required   (boom-root geometry)
+        a = 360 mm -> V_whirl 54.0 m/s   1.68x required
+
+    A 3.6x swing in the lever leaves the design clearing whirl flutter by 1.68-2.36x
+    throughout. So this stays a picked constant on purpose: the honest treatment of an
+    uncertain screen-level value is to measure whether it governs, not to replace it
+    with a second estimate that looks more authoritative. It does not govern.
+    See PROVENANCE_AUDIT.md for the ledger entry."""
     return 0.6 * dv.mean_chord_m + 0.5 * dv.rotor_radius_m
 
 
