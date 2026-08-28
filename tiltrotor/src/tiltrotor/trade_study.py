@@ -89,6 +89,13 @@ _OAT_VARS: list[tuple[str, bool]] = [
     ("rotor_radius_m", False),
     ("taper", False),
     ("rotor_tip_speed_ms", True),
+    # Blade solidity is not an optimizer design variable, but it is arguably the
+    # strongest lever on this aircraft: the FLYABLE ROTOR WINDOW slides bodily with it.
+    # More blade area carries more thrust before stalling (the floor drops) AND needs
+    # less pitch to hover, so the tip angle reaches the cruise inflow angle sooner (the
+    # ceiling drops too). Measured: sigma 0.10 -> R 0.16-0.20 m, sigma 0.18 -> 0.12-0.16.
+    # Sweeping it here is how that shows up in a trade the user reads.
+    ("rotor_solidity", True),
 ]
 
 # The metrics reported for every sweep point.
@@ -105,11 +112,16 @@ _BETTER_HIGH = {"cruise_LD": True, "mtow_kg": False, "whirl_margin": True,
 _EPS = 1e-9
 
 
+SOLIDITY_RANGE = (0.06, 0.20)   # 2-3 printed blades at practical chord/R ratios
+
+
 def _bounds_of(inp: DesignInputs, name: str) -> tuple[float, float]:
     """(lo, hi) design bound for a variable, from inp.bounds (optimizer box) or the
     tip-speed range for the one non-optimizer knob."""
     if name == "rotor_tip_speed_ms":
         return TIP_SPEED_RANGE_MS
+    if name == "rotor_solidity":
+        return SOLIDITY_RANGE
     lo, hi = getattr(inp.bounds, name)
     return float(lo), float(hi)
 
@@ -174,6 +186,8 @@ def _apply_var(base_dv: DesignVars, inp: DesignInputs, name: str, value: float):
     """Return (dv, inp) with a single design var set to ``value`` (others at base)."""
     if name == "rotor_tip_speed_ms":
         return base_dv, replace(inp, rotor_tip_speed_ms=float(value))
+    if name == "rotor_solidity":
+        return base_dv, replace(inp, rotor_solidity=float(value))
     return replace(base_dv, **{name: float(value)}), inp
 
 
