@@ -131,6 +131,24 @@ def main():
         w(f"TILTROTOR — generated {datetime.date.fromisoformat(DATE)} "
           f"(budget={BUDGET}{', RBDO-robust' if ROBUST else ''})")
         w("=" * 60)
+        # Robust mode adds margin TARGETS, and at span 2.0 m they are not jointly
+        # reachable under the 7 kg class limit -- measured 2026-08-29, the lowest total
+        # robust penalty in the design box is 9.41 at MTOW 7.44 kg, over the ceiling and
+        # with seven buffers still unmet. Returning that compromise is fine; returning it
+        # as though the request had been met is not.
+        if ROBUST:
+            try:
+                from tiltrotor.optimize import robust_shortfall
+                _sf = robust_shortfall(dv, inp, r)
+                if _sf["all_met"]:
+                    w("ROBUST: every buffer met")
+                else:
+                    w("ROBUST: buffers NOT met -- this design is the least-bad "
+                      "compromise, not a satisfied requirement:")
+                    for _k, _v in sorted(_sf["unmet"].items()):
+                        w(f"    {_k:24s} short by {_v:.4f}")
+            except Exception as _e:
+                w(f"ROBUST: shortfall check skipped ({type(_e).__name__})")
         w(f"span {dv.span_m*1000:.0f}mm | AR {dv.aspect_ratio:.1f} | taper {dv.taper:.2f} | "
           f"sweep {dv.sweep_deg:.1f} | twist {dv.twist_deg:.1f} | airfoil {dv.airfoil}")
         # MTOW against the ceiling, on the line that reports MTOW. Until 2026-08-29 the

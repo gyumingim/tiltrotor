@@ -210,6 +210,76 @@ FLAP_WHIRL_MARGIN_TARGET = 1.15    # robust: FLAP V_whirl >= this * V_required (
 FLAP_WHIRL_PENALTY_WEIGHT = 8.0    # penalty weight on the flap-whirl-margin shortfall
 
 
+def robust_shortfall(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
+    """Which robust buffers this design does NOT meet, and by how much.
+
+    Robust mode adds margin targets on top of the deterministic gates. Nothing checked
+    whether they are jointly REACHABLE, and at span 2.0 m they are not: measured
+    2026-08-29 over the design box, the lowest total robust penalty is 9.41 at
+    MTOW 7.437 kg -- over the 7 kg class limit, and still far from zero, so the buffers
+    are unmet there too. The penalty rises as the aircraft gets LIGHTER (13.0 at 6.30 kg
+    against 9.4 at 7.44) because a smaller wing and rotor cannot carry the structural,
+    envelope, whirl and thrust margins, so the optimiser is pushed heavier until the
+    mass ceiling stops it. It then returns the least-bad compromise, and with the
+    regulatory ceiling now a counted limit state that design scores P_sys = 0.
+
+    A compromise is a fine thing to return. Returning it as if it satisfied the request
+    is not, so this says what was not met.
+    """
+    from .flight_envelope import corner_speed_closure, wing_cruise_CL
+    from .gust import pratt_gust_load
+    from .loadcases import MANOEUVRE_LIMIT_N as _NLIM
+    from .structures import compute_structures
+    from .thermal import thermal_analysis
+
+    out: dict[str, float] = {}
+    gust = pratt_gust_load(dv, inp, res, U_de_ms=ROBUST_GUST_DESIGN_MS)
+    worst_n = max(_NLIM, gust["n_total"])
+    sf = compute_structures(dv, inp, res, load_factor=worst_n).safety_factor
+    if sf < MIN_SAFETY_FACTOR + ROBUST_SF_BUFFER:
+        out["structural_sf"] = MIN_SAFETY_FACTOR + ROBUST_SF_BUFFER - sf
+
+    gm = gust["max_survivable_gust_ms"] / 9.0 - 1.0
+    if gm < ROBUST_GUST_HEADROOM:
+        out["gust_headroom"] = ROBUST_GUST_HEADROOM - gm
+
+    info = getattr(res, "prop_info", None) or {}
+    tm = info.get("hover_thrust_margin")
+    if tm is not None and tm < ROBUST_HOVER_THRUST_HEADROOM:
+        out["hover_thrust_headroom"] = ROBUST_HOVER_THRUST_HEADROOM - tm
+
+    cl = corner_speed_closure(dv, inp, res)
+    slack = cl["V_D"] / cl["V_A"] - 1.0 if cl["V_A"] > 0 else -1.0
+    if slack < ROBUST_ENVELOPE_HEADROOM:
+        out["envelope_headroom"] = ROBUST_ENVELOPE_HEADROOM - slack
+
+    room = (CRUISE_CL_SEPARATION_LIMIT - wing_cruise_CL(inp, res)) / CRUISE_CL_SEPARATION_LIMIT
+    if room < ROBUST_CL_HEADROOM:
+        out["cruise_cl_headroom"] = ROBUST_CL_HEADROOM - room
+
+    if inp.mtow_limit_kg:
+        cap = (1.0 - ROBUST_MTOW_HEADROOM) * inp.mtow_limit_kg
+        if res.mtow_kg > cap:
+            out["mtow_headroom_kg"] = res.mtow_kg - cap
+        if res.mtow_kg > inp.mtow_limit_kg:
+            out["mtow_limit_kg"] = res.mtow_kg - inp.mtow_limit_kg
+
+    th = thermal_analysis(dv, inp, res)
+    req = ROBUST_THERMAL_HOVER_FACTOR * inp.mission.hover_time_min
+    lim = th["hover_thermal_limit_min"]
+    if math.isfinite(lim) and lim < req:
+        out["hover_thermal_min"] = req - lim
+
+    return {
+        "unmet": out,
+        "all_met": not out,
+        "note": ("robust buffers this design does not reach. Non-empty means the "
+                 "returned design is the least-bad compromise, not a satisfied "
+                 "requirement -- at span 2.0 m the set is not jointly reachable under "
+                 "the 7 kg class limit."),
+    }
+
+
 def _robust_penalty(dv: DesignVars, inp: DesignInputs, res: Result, gust: dict) -> float:
     """RBDO-lite headroom on the reliability-GOVERNING constraints (gust load, hover
     thermal) plus the proprotor WHIRL-FLUTTER clearance the deterministic loop omits —
@@ -289,7 +359,12 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
     # robust: size to a STRONGER design gust so the wing carries gust headroom.
     design_gust_ms = ROBUST_GUST_DESIGN_MS if robust else 9.0
     gust = pratt_gust_load(dv, inp, res, U_de_ms=design_gust_ms)
-    worst_n = max(3.5, gust["n_total"])
+    # MANOEUVRE_LIMIT_N, not a literal 3.5. The constant was given a name and a
+    # provenance entry this session precisely because it is a DESIGN CHOICE under review
+    # (3.5 vs 3.0 is the first item on the user-decision list); a copy of its value here
+    # would not follow that decision.
+    from .loadcases import MANOEUVRE_LIMIT_N as _NLIM_DET
+    worst_n = max(_NLIM_DET, gust["n_total"])
     sf = compute_structures(dv, inp, res, load_factor=worst_n).safety_factor
     sf_target = MIN_SAFETY_FACTOR + (ROBUST_SF_BUFFER if robust else 0.0)
     if sf < sf_target:
