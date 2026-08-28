@@ -129,6 +129,73 @@ TRIM_TOL = 1e-3           # relative thrust tolerance; the trim bisections exit 
 #                           the model's own validated accuracy.
 
 
+def trim_collective_to_thrust(evaluate, target_N: float, lo_deg: float = -10.0,
+                              hi_deg: float = 40.0, n_scan: int = 13,
+                              n_refine: int = 22, tol: float = 0.02) -> dict:
+    """Bisect a collective offset onto a target thrust -- and SAY SO when it cannot.
+
+    `evaluate(collective_rad)` returns a BEMT result dict carrying "thrust_N".
+
+    Every collective trim here started life as a bare bisection: run a fixed number of
+    iterations, return whatever the last evaluation was. Two things break that.
+
+      * Thrust SATURATES past stall instead of rising, so the function is not monotonic
+        and a bisection can settle on the far side of the peak -- a blade that "makes
+        the thrust" only by being deeply separated.
+      * When the target is simply out of reach, the loop walks to a bracket END and
+        returns it as though it were a trim. The tell was two different disk loadings
+        coming back with IDENTICAL figures of merit (100 and 150 N/m^2 both at the low
+        bracket, 500 through 1000 N/m^2 all at the high one).
+
+    So: scan the range, take the FIRST crossing (the unstalled side of the peak),
+    refine inside that bracket, and report `trimmed` either way. Callers that compare
+    two rotors must check it -- comparing an untrimmed rotor against a trimmed one is
+    not a comparison.
+    """
+    pts = []
+    for i in range(n_scan):
+        d = lo_deg + (hi_deg - lo_deg) * i / (n_scan - 1)
+        pts.append((math.radians(d), evaluate(math.radians(d))))
+    thrusts = [r["thrust_N"] for _, r in pts]
+
+    a = b = None
+    for (ra, va), (rb, vb) in zip(pts, pts[1:]):
+        if (va["thrust_N"] - target_N) * (vb["thrust_N"] - target_N) <= 0.0:
+            a, b = ((ra, rb) if va["thrust_N"] <= vb["thrust_N"] else (rb, ra))
+            break
+
+    if a is None:
+        short = max(thrusts) < target_N
+        pick = (max(pts, key=lambda p: p[1]["thrust_N"]) if short
+                else min(pts, key=lambda p: p[1]["thrust_N"]))
+        return {"result": pick[1], "collective_rad": pick[0],
+                "collective_deg": math.degrees(pick[0]), "trimmed": False,
+                "trim_error": pick[1]["thrust_N"] / target_N - 1.0 if target_N else 0.0,
+                "trim_reason": (
+                    f"blade cannot reach {target_N:.2f} N anywhere in "
+                    f"{lo_deg:.0f}..{hi_deg:.0f} deg collective (max {max(thrusts):.2f} N)"
+                    if short else
+                    f"blade makes {min(thrusts):.2f} N even at {lo_deg:.0f} deg, above "
+                    f"the {target_N:.2f} N target")}
+
+    out, mid = None, 0.5 * (a + b)
+    for _ in range(n_refine):
+        mid = 0.5 * (a + b)
+        out = evaluate(mid)
+        if abs(out["thrust_N"] - target_N) <= TRIM_TOL * target_N:
+            break
+        if out["thrust_N"] < target_N:
+            a = mid
+        else:
+            b = mid
+    err = out["thrust_N"] / target_N - 1.0 if target_N else 0.0
+    return {"result": out, "collective_rad": mid, "collective_deg": math.degrees(mid),
+            "trimmed": abs(err) <= tol, "trim_error": err,
+            "trim_reason": "" if abs(err) <= tol else
+            f"bisection closed {err:+.1%} off the target thrust"}
+
+
+
 def _prandtl_F(x: float, phi: float, n_blades: int) -> float:
     """Prandtl tip-loss factor. Also applies the root loss at the hub cut-out."""
     s = abs(math.sin(phi))
@@ -517,18 +584,14 @@ def hover_performance(inp, radius_m: float, thrust_per_rotor_N: float,
     fixed-pitch multirotor actually does.
     """
     omega_h = inp.rotor_tip_speed_ms / radius_m
-    lo, hi = math.radians(-10.0), math.radians(40.0)
-    out = None
-    for _ in range(40):
-        mid = 0.5 * (lo + hi)
-        out = bemt_hover_nl(omega_h, radius_m, inp.rotor_blades, chord_over_R,
-                            lambda x, m=mid: pitch_rad(x) + m, rho)
-        if out["thrust_N"] < thrust_per_rotor_N:
-            lo = mid
-        else:
-            hi = mid
+    tr = trim_collective_to_thrust(
+        lambda m: bemt_hover_nl(omega_h, radius_m, inp.rotor_blades, chord_over_R,
+                                lambda x, mm=m: pitch_rad(x) + mm, rho),
+        thrust_per_rotor_N)
+    out = tr["result"]
     return {"FM": out["FM"], "power_W": out["power_W"], "thrust_N": out["thrust_N"],
-            "collective_deg": math.degrees(0.5 * (lo + hi))}
+            "collective_deg": tr["collective_deg"], "trimmed": tr["trimmed"],
+            "trim_error": tr["trim_error"], "trim_reason": tr["trim_reason"]}
 
 
 def fixed_pitch_hover(inp, radius_m: float, thrust_per_rotor_N: float,
@@ -795,16 +858,13 @@ def tip_loss_headroom(inp, radius_m: float, thrust_per_rotor_N: float,
     saved = globals()["_prandtl_F"]
 
     def _trim() -> dict:
-        lo, hi = math.radians(-10.0), math.radians(40.0)
-        out = None
-        for _ in range(45):
-            mid = 0.5 * (lo + hi)
-            out = bemt_hover_nl(omega, radius_m, inp.rotor_blades, chord_over_R,
-                                lambda x, m=mid: pitch_rad(x) + m, rho, section=section)
-            if out["thrust_N"] < thrust_per_rotor_N:
-                lo = mid
-            else:
-                hi = mid
+        tr = trim_collective_to_thrust(
+            lambda m: bemt_hover_nl(omega, radius_m, inp.rotor_blades, chord_over_R,
+                                    lambda x, mm=m: pitch_rad(x) + mm, rho,
+                                    section=section),
+            thrust_per_rotor_N)
+        out = dict(tr["result"])
+        out["trimmed"] = tr["trimmed"]
         return out
 
     def _root_only(x, phi, n_blades):
@@ -827,6 +887,10 @@ def tip_loss_headroom(inp, radius_m: float, thrust_per_rotor_N: float,
 
     gain = (perfect_tip["FM"] / base["FM"] - 1.0) if base["FM"] > 0 else 0.0
     return {
+        # A headroom measured between two rotors that were never trimmed to the same
+        # thrust is not a headroom. Comparing at fixed collective once showed tip loss
+        # IMPROVING figure of merit, which is how that lesson was learned.
+        "trimmed": bool(base.get("trimmed") and perfect_tip.get("trimmed")),
         "FM_as_modelled": base["FM"], "FM_perfect_tip": perfect_tip["FM"],
         "FM_no_tip_or_root_loss": no_loss["FM"],
         "available_FM_gain": gain,
