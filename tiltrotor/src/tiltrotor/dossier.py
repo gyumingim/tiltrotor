@@ -1629,6 +1629,11 @@ def _page_vv(dv, inp, res, D, overall):
                            f"{_cl['cruise_speed_required_ms']:.1f} m/s)")
         elif _cl["V_D"] / _cl["V_A"] - 1.0 < 0.02:
             caveats.append("- V-n envelope closes by <2%")
+            # and the cheap way out, at the point where it bites: the wing is sized by
+            # the design gust, so the manoeuvre limit is nearly free to lower
+            _nreq = _cl.get("manoeuvre_limit_for_5pct_slack")
+            if _nreq and _nreq < _cl.get("manoeuvre_limit_used", 99.0):
+                caveats.append(f"  (manoeuvre limit {_nreq:.1f} would give 5% slack)")
         _ar = blade_ar_standing(inp)
         if _ar["standing"] == "extrapolated":
             caveats.append(f"- blade AR {_ar['blade_aspect_ratio']:.1f} outside "
