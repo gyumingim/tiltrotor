@@ -293,3 +293,40 @@ if __name__ == "__main__":
     for met in _SENS_METRICS:
         print(f"  {s['guidance'][met]}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_oat_says_why_a_metric_has_no_direction():
+    """"No trend" and "could not measure" are different answers, and the docs confused them.
+
+    The OAT reports a monotone `direction` per metric and omits "0" from the trade line.
+    That is honest as far as it goes, but silence reads as "this metric does not depend
+    on this variable". For `system_reliability` at screening resolution that is simply
+    false: P_sys on this design is 0.02-0.08 and the screen runs `n_rel=8`, so every
+    point returns 0 successes and the entire column is 0.0 -- for EVERY variable.
+
+    STATUS carried "신뢰성은 span(−, 돌풍)" as actionable guidance off exactly that
+    column, alongside two more claims the live sweep contradicts. So each metric now
+    reports WHY it has no direction, and the reliability case names the fix (raise
+    n_rel) instead of leaving a reader to infer independence.
+    """
+    s = _oat()
+    for var, sw in s["sweeps"].items():
+        res = sw["metric_resolution"]
+        assert set(res) == set(s["metrics"]), f"{var} missing a metric resolution"
+        for met, r in res.items():
+            assert r.startswith(("resolved", "varies_non_monotonically",
+                                 "unresolved_constant", "too_few_feasible_points")), r
+            # a claimed direction must come with a claimed resolution and vice versa
+            if sw["directions"][met] in ("+", "-"):
+                assert r == "resolved", (
+                    f"{var}/{met} reports direction {sw['directions'][met]} but "
+                    f"resolution {r!r}")
+
+    rel = {v: sw["metric_resolution"]["system_reliability"]
+           for v, sw in s["sweeps"].items()}
+    assert all(r.startswith("unresolved_constant") for r in rel.values()), (
+        f"the reliability column now resolves at n_rel={s['reliability_n']}: {rel}. "
+        "That is good news -- go and give STATUS the dominant reliability driver it has "
+        "been missing since the old claim was withdrawn")
+    assert all("raise n_rel" in r for r in rel.values()), (
+        "the unresolved reliability column must name its own fix")

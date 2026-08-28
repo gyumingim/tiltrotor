@@ -343,10 +343,32 @@ def one_at_a_time(inp: DesignInputs, base_dv: DesignVars | None = None,
         directions = {met: _direction([r["value"] for r in rows],
                                       [r[met] for r in rows]) for met in _OAT_METRICS}
         n_feas = sum(1 for r in rows if r["feasible"])
+        # WHY a metric has no direction matters as much as the direction. A column that
+        # is IDENTICAL at every feasible point reads as "this metric does not depend on
+        # this variable", and for `system_reliability` at screening n_rel that is simply
+        # false: P_sys here is 0.02-0.08, so an 8-sample MC returns 0 successes at every
+        # point and the whole column is 0.0. STATUS carried "reliability <- span(-)" off
+        # exactly that column. Say unresolved, and say what it would take.
+        resolution = {}
+        for met in _OAT_METRICS:
+            vals = [r[met] for r in rows
+                    if r["feasible"] and isinstance(r[met], (int, float))
+                    and math.isfinite(r[met])]
+            if len(vals) < 2:
+                resolution[met] = "too_few_feasible_points"
+            elif max(vals) - min(vals) <= _EPS:
+                resolution[met] = ("unresolved_constant"
+                                   + (f" (MC step is 1/{n_rel}; raise n_rel)"
+                                      if met == "system_reliability" else ""))
+            elif directions[met] in ("+", "-"):
+                resolution[met] = "resolved"
+            else:
+                resolution[met] = "varies_non_monotonically"
         sweeps[name] = {
             "variable": name, "is_input": is_input, "bound": [lo, hi],
             "n_points": n_points_actual, "n_feasible": n_feas,
             "points": rows, "directions": directions,
+            "metric_resolution": resolution,
             "trade": _oat_trade_line(name, directions),
         }
 
