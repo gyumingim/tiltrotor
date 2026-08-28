@@ -104,8 +104,16 @@ def main():
         w("=" * 60)
         w(f"span {dv.span_m*1000:.0f}mm | AR {dv.aspect_ratio:.1f} | taper {dv.taper:.2f} | "
           f"sweep {dv.sweep_deg:.1f} | twist {dv.twist_deg:.1f} | airfoil {dv.airfoil}")
+        # MTOW against the ceiling, on the line that reports MTOW. Until 2026-08-29 the
+        # summary printed a 7.23 kg aircraft under a 7 kg requirement without comment.
+        _lim = inp.mtow_limit_kg
+        _v = ""
+        if _lim:
+            _over = r.mtow_kg / _lim - 1.0
+            _v = (f"  [OVER the {_lim:.0f}kg limit by {_over:+.1%}]" if _over > 0
+                  else f"  [{-_over:.1%} under the {_lim:.0f}kg limit]")
         w(f"rotor R {dv.rotor_radius_m*1000:.0f}mm x{inp.n_rotors} | MTOW {r.mtow_kg:.2f}kg | "
-          f"battery {r.battery_kg:.2f}kg")
+          f"battery {r.battery_kg:.2f}kg{_v}")
         w(f"cruise L/D {r.cruise_LD:.1f} | hover {r.hover_power_W:.0f}W | cruise {r.cruise_power_W:.0f}W")
         w(f"fuselage {lay.fus_len_mm:.0f}x{lay.fus_width_mm:.0f}x{lay.fus_height_mm:.0f}mm | "
           f"static margin {r.static_margin*100:.0f}%")
