@@ -134,6 +134,15 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
     # --- Flutter clearance. flutter_margin = V_flutter / (1.15 * V_dive); g = margin - 1.
     #     modal={"available": False} forces the analytical cantilever-frequency
     #     fallback (no CalculiX / Docker) so it is cheap per sample.
+    #
+    #     KNOWN OPTIMISM, stated rather than fudged: this is the stiff solid-wing
+    #     model. `flutter_shell.py` runs the same p-k on the REAL thin-walled shell and
+    #     measured V_flutter 130 -> 71 m/s (margin 4.0 -> 2.2x) -- the closed airfoil
+    #     keeps bending stiffness while the single-cell torsion box softens, so the two
+    #     modes coalesce. It still cleared, which is why this constraint is not the
+    #     governing one either way; but the P reported here belongs to a wing stiffer
+    #     than the one that gets printed. Applying a knockdown from a single measurement
+    #     on a different design would manufacture precision, so it is reported instead.
     fl = flutter_pk(dv, inp, res, modal={"available": False})
     fm = fl["flutter_margin"]
     g_flutter = (fm - 1.0) if math.isfinite(fm) else BETA_CLAMP   # inf margin => strongly satisfied
@@ -194,7 +203,13 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
 _G_DEFS = {
     "structural_sf": "g = safety_factor(worst of 3.5g maneuver & gust) - 1.6",
     "gust_load": "g = max_survivable_gust / 9.0 m/s - 1  (gust load factor <= 3.5g limit)",
-    "flutter": "g = flutter_margin - 1,  flutter_margin = V_flutter / (1.15 * V_dive)",
+    "flutter": "g = flutter_margin - 1,  flutter_margin = V_flutter / (1.15 * V_dive) "
+               "-- on the SOLID-wing modal model; the realistic thin-walled shell wing "
+               "flutters about 45% lower (measured 130 -> 71 m/s, margin 4.0 -> 2.2x, "
+               "flutter_shell.py) because its torsion mode softens and coalesces with "
+               "bending. It still cleared there, so this P is optimistic but the "
+               "constraint does not change hands. The shell model needs CalculiX and "
+               "cannot sit in the sampling loop.",
     "thermal": "g = +1 if hover thermal_ok else -1 (binary)",
     "vn_envelope": "g = V_D/V_A - 1,  V_A = V_stall*sqrt(n_max), V_D = 1.4*V_cruise",
     "hover_thrust": "g = MAX_DISK_LOADING / hover_disk_loading - 1",
