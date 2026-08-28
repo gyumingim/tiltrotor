@@ -13,7 +13,7 @@ from tiltrotor.layout import compute_layout
 from tiltrotor.mission import evaluate
 
 DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
 
 
 def test_geometry_area_matches():
@@ -29,12 +29,33 @@ def test_both_tilt_configs_feasible():
         assert r.cruise_LD > 3
 
 
-def test_front2_costs_more_than_all4():
-    """Stopping the rear rotors must raise cruise power (extra drag)."""
+def test_front2_trades_drag_for_propulsive_efficiency():
+    """Stopping the rear rotors costs DRAG and buys EFFICIENCY, and the second wins.
+
+    This test used to assert that FRONT2 must raise cruise power, on the reasoning
+    that stopped blades add drag and nothing else changes. Measured against the
+    validated blade model (2026-08-28), the second half of that reasoning was wrong:
+
+      * the drag cost is real and still asserted below (L/D 12.6 -> 10.5 here);
+      * but the two rotors that keep turning each carry TWICE the cruise thrust, and
+        these rotors are hover-sized, so doubling their thrust coefficient moves them
+        much closer to the advance ratio where a propeller is efficient
+        (eta 0.46 -> 0.57);
+      * and with the rear pair stopped, nothing sits in a powered rotor's wake, so the
+        24% fore/aft interference loss does not occur at all.
+
+    Net: cruise power FALLS (341 -> 260 W) and so does MTOW. The win is conditional on
+    the stopped rotors being parked streamwise or folded — see
+    tests/test_design_window.py::test_front2_only_wins_if_the_stopped_rotors_are_parked_properly.
+    """
     a = evaluate(DV, DesignInputs(tilt=TiltConfig.ALL4))
     f = evaluate(DV, DesignInputs(tilt=TiltConfig.FRONT2))
-    assert f.cruise_power_W > a.cruise_power_W
-    assert f.cruise_LD < a.cruise_LD
+    assert f.cruise_LD < a.cruise_LD, "stopped blades must still cost drag"
+    assert f.cruise_prop_eta > a.cruise_prop_eta, (
+        "the surviving rotors must run at a higher thrust coefficient")
+    assert f.cruise_power_W < a.cruise_power_W, (
+        "the efficiency gain must outweigh the drag cost; if it no longer does, the "
+        "FRONT2 recommendation in STATUS.md needs re-deriving")
 
 
 def test_weight_balance():

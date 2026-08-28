@@ -106,7 +106,7 @@ def test_bemt_fm_limit_cd0_zero():
     physical clamp min(max(FM, 0.3), 0.85), so the exact expected output is
     min(1/kappa, 0.85) = 0.85 (1/1.15 = 0.8696 > 0.85). Verifies BOTH the limit
     algebra and that the clamp engages exactly where it should."""
-    fm = figure_of_merit_bemt(thrust_per_rotor_N=16.0, rotor_radius_m=0.28,
+    fm = figure_of_merit_bemt(thrust_per_rotor_N=16.0, rotor_radius_m=0.18,
                               rho=1.225, tip_speed_ms=110.0, solidity=0.10,
                               blade_cd0=0.0)
     assert abs(fm - min(1.0 / KAPPA_INDUCED, 0.85)) < 1e-12

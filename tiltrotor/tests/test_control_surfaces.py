@@ -19,7 +19,7 @@ from tiltrotor.layout import compute_layout
 from tiltrotor import flight
 
 DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
 
 
 def _cs():

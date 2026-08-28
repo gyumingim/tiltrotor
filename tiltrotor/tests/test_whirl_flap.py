@@ -16,7 +16,7 @@ from tiltrotor.mission import evaluate
 from tiltrotor.whirl_flutter_flap import whirl_flutter_flap
 
 DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
 
 
 def _run(nu=1.05):
@@ -44,16 +44,35 @@ def test_stable_at_low_speed():
         f"least-stable mode not damped at low speed: {d['damping_low_speed']}"
 
 
-def test_flap_and_rigid_same_order():
-    """Flap and rigid whirl-flutter speeds must be the same order of magnitude and
-    the rigid baseline must be returned for a direct comparison."""
+def test_gimbal_flap_is_destabilising_versus_the_rigid_baseline():
+    """The claim this module actually makes: gimbal flap LOWERS the whirl-flutter speed.
+
+    This test used to require the two speeds within a factor of ~3. That band was an
+    expectation calibrated on the old 0.28 m reference rotor, not a physical law, and
+    it broke when the reference moved into the flyable window (0.18 m): the flap speed
+    is nearly independent of rotor radius here (~17.8 m/s) while the RIGID speed rises
+    as the rotor shrinks (66 m/s at 0.20 m, 94 m/s at 0.16 m), so the ratio leaves the
+    band with nothing physical having gone wrong. The model's claim is the SIGN, so
+    that is what is asserted.
+
+    APPLICABILITY, which the old test never stated: this module models a GIMBALLED /
+    flapping proprotor (XV-15, V-22). This aircraft has fixed-pitch props rigidly
+    mounted on the nacelles and no gimbal, so ~17.8 m/s is the flutter speed of an
+    architecture we do not have — an architecture comparison, NOT a clearance for the
+    built design. The rigid model is the one that describes this airframe, and it
+    clears the envelope with room (66-94 m/s against a 20 m/s cruise). Worth keeping
+    visible precisely because it says a gimballed version would flutter BELOW cruise.
+    """
     d = _run()
     rigid = d["V_whirl_flutter_rigid_ms"]
+    flap = d["V_whirl_flutter_flap_ms"]
     assert math.isfinite(rigid) and rigid > 0            # baseline present & sane
     assert "rigid_baseline" in d and d["rigid_baseline"]["V_whirl_flutter_ms"] == rigid
-    ratio = d["flap_over_rigid_ratio"]
-    assert 0.3 <= ratio <= 3.0, \
-        f"flap/rigid flutter-speed ratio {ratio} not within an order of magnitude"
+    assert math.isfinite(flap) and flap > 0
+    assert flap < rigid, (
+        "gimbal flap must LOWER the whirl-flutter speed; if it now raises it, the "
+        "coupling sign in whirl_flutter_flap has changed")
+    assert 0.05 <= d["flap_over_rigid_ratio"] < 1.0
 
 
 def test_flap_frequency_reported():

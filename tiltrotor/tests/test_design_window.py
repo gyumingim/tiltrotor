@@ -1,0 +1,286 @@
+"""The conversion corridor, and the rotor-size window it exposed.
+
+Two things are locked here.
+
+**The corridor must be capable of failing.** Until 2026-08-28 both of its margins were
+defined as multiples of the hover values, and the corridor's worst point IS hover
+(T_req = hypot(W-L, D) peaks at V=0 where L=D=0, giving exactly W). So the check
+reduced to "hover thrust versus twice hover thrust" and returned exactly 2.0000 and
+2.8284 for every design — measured across aircraft from 5.16 kg to 13.94 kg. A check
+that cannot fail is not a check; it is the input assumption restated, and optimize.py
+was using `corridor_exists` as a constraint that could never bind.
+
+**The rotor-size window must stay visible.** A fixed-pitch proprotor is bounded on
+both sides:
+
+    lower — disk loading too high: hover needs more blade pitch than the section can
+            carry, so the blade stalls before it makes the thrust.
+    upper — disk loading too low: the hover-trimmed blade angle falls BELOW the cruise
+            inflow angle atan(V_cruise / V_tip), and the blade windmills instead of
+            propelling.
+
+The upper condition does not depend on rotor radius at all (tip speed is fixed), while
+the hover-trimmed pitch falls with disk loading — which is what creates a ceiling.
+`mission.evaluate` used to hide both ends by falling back to the flat ETA_PROP_CRUISE,
+reporting a comfortable aircraft that could not fly.
+"""
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tiltrotor import flight, mission, prop_forward as pf
+from tiltrotor.config import DesignInputs, DesignVars
+
+
+def _dv(R, span=2.0, ar=9.0, taper=0.6, sweep=2.0):
+    return DesignVars(span_m=span, aspect_ratio=ar, taper=taper, sweep_deg=sweep,
+                      twist_deg=-2.0, rotor_radius_m=R, airfoil="naca4412")
+
+
+def flyable_window(inp=None, span=2.0, ar=9.0, lo=0.10, hi=0.34, step=0.005):
+    """The rotor radii that actually fly, found by scanning rather than hardcoded.
+
+    The window MOVES whenever anything changes MTOW — a heavier motor model, a
+    different payload, a different wing. Pinning a radius in these tests meant every
+    such change broke them for a reason that had nothing to do with what they test.
+    """
+    inp = inp or DesignInputs()
+    out = []
+    R = lo
+    while R <= hi + 1e-9:
+        if mission.evaluate(_dv(round(R, 4), span=span, ar=ar), inp).feasible:
+            out.append(round(R, 4))
+        R += step
+    return out
+
+
+_WINDOW = flyable_window()
+assert _WINDOW, "no flyable rotor radius at all — every test below is meaningless"
+R_MID = _WINDOW[len(_WINDOW) // 2]          # a design comfortably inside the window
+R_TOO_SMALL = max(0.10, _WINDOW[0] - 0.04)  # below the hover-stall floor
+R_TOO_BIG = _WINDOW[-1] + 0.06              # above the cruise-windmill ceiling
+
+DV = _dv(R_MID)
+
+
+def test_the_corridor_can_actually_fail():
+    """The anti-tautology guard, stated as the property that matters.
+
+    Asking only "do the margins differ between designs?" is a weak test, and it would
+    be weak even if the old code had passed it. At the HOVER end the answer is nearly
+    constant for a real reason rather than a circular one: a fixed-pitch blade's thrust
+    scales as Omega^2 even past stall, so any blade that hovers at 100% rotor speed
+    makes about (1.40)^2 = 1.96 times that at the speed limit. The margin at hover is
+    therefore set by how far the MOTORS can overspeed the rotor, not by the blade.
+
+    What the corridor could not do before, and must be able to do now, is FAIL — the
+    forward-flight end, where a hover-pitched blade windmills instead of propelling.
+    """
+    inp = DesignInputs()
+    ok = mission.evaluate(_dv(R_MID), inp)
+    assert ok.feasible
+    assert flight.transition_corridor(_dv(R_MID), inp, ok)["corridor_exists"]
+
+    # A rotor past the window's upper edge cannot transition. It is rejected by
+    # mission.evaluate now, so build the corridor call on a flyable weight and a
+    # too-large rotor to exercise the corridor itself.
+    big = _dv(R_TOO_BIG)
+    cor = flight.transition_corridor(big, inp, ok)
+    assert not cor["corridor_exists"], (
+        "a 0.34 m fixed-pitch rotor windmills in cruise; if the corridor now passes "
+        "it, the corridor is back to reporting an assumption")
+    assert cor["min_thrust_margin"] < 1.0
+
+    # and the hover-end margin must at least track the overspeed limit it comes from
+    cor_ok = flight.transition_corridor(_dv(R_MID), inp, ok)
+    expected = flight.MAX_ROTOR_SPEED_FRACTION ** 2
+    assert 0.8 * expected < cor_ok["achievable_TW"] < 1.3 * expected, (
+        "achievable T/W should follow (max rotor speed fraction)^2; if it does not, "
+        "the stated mechanism for control authority is wrong")
+
+
+def test_corridor_thrust_comes_from_the_blade_not_a_target():
+    res = mission.evaluate(DV, DesignInputs())
+    cor = flight.transition_corridor(DV, DesignInputs(), res)
+    assert cor["thrust_from_blade"], "the corridor fell back to the assumed T/W"
+    assert cor["T_max_N"] != cor["T_max_assumed_N"], (
+        "available thrust equals the old TW_CONTROL_TARGET*W exactly; that is a "
+        "coincidence worth investigating, not a pass")
+    assert cor["blade_helical_tip_mach"] <= flight.MAX_HELICAL_TIP_MACH + 1e-9
+
+
+def test_reaching_control_thrust_costs_rotor_speed_and_that_is_reported():
+    """T/W ~2 is reachable, but only by overspeeding the rotor — which is a premise
+    about ROTOR SPEED, and its Mach and electrical cost must be visible."""
+    res = mission.evaluate(DV, DesignInputs())
+    cor = flight.transition_corridor(DV, DesignInputs(), res)
+    assert cor["blade_rotor_speed_fraction"] > 1.0, (
+        "if the design tip speed already delivers the control thrust, say so — but "
+        "on this airframe it does not")
+    assert 1.5 < cor["achievable_TW"] < 3.5, (
+        f"achievable T/W {cor['achievable_TW']:.2f} is implausible for a VTOL")
+
+
+def test_the_rotor_size_window_is_bounded_on_both_sides():
+    """Small rotors stall in hover, large rotors windmill in cruise, and BOTH must be
+    reported as infeasible rather than papered over with the flat efficiency."""
+    inp = DesignInputs()
+    small = mission.evaluate(_dv(R_TOO_SMALL), inp)
+    good = mission.evaluate(_dv(R_MID), inp)
+    large = mission.evaluate(_dv(R_TOO_BIG), inp)
+    assert not small.feasible and "hover" in small.reason.lower(), (
+        f"a 0.12 m rotor cannot hover this aircraft; got {small.feasible}/{small.reason}")
+    assert good.feasible
+    assert not large.feasible, "a 0.30 m fixed-pitch rotor cannot make cruise thrust"
+    assert "cruise" in large.reason.lower() or "rotor speed" in large.reason.lower()
+
+
+def test_the_upper_bound_is_the_cruise_inflow_angle_not_the_twist():
+    """The ceiling is set by blade angle versus inflow angle, not by the washout —
+    verified by sweeping the washout across its whole range at a too-large rotor."""
+    inp = DesignInputs()
+    R = R_TOO_BIG
+    dv = _dv(R)
+    # thrust levels from the last feasible design, so the blade is asked for real work
+    ref = mission.evaluate(_dv(R_MID), inp)
+    from tiltrotor.propulsion import hover_download_factor
+    W = ref.mtow_kg * 9.81
+    t_hover = hover_download_factor(dv, inp) * W / inp.n_rotors
+    t_cruise = W / ref.cruise_LD / inp.n_rotors
+    for washout in (20.0, 35.0, 50.0, 65.0):
+        chord, pitch, info = pf.design_blade_for_hover(inp, R, t_hover, washout, "ellipse")
+        if not info["pitch_solved"]:
+            continue
+        cr = pf.fixed_pitch_cruise(inp, R, t_cruise, inp.mission.cruise_speed_ms,
+                                   chord, pitch)
+        assert not cr["feasible"], (
+            f"washout {washout} rescued a {R} m rotor — if real, the ceiling story "
+            "changed and this test needs rewriting WITH the reason")
+
+    # and the stated mechanism: tip blade angle below the cruise inflow angle
+    inflow_deg = math.degrees(math.atan2(inp.mission.cruise_speed_ms,
+                                         inp.rotor_tip_speed_ms))
+    _c, _p, info = pf.design_blade_for_hover(inp, R, t_hover, inp.blade_washout_deg,
+                                             inp.blade_chord_shape)
+    assert info["tip_pitch_deg"] < inflow_deg, (
+        f"tip blade angle {info['tip_pitch_deg']:.1f} deg is above the cruise inflow "
+        f"angle {inflow_deg:.1f} deg, so the stated reason for the ceiling is wrong")
+
+
+def test_infeasibility_says_which_limit_was_hit():
+    """The window depends on cruise speed and tip speed, so 'infeasible' alone is not
+    actionable — the reason must name the boundary."""
+    inp = DesignInputs()
+    for R in (R_TOO_SMALL, R_TOO_BIG):
+        res = mission.evaluate(_dv(R), inp)
+        assert not res.feasible
+        assert res.reason and len(res.reason) > 20
+        assert "proprotor" in res.reason.lower()
+
+
+def test_raising_tip_speed_moves_the_window_DOWN_not_up():
+    """A counter-intuitive result, and a correction to my own first explanation.
+
+    I predicted that raising the rotor tip speed would shrink the cruise inflow angle
+    atan(V/V_tip) and so RAISE the rotor-size ceiling. Measured, it does the opposite,
+    because both sides of that comparison move: the hover-trimmed blade angle follows
+    CT = T/(rho A V_tip^2) and falls as V_tip^-2, while the inflow angle falls only as
+    V_tip^-1. The pitch loses the race, so a faster-turning rotor hits the windmilling
+    ceiling at a SMALLER radius.
+
+    Locked because the intuitive version is the one a future change is likely to
+    "restore".
+    """
+    def window(tip_speed):
+        ok = flyable_window(DesignInputs(rotor_tip_speed_ms=tip_speed),
+                            lo=0.08, hi=0.40, step=0.01)
+        return (ok[0], ok[-1]) if ok else None
+
+    # 110 is the design tip speed; at 90 the window closes entirely on this airframe,
+    # which is itself the same effect taken further.
+    slow, fast = window(110.0), window(140.0)
+    assert slow and fast, "both tip speeds should leave some flyable rotor size"
+    assert fast[1] < slow[1], (
+        f"raising tip speed 110->140 m/s moved the ceiling {slow[1]:.2f} -> {fast[1]:.2f} m; "
+        "it must move DOWN, because hover pitch falls as V_tip^-2 while the cruise "
+        "inflow angle falls only as V_tip^-1")
+    assert fast[0] < slow[0], "the floor moves down with it, for the same reason"
+
+
+def test_front2_only_wins_if_the_stopped_rotors_are_parked_properly():
+    """FRONT2 is recommended because it doubles thrust coefficient on the running
+    rotors AND removes the fore/aft wake loss. But its entire cost is the drag of the
+    two stopped rotors, and a FIXED-PITCH prop cannot feather — there is no pitch
+    mechanism. So the win is conditional on folding props or an ESC that parks the
+    blades streamwise. Measured, the recommendation flips between Cd 0.4 and 0.8.
+
+    Locked so the conditional cannot be dropped when the recommendation is repeated.
+    """
+    from tiltrotor.config import TiltConfig
+    import tiltrotor.mission as M
+    dv = _dv(R_MID, ar=11.0)
+    base = M.STOPPED_BLADE_CD
+    try:
+        all4 = M.evaluate(dv, DesignInputs(tilt=TiltConfig.ALL4))
+        assert all4.feasible
+        M.STOPPED_BLADE_CD = 0.15                       # parked streamwise
+        parked = M.evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2))
+        assert parked.feasible and parked.mtow_kg < all4.mtow_kg, (
+            "with the rotors parked, FRONT2 must win — that is the recommendation")
+        M.STOPPED_BLADE_CD = 0.80                       # stopped at a random azimuth
+        sloppy = M.evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2))
+        assert (not sloppy.feasible) or sloppy.mtow_kg > all4.mtow_kg, (
+            "if badly-parked stopped rotors no longer cost anything, the drag model "
+            "changed and the FRONT2 recommendation needs re-deriving")
+    finally:
+        M.STOPPED_BLADE_CD = base
+
+
+def test_the_return_leg_flies_on_the_blade_it_was_built_with():
+    """A delivery aircraft drops its payload and comes home lighter. That must work.
+
+    It also guards a mistake I made while mapping the window: sweeping payload while
+    RE-DESIGNING the blade at each weight said the empty aircraft could not cruise,
+    which would have been an alarming false alarm. A real aircraft has one blade. Built
+    for the loaded case, it carries MORE pitch than the empty aircraft needs, so the
+    rotor simply turns slower on the way home.
+
+    The window constrains the DESIGN POINT — which weight you size the blade for — not
+    the range of weights the finished aircraft can fly at.
+    """
+    from tiltrotor.config import TiltConfig
+    from tiltrotor.propulsion import hover_download_factor
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
+    dv = _dv(R_MID)
+    loaded = mission.evaluate(dv, inp)
+    assert loaded.feasible
+    W_full = loaded.mtow_kg * 9.81
+    chord, pitch, info = pf.design_blade_for_hover(
+        inp, R_MID, hover_download_factor(dv, inp) * W_full / inp.n_rotors,
+        inp.blade_washout_deg, inp.blade_chord_shape)
+    assert info["pitch_solved"]
+
+    n_powered = inp.n_rotors - mission._n_stopped_rotors(inp)
+    last_frac = None
+    for dropped in (0.0, 1.0, 2.0):                  # kg of payload released
+        W = W_full - dropped * 9.81
+        t_cruise = W / loaded.cruise_LD / n_powered
+        cr = pf.fixed_pitch_cruise(inp, R_MID, t_cruise, inp.mission.cruise_speed_ms,
+                                   chord, pitch)
+        assert cr["feasible"], (
+            f"cannot cruise home after dropping {dropped} kg — the aircraft would be "
+            "stranded at the delivery point")
+        if last_frac is not None:
+            assert cr["rpm_fraction"] < last_frac, (
+                "a lighter aircraft on the same blade must need LESS rotor speed")
+        last_frac = cr["rpm_fraction"]
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for fn in fns:
+        fn()
+        print(f"PASS {fn.__name__}")
+    print(f"\n{len(fns)} tests passed.")

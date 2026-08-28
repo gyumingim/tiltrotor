@@ -205,7 +205,7 @@ if __name__ == "__main__":   # pragma: no cover
     from .config import DesignInputs, DesignVars
     from .mission import evaluate
     dv = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                    twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                    twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
     inp = DesignInputs()
     d = dynamic_inflow_hover(dv, inp, evaluate(dv, inp))
     print(f"v_h            = {d['v_h']:.3f} m/s")

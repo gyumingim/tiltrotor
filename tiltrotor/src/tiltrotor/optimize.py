@@ -109,6 +109,14 @@ CRUISE_CL_SEPARATION_LIMIT = 0.75
 # more reliable, whirl-safer design at some MTOW/L-D cost. The default (robust=False)
 # path is byte-for-byte unchanged.
 ROBUST_SF_BUFFER = 0.20            # require SF >= MIN_SAFETY_FACTOR + this (1.6 -> 1.8)
+# Headroom on the FLYABLE-ROTOR WINDOW. A fixed-pitch proprotor is bounded below by
+# blade stall in hover and above by windmilling in cruise, and the deterministic loop
+# only asks whether a design is inside. Monte-Carlo showed ~29% of perturbed samples
+# falling OUT of the window on a design that sits near an edge, which no other robust
+# term addresses -- the reliability-governing failure mode had moved and the buffers
+# had not followed it.
+ROBUST_HOVER_THRUST_HEADROOM = 0.15   # static thrust available beyond hover need
+ROBUST_CRUISE_RPM_HEADROOM = 0.15     # cruise rpm kept this far below its own limit
 ROBUST_GUST_DESIGN_MS = 11.0       # size the wing to an 11 m/s design gust (vs 9 m/s deterministic)
 ROBUST_GUST_HEADROOM = 0.15        # require max_survivable_gust >= (1+this) * 9 m/s design gust
 ROBUST_THERMAL_HOVER_FACTOR = 1.5  # stay hover-thermally safe for 1.5x the hover-time budget
@@ -148,6 +156,14 @@ def _robust_penalty(dv: DesignVars, inp: DesignInputs, res: Result, gust: dict) 
     gust_margin = gust["max_survivable_gust_ms"] / 9.0 - 1.0
     if gust_margin < ROBUST_GUST_HEADROOM:
         pen += 4.0 * (ROBUST_GUST_HEADROOM - gust_margin)
+    # (1b) FLYABLE-WINDOW headroom, on both edges (see the constants above).
+    info = getattr(res, "prop_info", None) or {}
+    tm = info.get("hover_thrust_margin")
+    if tm is not None and tm < ROBUST_HOVER_THRUST_HEADROOM:
+        pen += 6.0 * (ROBUST_HOVER_THRUST_HEADROOM - tm)
+    hm = info.get("cruise_rpm_headroom")
+    if hm is not None and hm < ROBUST_CRUISE_RPM_HEADROOM:
+        pen += 6.0 * (ROBUST_CRUISE_RPM_HEADROOM - hm)
     # (2) HOVER-THERMAL headroom (the least-reliable / governing constraint): stay
     #     thermally safe for a BUFFERED hover time (mirrors reliability.thermal_ok).
     th = thermal_analysis(dv, inp, res)

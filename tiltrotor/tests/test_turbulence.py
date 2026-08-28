@@ -21,7 +21,7 @@ except Exception as e:                       # missing dependency -> skip whole 
     sys.exit(0)
 
 DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
 
 
 def test_psd_integrates_to_variance():
@@ -79,9 +79,9 @@ def test_wing_loading_sensitivity_direction():
     inp = DesignInputs()
     r = evaluate(DV, inp)
     big = DesignVars(span_m=2.4, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                     twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                     twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
     small = DesignVars(span_m=1.6, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                       twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                       twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
     # Hold W fixed (use r.mtow_kg from the reference) to isolate the S/W dependence.
     o_big = T.continuous_turbulence_loads(big, inp, r, severity="moderate")
     o_small = T.continuous_turbulence_loads(small, inp, r, severity="moderate")

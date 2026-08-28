@@ -412,13 +412,47 @@ def _scorecard(D: dict, res) -> tuple[list, str]:
     return rows, overall
 
 
-def _recommendations(D: dict) -> list[str]:
+def _recommendations(D: dict, dv=None, inp=None, res=None) -> list[str]:
     """Top program-level recommendations, generated from the flagged/marginal items.
 
     Honest and specific: names the fix (delta-3, robust mode, thermal-limited hover),
     not a vague "improve X". Empty-list-safe (returns a positive closure note).
     """
     recs: list[str] = []
+
+    # --- fixed-pitch proprotor: where this design sits in its flyable window --------
+    # A fixed-pitch proprotor is bounded BELOW by blade stall in hover and ABOVE by
+    # windmilling in cruise. Being inside is not the same as being safely inside: the
+    # weights that fly at all span only about +/-13% of MTOW, which ordinary build and
+    # mission variation can cross.
+    pi = getattr(res, "prop_info", None) or {} if res is not None else {}
+    tm, hm = pi.get("hover_thrust_margin"), pi.get("cruise_rpm_headroom")
+    if tm is not None and tm < 0.15:
+        recs.append(
+            f"Rotor sits near the HOVER-STALL edge of its flyable window (static thrust "
+            f"only {tm * 100:.0f}% above the hover requirement). A heavier build or a "
+            f"bigger payload pushes it out entirely — grow the rotor, raise the blade "
+            f"solidity, or hold the build weight.")
+    if hm is not None and hm < 0.15:
+        recs.append(
+            f"Rotor sits near the CRUISE-WINDMILL edge (only {hm * 100:.0f}% of rotor-"
+            f"speed headroom left in cruise). The hover-trimmed blade angle is close to "
+            f"the cruise inflow angle — shrink the rotor or raise the tip speed.")
+
+    # --- architecture conditionals this design depends on ---------------------------
+    if inp is not None:
+        from .config import TiltConfig
+        if getattr(inp, "tilt", None) == TiltConfig.FRONT2:
+            recs.append(
+                "FRONT2 requires FOLDING props or an ESC that parks the stopped blades "
+                "streamwise: a fixed-pitch prop cannot feather, and the architecture's "
+                "advantage over ALL4 reverses once the stopped-blade drag coefficient "
+                "passes ~0.4-0.8 (blades halted at an arbitrary azimuth).")
+        if getattr(inp, "hub_faired", True) is False:
+            recs.append(
+                "Fit printed spinners over the four rotor hubs: bare hubs cost about "
+                "14% of the whole airframe drag area, at essentially no mass.")
+
     wa = D.get("whirl_assess")
     if wa is not None:
         if not wa["clears_bare_design"] and wa["clears_with_realistic_delta3"]:
@@ -1605,7 +1639,7 @@ def build_dossier_pdf(dv, inp, res) -> bytes:
     D, E = _gather(dv, inp, res)
     D["_err"] = E                                       # stash errors for on-page display
     scorecard, overall = _scorecard(D, res)
-    recs = _recommendations(D)
+    recs = _recommendations(D, dv, inp, res)
 
     builders = [
         lambda: _page_cover(dv, inp, res, D, scorecard, overall, recs),

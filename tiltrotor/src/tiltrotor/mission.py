@@ -195,8 +195,9 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         chord, pitch, info = pf.design_blade_for_hover(
             inp, R, t_hover, inp.blade_washout_deg, inp.blade_chord_shape, rho)
         if not info["pitch_solved"]:
-            return _prop_cache_put(key, None, {"reason": info.get(
-                "reason", "blade pitch level did not solve for hover thrust")})
+            return _prop_cache_put(key, None, {
+                "physically_infeasible": True,
+                "reason": info.get("reason", "no blade pitch hovers this thrust")})
         if inp.variable_pitch:
             sch = pf.cruise_rpm_schedule(dv, inp, drag_N, inp.mission.cruise_speed_ms,
                                          rho)
@@ -205,11 +206,49 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
             info.update({"eta": sch["eta"], "rpm_fraction": sch["rpm_fraction"],
                          "architecture": "variable pitch"})
             return _prop_cache_put(key, sch["eta"], info)
+        # Peak shaft torque one motor must deliver, at the rotor-speed limit the
+        # control-authority target needs. This is what sizes the MOTOR (weights.py):
+        # motor mass follows torque, not disk area.
+        try:
+            from .flight import MAX_ROTOR_SPEED_FRACTION as _ovs
+            omega_max = _ovs * inp.rotor_tip_speed_ms / R
+            info["peak_torque_Nm"] = pf.bemt_hover_nl(
+                omega_max, R, inp.rotor_blades, chord, pitch, rho,
+                n_stations=CRUISE_BEMT_STATIONS)["torque_Nm"]
+        except Exception:
+            info["peak_torque_Nm"] = None
         cr = pf.fixed_pitch_cruise(inp, R, t_cruise, inp.mission.cruise_speed_ms,
                                    chord, pitch, rho, n_stations=CRUISE_BEMT_STATIONS)
         info["blade_FM"] = info["hover_FM"]
         if not cr["feasible"]:
-            return _prop_cache_put(key, None, {"reason": cr["reason"]})
+            return _prop_cache_put(key, None, {
+                "physically_infeasible": True, "reason": cr["reason"]})
+        # How far this design sits from the two edges of the flyable window. Both come
+        # out of the blade that was just solved, so they cost nothing extra:
+        #   floor  — the blade's thrust SATURATES past stall; the margin is how much
+        #            more static thrust it can make than hover asks for.
+        #   ceiling— the blade windmills in cruise once its tip angle drops below the
+        #            cruise inflow angle atan(V_cruise / V_tip).
+        # A design pressed against either edge is feasible but not ROBUST: ordinary
+        # variation in payload, drag or build weight pushes it out entirely.
+        try:
+            sat = pf.bemt_hover_nl(inp.rotor_tip_speed_ms / R, inp.n_rotors and R,
+                                   inp.rotor_blades, chord,
+                                   lambda x, m=math.radians(25.0): pitch(x) + m, rho,
+                                   n_stations=CRUISE_BEMT_STATIONS)["thrust_N"]
+            info["hover_thrust_margin"] = sat / t_hover - 1.0
+        except Exception:
+            info["hover_thrust_margin"] = None
+        # Distance to the CEILING. The naive form -- tip blade angle minus
+        # atan(V_cruise / V_tip_hover) -- is wrong, and measurably so: it reports a
+        # negative margin for designs that cruise perfectly well, because cruise trims
+        # the ROTOR SPEED and a faster rotor sees a smaller inflow angle. What actually
+        # runs out is rotor-speed headroom, so measure that directly: how far the
+        # trimmed cruise rpm sits below the limit it is allowed to use.
+        cap = 1.30                       # fixed_pitch_cruise's max_rpm_fraction
+        info["cruise_rpm_headroom"] = (cap - cr["rpm_fraction"]) / cap
+        info["tip_pitch_margin_deg"] = info["tip_pitch_deg"] - math.degrees(
+            math.atan2(inp.mission.cruise_speed_ms, cap * inp.rotor_tip_speed_ms))
         info.update({"eta": cr["eta"], "rpm_fraction": cr["rpm_fraction"],
                      "J": cr["J"], "n_powered": n_powered,
                      "architecture": "fixed pitch"})
@@ -358,11 +397,28 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
       if not inp.model_cruise_prop:
           break
       new_eta, info = _cruise_prop_efficiency(dv, inp, mtow * G, drag_N, rho, download)
-      if new_eta is None:                 # keep the constant, remember why
+      if new_eta is None:
+          if info.get("physically_infeasible"):
+              # The blade CANNOT do the job — it stalls before making hover thrust, or
+              # it windmills instead of making cruise thrust. Falling back to the flat
+              # ETA_PROP_CRUISE here would report a comfortable aircraft that cannot
+              # fly, which is exactly what the constant was hiding. This is a real
+              # design window: too small a rotor stalls in hover (disk loading too
+              # high), too large a rotor ends up with a hover-trimmed blade angle below
+              # the cruise inflow angle atan(V_cruise / V_tip) and windmills. The window
+              # therefore depends on cruise speed and rotor tip speed, so the reason
+              # says which limit was hit rather than just "infeasible".
+              return Result(False, mtow, hover_P, cruise_P,
+                            cruise_CL / cruise_CD if cruise_CD else 0.0,
+                            batt_kg, cruise_CL, prop_info=info,
+                            reason=f"proprotor cannot fly this design: {info['reason']}")
           prop_info = {"eta": propulsion.ETA_PROP_CRUISE, "fallback": True, **info}
           break
       prop_info = info
       blade_FM = info.get("hover_FM")
+      if info.get("peak_torque_Nm"):
+          rotor_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors,
+                                              info["peak_torque_Nm"])
       if eta_prop is not None and abs(new_eta - eta_prop) < ETA_OUTER_TOL:
           eta_prop = new_eta
           break

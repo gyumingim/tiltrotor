@@ -115,14 +115,50 @@ def _bounds_of(inp: DesignInputs, name: str) -> tuple[float, float]:
 
 
 def _default_base_dv(inp: DesignInputs) -> DesignVars:
-    """A central, feasible baseline: midpoint of every optimizer bound, first
-    airfoil.  Used when the caller does not supply ``base_dv``."""
+    """A central, FEASIBLE baseline: midpoint of every optimizer bound, first airfoil —
+    with the rotor radius moved to a flyable value if the midpoint is not one.
+
+    The blind midpoint used to be taken on faith. It is not automatically feasible: the
+    default rotor-radius bound (0.12, 0.45 m) has midpoint 0.285 m, and a fixed-pitch
+    proprotor that large is outside the flyable window — its hover-trimmed blade angle
+    falls below the cruise inflow angle and it windmills instead of propelling (see
+    mission._cruise_prop_efficiency). Every OAT sweep then radiated from an aircraft
+    that could not fly, and reported no feasible point anywhere.
+
+    Rotor radius is the one swept here because it is the variable the window binds on;
+    the returned baseline records what was moved so the caller is not silently handed a
+    different design than the bounds imply.
+    """
+    from .mission import evaluate
     mid = {n: 0.5 * sum(getattr(inp.bounds, n)) for n in _DESIGN_VARS}
-    return DesignVars(
-        span_m=mid["span_m"], aspect_ratio=mid["aspect_ratio"], taper=mid["taper"],
-        sweep_deg=mid["sweep_deg"], twist_deg=mid["twist_deg"],
-        rotor_radius_m=mid["rotor_radius_m"], airfoil=inp.airfoils[0],
-    )
+
+    def build(radius):
+        return DesignVars(
+            span_m=mid["span_m"], aspect_ratio=mid["aspect_ratio"], taper=mid["taper"],
+            sweep_deg=mid["sweep_deg"], twist_deg=mid["twist_deg"],
+            rotor_radius_m=radius, airfoil=inp.airfoils[0],
+        )
+
+    dv = build(mid["rotor_radius_m"])
+    try:
+        if evaluate(dv, inp).feasible:
+            return dv
+    except Exception:
+        return dv
+    lo, hi = inp.bounds.rotor_radius_m
+    n = 25
+    for i in range(n + 1):                       # search outward from the midpoint
+        for sign in (-1, 1):
+            r = mid["rotor_radius_m"] + sign * i * (hi - lo) / (2 * n)
+            if not lo <= r <= hi:
+                continue
+            cand = build(r)
+            try:
+                if evaluate(cand, inp).feasible:
+                    return cand
+            except Exception:
+                continue
+    return dv                                     # nothing flyable: hand back the midpoint
 
 
 def _dv_from_vector(x, inp: DesignInputs) -> DesignVars:
@@ -213,6 +249,15 @@ def _finite_pairs(xs, ys):
     return x[m], y[m]
 
 
+def _base_value_of(base_dv: DesignVars, inp: DesignInputs, name: str):
+    """The baseline's own value of a swept variable (design var or design input)."""
+    if hasattr(base_dv, name):
+        return float(getattr(base_dv, name))
+    if hasattr(inp, name):
+        return float(getattr(inp, name))
+    return None
+
+
 def _direction(xs, ys) -> str:
     """Sign of the monotone trend of a metric vs the swept variable across the
     feasible points: '+' rising, '-' falling, '0' ~flat, 'n/a' too few points."""
@@ -257,19 +302,36 @@ def one_at_a_time(inp: DesignInputs, base_dv: DesignVars | None = None,
     sweeps: dict[str, dict] = {}
     for name, is_input in _OAT_VARS:
         lo, hi = _bounds_of(inp, name)
+        # An OAT sweep must PASS THROUGH the baseline — that is what "hold the others
+        # fixed" means — and the baseline is feasible by construction. Without this the
+        # sweep is just n evenly spaced points across the bound, and when only a slice
+        # of that bound is flyable (the rotor-radius window is roughly 0.13-0.22 m
+        # against a 0.12-0.45 m bound) every sampled point can miss it, leaving a study
+        # that reports no feasible design anywhere and a trade direction of "n/a".
         values = np.linspace(lo, hi, n_points)
+        base_val = _base_value_of(base_dv, inp, name)
+        if base_val is not None and lo <= base_val <= hi:
+            # Plus a cluster local to the baseline. A trade DIRECTION needs at least two
+            # feasible points, and when only a slice of the bound is flyable the global
+            # samples can leave just one (the baseline itself), which reports "n/a" and
+            # tells the user nothing. The local cluster measures the trade WHERE THE
+            # DESIGNS ARE, which is what one-factor-at-a-time is for.
+            span = hi - lo
+            local = [base_val + f * span for f in (-0.06, -0.03, 0.03, 0.06)]
+            values = np.unique(np.clip(np.append(values, [base_val] + local), lo, hi))
         rows = []
         for v in values:
             dv, inp2 = _apply_var(base_dv, inp, name, float(v))
             m = _point_metrics(dv, inp2, n_rel=n_rel, seed=seed)
             m["value"] = float(v)
             rows.append(m)
+        n_points_actual = len(rows)
         directions = {met: _direction([r["value"] for r in rows],
                                       [r[met] for r in rows]) for met in _OAT_METRICS}
         n_feas = sum(1 for r in rows if r["feasible"])
         sweeps[name] = {
             "variable": name, "is_input": is_input, "bound": [lo, hi],
-            "n_points": n_points, "n_feasible": n_feas,
+            "n_points": n_points_actual, "n_feasible": n_feas,
             "points": rows, "directions": directions,
             "trade": _oat_trade_line(name, directions),
         }

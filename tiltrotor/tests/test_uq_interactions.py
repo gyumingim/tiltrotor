@@ -30,7 +30,7 @@ except Exception as e:                        # missing dependency -> skip whole
     sys.exit(0)
 
 DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
 
 # Analytic Sobol S2 for  f = x1 + x2 + 3*x1*x2,  x1,x2 ~ U(0,1) independent.
 # Center a=x1-1/2, b=x2-1/2 (Var=1/12). Then the interaction component of the ANOVA

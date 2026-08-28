@@ -52,7 +52,16 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
     kv = rpm_cruise / (0.7 * voltage)                    # cruise ~ 70% throttle
 
     # Propulsion: motor+prop group mass from the sizing model, ESCs separate.
-    motor_group_g = propulsion.rotor_mass_kg(dv.rotor_radius_m, n) / n * 1000
+    # Same peak torque the sizing loop solved for this blade — motor mass follows
+    # torque, and the fallback disk-area law is 2-3x light. This is the THIRD place the
+    # rotor-group mass is read (mission, thermal, here); leaving this one on the old law
+    # made the BOM total miss MTOW by exactly the four motors' worth of difference.
+    _q = None
+    try:
+        _q = (res.prop_info or {}).get("peak_torque_Nm")
+    except Exception:
+        _q = None
+    motor_group_g = propulsion.rotor_mass_kg(dv.rotor_radius_m, n, _q) / n * 1000
     rows.append(BomRow("Propulsion", "Motor+prop assy", n, motor_group_g,
                        f"~{kv:.0f}KV, prop {prop_dia_in:.0f}x{prop_pitch_in:.0f}in @ {cells}S"))
     rows.append(BomRow("Propulsion", "ESC", n, ESC_MASS_G, ""))

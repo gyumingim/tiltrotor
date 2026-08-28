@@ -11,6 +11,10 @@ import math
 
 G = 9.81
 TW_CONTROL_TARGET = 2.0        # each rotor should make ~2x its hover share (control authority)
+A_SOUND_MS = 340.0             # speed of sound (ISA sea level) for the tip-Mach ceiling
+CORRIDOR_BEMT_STATIONS = 14    # blade stations for the corridor's availability sweep;
+#   the corridor runs inside optimize.py's constraint path, and 14 vs 40 stations moves
+#   thrust well under a percent -- far below the blade model's own validated accuracy.
 MAX_DISK_LOADING = 250.0       # N/m^2 above this, a small-UAV rotor gets impractical
 HINGE_MOMENT_COEF = 0.20       # Ch — deflected control-surface hinge-moment coefficient
 SERVO_SAFETY = 1.5             # servo torque margin over the aerodynamic hinge moment
@@ -225,6 +229,65 @@ def battery_power_check(inp, res) -> dict:
     }
 
 
+MAX_ROTOR_SPEED_FRACTION = 1.40   # how far above the DESIGN tip speed the rotor may be
+#   pushed for control authority. 1.40 is not free: it is where this airframe's blade
+#   first reaches TW_CONTROL_TARGET = 2.0 (measured), and it costs 2.7x hover power.
+MAX_HELICAL_TIP_MACH = 0.55       # ceiling on sqrt((Omega R)^2 + V^2)/a; beyond this the
+#   section data behind the BEMT stops applying and the noise signature degrades.
+
+
+def _corridor_blade(dv, inp, res, rho: float):
+    """The actual proprotor blade, and the static thrust it can make at its limit.
+
+    Returns None (and the caller falls back to the old assumption, flagged in the
+    result) if the blade model is unavailable, so this can never break a sizing run.
+    """
+    try:
+        from . import prop_forward as pf
+        from .propulsion import hover_download_factor
+        R = dv.rotor_radius_m
+        W = res.mtow_kg * G
+        t_hover = hover_download_factor(dv, inp) * W / inp.n_rotors
+        chord, pitch, info = pf.design_blade_for_hover(
+            inp, R, t_hover, getattr(inp, "blade_washout_deg", 65.0),
+            getattr(inp, "blade_chord_shape", "ellipse"), rho)
+        if not info.get("pitch_solved"):
+            return None
+        frac = MAX_ROTOR_SPEED_FRACTION
+        v_tip = frac * inp.rotor_tip_speed_ms
+        if v_tip / A_SOUND_MS > MAX_HELICAL_TIP_MACH:       # honour the Mach ceiling
+            v_tip = MAX_HELICAL_TIP_MACH * A_SOUND_MS
+            frac = v_tip / inp.rotor_tip_speed_ms
+        out = pf.bemt_hover_nl(v_tip / R, R, inp.rotor_blades, chord, pitch, rho,
+                               n_stations=CORRIDOR_BEMT_STATIONS)
+        return {"chord": chord, "pitch": pitch, "omega_max": v_tip / R,
+                "rpm_fraction": frac, "helical_tip_mach": v_tip / A_SOUND_MS,
+                "static_thrust_N": out["thrust_N"] * inp.n_rotors, "R": R, "rho": rho}
+    except Exception:
+        return None
+
+
+def _blade_thrust_at(blade, V_ms: float, beta_deg: float, inp) -> float:
+    """Thrust the blade makes at the rotor-speed limit, at nacelle angle beta.
+
+    beta = 90 deg is rotors vertical (hover: the freestream is edgewise to the disk and
+    the axial component vanishes); beta = 0 is rotors fully forward (pure axial flow).
+    The axial component is V*cos(beta). The edgewise component is NOT modelled -- this
+    BEMT is axial-flow only -- which is stated rather than hidden: edgewise inflow
+    generally RAISES rotor thrust at fixed collective, so ignoring it is conservative
+    here, and it matters least at the two ends of the sweep.
+    """
+    from . import prop_forward as pf
+    v_ax = max(0.0, V_ms * math.cos(math.radians(beta_deg)))
+    R, rho = blade["R"], blade["rho"]
+    if v_ax < 0.5:
+        return blade["static_thrust_N"]
+    out = pf.bemt_forward(v_ax, blade["omega_max"], R, inp.rotor_blades,
+                          blade["chord"], blade["pitch"], rho,
+                          n_stations=CORRIDOR_BEMT_STATIONS)
+    return max(0.0, out["thrust_N"]) * inp.n_rotors
+
+
 TRANSITION_CLMAX = 1.2         # 3-D wing max lift coefficient during transition
 TRANSITION_E = 0.8            # Oswald efficiency
 
@@ -246,9 +309,26 @@ def transition_corridor(dv, inp, res, n: int = 25) -> dict:
     S, AR = dv.wing_area_m2, dv.aspect_ratio
     v_cruise = inp.mission.cruise_speed_ms
     v_stall = math.sqrt(2 * W / (rho * S * TRANSITION_CLMAX))
-    T_max = TW_CONTROL_TARGET * W                       # installed thrust (T/W target)
     P_hover = res.hover_power_W
-    P_avail = P_hover * TW_CONTROL_TARGET ** 1.5        # momentum power to make T_max
+    # --- What is ACTUALLY available -------------------------------------------------
+    # Until 2026-08-28 both limits were defined as multiples of the hover values:
+    #     T_max = TW_CONTROL_TARGET * W ;  P_avail = P_hover * TW_CONTROL_TARGET**1.5
+    # and the corridor's worst point IS hover (T_req = hypot(W-L, D) peaks at V=0 where
+    # L=D=0, giving exactly W). So the check reduced to "hover thrust versus twice hover
+    # thrust" and both margins came out at exactly 2.0000 and 2.8284 for EVERY design --
+    # measured across aircraft from 5.16 kg to 13.94 kg and rotors from 0.12 to 0.40 m.
+    # A check that cannot fail is not a check; it is the input assumption restated, and
+    # optimize.py was using `corridor_exists` as a constraint that could never bind.
+    #
+    # Both limits are now real and design-dependent:
+    #   thrust  <- what the ACTUAL blade makes at its rotor-speed limit (the stall-aware
+    #              BEMT validated against the UIUC static sweeps), derated by the fore/aft
+    #              interference at that nacelle angle;
+    #   power   <- what the pack can actually deliver (capacity x C-rating x voltage).
+    _blade = _corridor_blade(dv, inp, res, rho)
+    T_max = _blade["static_thrust_N"] if _blade else TW_CONTROL_TARGET * W
+    _pack = battery_power_check(inp, res)
+    P_avail = _pack["cont_capability_A"] * _pack["pack_voltage_V"]
     v_top = max(v_cruise, v_stall) * 1.05
     # parasite drag CD0 backed out of the converged cruise point (not hand-tuned)
     cruise_CD = res.cruise_CL / res.cruise_LD if res.cruise_LD > 0 else 0.05
@@ -287,8 +367,8 @@ def transition_corridor(dv, inp, res, n: int = 25) -> dict:
         # nacelle angle: 90 deg = rotors vertical (all lift), 0 deg = all thrust fwd
         beta = 90.0 - phi
         k_int = (_ri.quad_thrust_factor(V, _vi, beta, _dx, _R) if _interf_ok else 1.0)
-        T_avail = T_max * k_int
-        P_avail_i = P_avail * k_int
+        T_avail = (_blade_thrust_at(_blade, V, beta, inp) if _blade else T_max) * k_int
+        P_avail_i = P_avail          # a battery limit; it does not care about wake
         P_req = P_hover * (T_req / W) ** 1.5 if W > 0 else 0.0
         if T_req > T_avail * 1.001 or P_req > P_avail_i * 1.001:
             corridor = False
@@ -299,6 +379,11 @@ def transition_corridor(dv, inp, res, n: int = 25) -> dict:
     return {
         "v_stall_ms": v_stall, "v_cruise_ms": v_cruise,
         "T_max_N": T_max, "P_avail_W": P_avail,
+        "T_max_assumed_N": TW_CONTROL_TARGET * W,        # what the old tautology used
+        "thrust_from_blade": bool(_blade),
+        "blade_rotor_speed_fraction": (_blade or {}).get("rpm_fraction"),
+        "blade_helical_tip_mach": (_blade or {}).get("helical_tip_mach"),
+        "achievable_TW": (T_max / W) if W > 0 else 0.0,
         "corridor_exists": corridor,
         "min_thrust_margin": min_tm, "min_power_margin": min_pm,
         "speeds": speeds, "thrust_req_N": thrust, "tilt_deg": tilt, "power_req_W": power,

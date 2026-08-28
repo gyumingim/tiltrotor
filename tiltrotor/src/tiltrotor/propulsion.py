@@ -187,11 +187,44 @@ def rotor_acoustics(dv, inp, a_sound_ms: float = 340.0) -> dict:
     return {"M_tip": m_tip, "rpm": rpm, "bpf_hz": bpf_hz, "level": level}
 
 
-def rotor_mass_kg(rotor_radius_m: float, n_rotors: int) -> float:
-    """Motor + ESC + prop mass per rotor, scaled from a 0.20 m reference rotor.
+# --- Rotor-group mass ---------------------------------------------------------------
+# The old law was `0.12 * (R/0.20)**2` — mass proportional to DISK AREA. That is a
+# propeller-mass law, not a motor-mass law, and the motor dominates the group. A motor's
+# mass follows its TORQUE: torque is magnetic shear stress acting on the rotor's
+# cylindrical surface at its radius, so for a can of diameter d and length 0.6*d
+#     Q     = tau * (pi*d*0.6d) * (d/2) = 0.94 * tau * d^3
+#     m     = rho_eff * 0.471 * d^3                (same cylinder and effective density
+#                                                   thermal.py already uses)
+#  => Q/m   = 0.94*tau / (0.471*rho_eff)           independent of size
+# With tau = 10 kPa (small BLDC air-gap shear is ~5-15 kPa) and rho_eff = 3500 kg/m^3
+# this gives ~5.7 N*m/kg of PEAK torque.
+#
+# Independent corroboration, not calibration: inverting thermal.thermal_analysis for the
+# group mass that lets this airframe hover its required 2 minutes demands 160-200 g
+# (88-110 g of motor) — and the shear-stress law above returns a motor in that range for
+# the same peak torque. The two routes were derived separately and agree.
+#
+# The R^2 law is kept as the fallback for callers that cannot supply a torque, and it is
+# ~2-3x light: at this airframe's 0.741 N*m peak it implies 15.8 N*m/kg, far outside any
+# achievable air-gap shear.
+MOTOR_SHEAR_STRESS_PA = 10.0e3   # air-gap shear; the one real assumption here
+MOTOR_EFF_DENSITY = 3500.0       # mirrors thermal.MOTOR_DENSITY (copper+steel+magnet+air)
+MOTOR_TORQUE_DENSITY = 0.94 * MOTOR_SHEAR_STRESS_PA / (0.471 * MOTOR_EFF_DENSITY)
+MOTOR_MASS_FRACTION = 0.55       # mirrors thermal.MOTOR_MASS_FRAC (motor share of group)
+MIN_GROUP_MASS_KG = 0.03         # a rotor group is never lighter than this in practice
 
-    A 0.20 m-class quad motor+prop+ESC group is ~0.12 kg; mass grows roughly
-    with disk area (R^2) for a fixed disk loading. Conceptual estimate.
+
+def rotor_mass_kg(rotor_radius_m: float, n_rotors: int,
+                  peak_torque_Nm: float | None = None) -> float:
+    """Motor + ESC + prop mass for all rotors.
+
+    `peak_torque_Nm` is the shaft torque ONE motor must deliver at its speed limit.
+    When given, the group mass comes from the torque law above. When omitted the old
+    disk-area scaling is used, which is known to be light — see the module comment.
     """
+    if peak_torque_Nm and peak_torque_Nm > 0:
+        m_motor = peak_torque_Nm / MOTOR_TORQUE_DENSITY
+        per_rotor = max(MIN_GROUP_MASS_KG, m_motor / MOTOR_MASS_FRACTION)
+        return n_rotors * per_rotor
     per_rotor = 0.12 * (rotor_radius_m / 0.20) ** 2
     return n_rotors * per_rotor

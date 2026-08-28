@@ -31,11 +31,38 @@ from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
 
 DATA = Path(__file__).resolve().parent.parent / "validation" / "data" / "uiuc"
 
-DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.6, sweep_deg=2.0,
-                twist_deg=-2.0, rotor_radius_m=0.168, airfoil="naca4412")
-R = DV.rotor_radius_m
-T_HOVER = 15.5      # N per rotor at the reference MTOW
-T_CRUISE = 4.24     # N total
+def _dv(radius):
+    return DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.6, sweep_deg=2.0,
+                      twist_deg=-2.0, rotor_radius_m=radius, airfoil="naca4412")
+
+
+def _reference_design():
+    """A rotor that actually flies, found by scanning, plus its own thrust levels.
+
+    These used to be pinned (R = 0.168 m, 15.5 N hover, 4.24 N cruise). They are not
+    free constants: the flyable rotor-size window moves whenever anything changes MTOW
+    — the motor-mass law, the payload, the wing — and a pinned radius made every such
+    change break these tests for a reason unrelated to what they check.
+    """
+    inp = DesignInputs()
+    radius = 0.10
+    best = None
+    while radius <= 0.34 + 1e-9:
+        res = mission.evaluate(_dv(round(radius, 4)), inp)
+        if res.feasible:
+            best = (round(radius, 4), res)
+        radius += 0.005
+    assert best, "no flyable rotor radius at all — every test below is meaningless"
+    r, res = best
+    from tiltrotor.propulsion import hover_download_factor
+    dv = _dv(r)
+    w = res.mtow_kg * 9.81
+    return (dv, r,
+            hover_download_factor(dv, inp) * w / inp.n_rotors,   # N per rotor, hover
+            w / res.cruise_LD)                                    # N total, cruise
+
+
+DV, R, T_HOVER, T_CRUISE = _reference_design()
 
 
 def _read_geom(path):
@@ -199,8 +226,14 @@ def test_variable_pitch_result_is_labelled_as_an_upper_bound():
     therefore report its own softness rather than being read as a prediction."""
     sch = pf.cruise_rpm_schedule(DV, DesignInputs(), T_CRUISE, 20.0)
     assert sch["ok"]
-    assert "bound_driven" in sch and "flat_width" in sch
-    assert sch["flat_width"] > 0.0, "a flat optimum must be reported as flat"
+    # The contract is that the softness is REPORTED, not that it takes any particular
+    # value: whether the optimum is flat depends on the design point (it is flat on
+    # some rotors and sharp on others), so pinning `flat_width > 0` pinned an accident
+    # of one aircraft rather than the property being guarded.
+    assert "bound_driven" in sch and isinstance(sch["bound_driven"], bool)
+    assert "flat_width" in sch and sch["flat_width"] >= 0.0
+    assert "in_literature_band" in sch
+    assert 0.0 < sch["rpm_fraction"] <= 1.0
 
 
 def test_efficiency_collapse_agrees_with_a_route_that_uses_no_bemt():
@@ -426,6 +459,60 @@ def test_the_blade_caches_are_transparent():
         "values mean the cache key is missing an input")
     hub = mission.evaluate(DV, DesignInputs(hub_faired=False))
     assert hub.cruise_LD != cold.cruise_LD
+
+
+def test_motor_mass_follows_torque_not_disk_area():
+    """A motor's mass follows its TORQUE, not the disk area of the prop it turns.
+
+    The old law was 0.12*(R/0.20)**2 — proportional to disk area, which is a PROPELLER
+    mass law while the motor dominates the group. At this airframe's 0.741 N*m peak it
+    implies ~15.8 N*m/kg, far beyond any achievable air-gap shear stress, and it fed a
+    thermal model that then reported a 245 C motor and a 1-minute hover limit.
+    """
+    from tiltrotor import propulsion as prop
+    # the torque law is size-independent, as a shear-stress derivation requires
+    m1 = prop.rotor_mass_kg(0.15, 1, 1.0)
+    m2 = prop.rotor_mass_kg(0.30, 1, 1.0)
+    assert abs(m1 - m2) < 1e-12, "same torque must give the same motor at any radius"
+    assert prop.rotor_mass_kg(0.18, 1, 2.0) > prop.rotor_mass_kg(0.18, 1, 1.0)
+    assert 3.0 < prop.MOTOR_TORQUE_DENSITY < 12.0, (
+        f"{prop.MOTOR_TORQUE_DENSITY:.1f} N*m/kg is outside what an air-gap shear of "
+        "5-15 kPa can produce")
+    # and the disk-area fallback is the light one it is documented to be
+    q = 0.741
+    assert prop.rotor_mass_kg(0.18, 1, q) > 2.0 * prop.rotor_mass_kg(0.18, 1)
+
+
+def test_every_consumer_of_rotor_group_mass_agrees():
+    """Single source. The rotor-group mass is read in THREE places — the sizing loop,
+    the thermal model and the BOM — and each one that stays on the old law silently
+    describes a different aircraft. The BOM did exactly that: its total missed MTOW by
+    0.84 kg, which was precisely the four motors' worth of difference.
+    """
+    from tiltrotor import propulsion as prop
+    from tiltrotor.bom import bom_total_g, compute_bom
+    from tiltrotor.thermal import thermal_analysis
+    inp = DesignInputs()
+    res = mission.evaluate(DV, inp)
+    assert res.feasible
+    q = (res.prop_info or {}).get("peak_torque_Nm")
+    assert q and q > 0, "the sizing loop must publish the peak torque it solved for"
+    expected = prop.rotor_mass_kg(R, inp.n_rotors, q)
+
+    total_kg = bom_total_g(compute_bom(DV, inp, res)) / 1000.0
+    assert abs(total_kg - res.mtow_kg) / res.mtow_kg < 0.05, (
+        f"BOM total {total_kg:.2f} kg vs MTOW {res.mtow_kg:.2f} kg — a consumer of the "
+        "rotor-group mass is still on the disk-area law")
+
+    # the thermal model must see the same motor, or it reports an overheat that is an
+    # artifact of a motor nobody is building
+    t_now = thermal_analysis(DV, inp, res)
+    light = mission.Result(**{**res.__dict__, "prop_info": {}})
+    t_light = thermal_analysis(DV, inp, light)
+    assert t_now["hover_thermal_limit_min"] > t_light["hover_thermal_limit_min"], (
+        "the honest (heavier) motor must survive hover LONGER; if it does not, the "
+        "thermal model is not reading the same mass the sizing loop used")
+    assert expected > 0
 
 
 if __name__ == "__main__":

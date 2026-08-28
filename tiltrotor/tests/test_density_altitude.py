@@ -23,7 +23,7 @@ except Exception as e:                       # missing dependency -> skip whole 
     sys.exit(0)
 
 DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
 
 
 def test_isa_sl_reproduces_sized_hover_power_exactly():

@@ -141,7 +141,17 @@ def thermal_analysis(dv, inp, res) -> dict:
     p_loss_motor = max((1.0 - eta_motor) * p_elec_motor, p_copper)
     p_iron = p_loss_motor - p_copper
 
-    group_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, n) / n   # per-rotor motor+ESC+prop
+    # Per-rotor motor+ESC+prop. Take the PEAK TORQUE the sizing loop already solved for
+    # this blade when it is available: motor mass follows torque, and the fallback
+    # disk-area law is 2-3x light, which would give this model a motor with far too
+    # little thermal mass and cooling area — it would then report an overheat that is an
+    # artifact of the mass model rather than a property of the aircraft.
+    _q = None
+    try:
+        _q = (res.prop_info or {}).get("peak_torque_Nm")
+    except Exception:
+        _q = None
+    group_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, n, _q) / n
     m_motor = MOTOR_MASS_FRAC * group_kg
     a_motor = _surface_area_m2(m_motor, MOTOR_DENSITY)
     # Equivalent can diameter from the same volume (cylinder h=0.6*d) -> characteristic length.

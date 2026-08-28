@@ -99,7 +99,7 @@ def test_refactor_did_not_change_fem_beam():
     from tiltrotor.mission import evaluate
     from tiltrotor.fem import fem_beam
     dv = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                    twist_deg=-2.0, rotor_radius_m=0.28, airfoil="naca4412")
+                    twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
     inp = DesignInputs()
     fm = fem_beam(dv, inp, evaluate(dv, inp))
     assert 0.95 < fm.moment_ratio < 1.05
