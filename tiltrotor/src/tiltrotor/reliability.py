@@ -164,6 +164,21 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
     _cl = corner_speed_closure(dv, inp, res)
     g_envelope = (_cl["V_D"] / _cl["V_A"] - 1.0) if _cl["V_A"] > 0 else -1.0
 
+    # --- CRUISE WING SEPARATION. Local 3-D RANS found this wing separating above
+    #     CL ~ 0.8 (L/D collapses 13 -> 9); the low-fidelity polar cannot see that, so
+    #     the optimiser caps cruise CL below it. g = LIMIT/CL - 1.
+    #
+    #     Also missing, and also binding: it fails in 37% of perturbed samples, second
+    #     only to the V-n envelope. Found by comparing the gates `optimize` enforces
+    #     against the ones counted here -- the same comparison that turned up
+    #     `vn_envelope`, which is why it was worth doing twice. The other four
+    #     optimiser gates (CG balance, battery current, transition corridor, torsional
+    #     divergence) were checked the same way and fail in 0% of samples, so they are
+    #     not carried here: they cost analysis time and would report P = 1.
+    from .optimize import CRUISE_CL_SEPARATION_LIMIT
+    _cl_cruise = float(getattr(res, "cruise_CL", 0.0) or 0.0)
+    g_cl_sep = (CRUISE_CL_SEPARATION_LIMIT / _cl_cruise - 1.0) if _cl_cruise > 0 else 1.0
+
     return {
         "structural_sf": g_struct,
         "gust_load": g_gust,
@@ -171,6 +186,7 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
         "thermal": g_thermal,
         "hover_thrust": g_hover,
         "vn_envelope": g_envelope,
+        "cruise_cl_separation": g_cl_sep,
     }
 
 
@@ -182,6 +198,8 @@ _G_DEFS = {
     "thermal": "g = +1 if hover thermal_ok else -1 (binary)",
     "vn_envelope": "g = V_D/V_A - 1,  V_A = V_stall*sqrt(n_max), V_D = 1.4*V_cruise",
     "hover_thrust": "g = MAX_DISK_LOADING / hover_disk_loading - 1",
+    "cruise_cl_separation": "g = CRUISE_CL_SEPARATION_LIMIT / cruise_CL - 1 "
+                            "(3-D RANS: this wing separates above CL ~ 0.8)",
 }
 
 # WHAT KIND OF LIMIT IS IT? Not every constraint here means the same thing, and a
@@ -210,6 +228,7 @@ _G_KIND = {
     "thermal": "physical",
     "vn_envelope": "physical",
     "hover_thrust": "physical",
+    "cruise_cl_separation": "physical",
 }
 
 
