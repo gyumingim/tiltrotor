@@ -11,7 +11,8 @@ Runs the optimizer and writes every deliverable to ./outputs/ :
   analysis_report.pdf   flight-dynamics charts (transition trajectory + gust response)
   substantiation.pdf    requirements-compliance + margins + verification-status (V&V)
 
-Usage:  python generate.py [fast|normal|thorough] [front2] [robust] [span=<m>]
+Usage:  python generate.py [fast|normal|thorough] [front2] [tandem] [robust]
+                          [span=<m>] [sigma=<blade solidity>]
         default: fast.  pins the span (this project fixes it at 2.0 m);
         MTOW is held under DesignInputs.mtow_limit_kg (7 kg, Korean class-3).
 """
@@ -44,6 +45,16 @@ FRONT2 = "front2" in _ARGS
 # run had been returning 2.04 m simply because span is a free variable over (0.8, 3.0) --
 # the tool could express the constraint, the deliverable just never used it.
 SPAN_M = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("span=")), None)
+# `python generate.py fast tandem span=2.0` builds the TANDEM (n_wings=2). Measured
+# 2026-08-29 it is the strongest configuration this tool can currently reach -- lighter
+# (ALL4 6.838 kg against 7.187, so it also removes the reason FRONT2 exists) and far more
+# reliable (paired difference +0.25 in P_sys, better on 5/5 seeds). It is NEWLY modelled
+# though: read the dossier caveats, which state the even lift-split assumption and that
+# no pitch or yaw control surface is sized for it.
+TANDEM = "tandem" in _ARGS
+# `sigma=0.12` overrides blade solidity. The default 0.10 is dominated -- more blade area
+# means later hover stall, which is 100% of what limits reliability, and it costs grams.
+SIGMA = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("sigma=")), None)
 OUT = Path(__file__).resolve().parent / "outputs"
 OUT.mkdir(exist_ok=True)
 DATE = datetime.date.today().isoformat()
@@ -54,8 +65,14 @@ def main():
     kw = {"tilt": TiltConfig.FRONT2} if FRONT2 else {}
     if SPAN_M is not None:
         kw["bounds"] = Bounds(span_m=(SPAN_M, SPAN_M))
+    if TANDEM:
+        kw["n_wings"] = 2
+    if SIGMA is not None:
+        kw["rotor_solidity"] = SIGMA
     inp = DesignInputs(**kw)
     print(f"[1/6] optimizing ({BUDGET}{', robust' if ROBUST else ''}"
+          f"{', TANDEM' if TANDEM else ''}"
+          f"{f', sigma {SIGMA:.3f}' if SIGMA else ''}"
           f"{f', span pinned {SPAN_M:.2f}m' if SPAN_M else ''}"
           f"{f', MTOW <= {inp.mtow_limit_kg}kg' if inp.mtow_limit_kg else ''}) ...",
           flush=True)
