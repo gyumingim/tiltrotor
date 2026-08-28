@@ -323,3 +323,73 @@ def test_the_clmax_cache_key_is_not_missing_anything():
     fe._clmax(dv, base)
     assert n_after_first == 1 and len(fe._CLMAX_CACHE) == 1, (
         "the second identical call did not hit the cache")
+
+
+def test_the_tandem_configuration_is_normalised_consistently():
+    """`n_wings=2` was supported, reachable, and named by no test. It had two bugs.
+
+    `build_airplane` splits the SAME total planform into a front and a rear wing, so
+    AeroSandbox reports s_ref as the first wing -- half the area -- and both CLmax and
+    cruise CL come back on that basis, twice as large as on the geometric total.
+
+      FLATTERING  `corner_speed_closure` divided the TOTAL-area wing loading by the
+                  HALF-area CLmax, making V_stall a factor of sqrt(2) too low (10.15
+                  against a consistent 14.35 m/s) and the V-n slack +47.5% instead of
+                  +4.3%. The one quantity that governs this design, doubled, in the one
+                  configuration nothing exercised.
+      PENALISING  `cruise_cl_separation` compared the half-area CL (1.368) to a limit
+                  that is a 3-D RANS result for ONE wing separating above ~0.8. Each
+                  tandem wing actually works at 0.684, comfortably inside it.
+
+    The two pointed opposite ways, so neither showed up as an obviously wrong answer.
+    Fixed, the tandem is 255 g lighter than the single wing, has +4.3% envelope slack
+    against +0.1%, and its system reliability is 0.125 against 0.021 -- and its governing
+    constraint moves off `vn_envelope` entirely.
+
+    What this locks is the NORMALISATION, not those numbers: one reference area per
+    comparison, and a single-wing aircraft unchanged by any of it.
+    """
+    from tiltrotor import mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.flight_envelope import corner_speed_closure, wing_cruise_CL
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    out = {}
+    for n_wings in (1, 2):
+        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings)
+        res = mission.evaluate(dv, inp)
+        assert res.feasible, f"n_wings={n_wings} stopped closing"
+        out[n_wings] = (corner_speed_closure(dv, inp, res), res,
+                        wing_cruise_CL(inp, res))
+
+    one, two = out[1], out[2]
+
+    # One wing: the reference area IS the total. Not bit-identical -- AeroSandbox
+    # integrates the built sections while `wing_area_total_m2` is the analytic
+    # span^2/AR trapezoid, and they differ by 5e-8 (1.4e-7 relative). V_stall now uses
+    # the integrated one, which is if anything the more honest of the two.
+    assert abs(one[0]["clmax_reference_area_m2"] / one[0]["wing_area_total_m2"] - 1.0) < 1e-6
+    assert abs(one[2] - one[1].cruise_CL) < 1e-12, "a single wing has no split to make"
+
+    # tandem: the two areas differ by exactly the wing count, and V_stall uses the one
+    # CLmax is referenced to
+    ratio = two[0]["wing_area_total_m2"] / two[0]["clmax_reference_area_m2"]
+    assert abs(ratio - 2.0) < 1e-6, (
+        f"the tandem reference area is {ratio:.3f}x the total, not 2x; the split in "
+        "`build_airplane` has changed and every CL comparison needs re-deriving")
+    v_stall_consistent = math.sqrt(
+        2.0 * two[1].mtow_kg * 9.81
+        / (1.225 * two[0]["clmax_reference_area_m2"] * two[0]["CLmax"]))
+    assert abs(two[0]["V_stall"] - v_stall_consistent) < 1e-6, (
+        f"tandem V_stall {two[0]['V_stall']:.3f} is not the consistent "
+        f"{v_stall_consistent:.3f}; the total-area/half-area mix is back and the V-n "
+        "envelope is being flattered by sqrt(2)")
+
+    # and the per-wing CL is half the reported one, which is what the limit is about
+    assert abs(two[2] - two[1].cruise_CL / 2.0) < 1e-12
+    assert two[2] < 0.75, (
+        f"each tandem wing now cruises at CL {two[2]:.3f}, past the 0.75 separation "
+        "limit. That would be a real finding rather than the normalisation error this "
+        "test was written for -- check the lift split before changing the limit")
