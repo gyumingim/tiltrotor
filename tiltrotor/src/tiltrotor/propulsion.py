@@ -15,7 +15,13 @@ from __future__ import annotations
 import math
 
 FIGURE_OF_MERIT = 0.65      # fallback small-rotor hover efficiency
-ETA_MOTOR = 0.85            # electrical -> shaft
+ETA_MOTOR = 0.85            # electrical -> shaft. FALLBACK ONLY: motor.size_motor
+#                             derives this from the sized motor, and the measured
+#                             regressions put 0.85 at a shear stress of ~11 kPa — the
+#                             aggressive end of the 4.0-10.3 kPa measured range. Holding
+#                             it constant let the sizing loop pick an ever-lighter motor
+#                             and never pay the efficiency that costs (Aerospace 11(8) 649
+#                             measures the fall as nearly linear in shear stress).
 ETA_PROP_CRUISE = 0.70      # propulsive efficiency in forward flight — EVIDENCE-CORRECTED
 #                             2026-07-19: UIUC J-sweep campaign (validation/validate_uiuc_jsweep.py,
 #                             Brandt&Selig data) measured PEAK eta 0.66-0.72 across six small APC
@@ -44,7 +50,8 @@ def figure_of_merit_bemt(thrust_per_rotor_N: float, rotor_radius_m: float, rho: 
 
 def hover_power_W(thrust_total_N: float, rotor_radius_m: float, n_rotors: int,
                   rho: float = 1.225, tip_speed_ms: float | None = None,
-                  solidity: float = 0.10, blade_cd0: float = 0.02) -> float:
+                  solidity: float = 0.10, blade_cd0: float = 0.02,
+                  eta_motor: float | None = None) -> float:
     """Total electrical power to hover, all rotors sharing the weight equally.
 
     If tip_speed_ms is given, the figure of merit comes from BEMT; otherwise the
@@ -57,11 +64,13 @@ def hover_power_W(thrust_total_N: float, rotor_radius_m: float, n_rotors: int,
           if tip_speed_ms else FIGURE_OF_MERIT)
     p_ideal = thrust_per_rotor ** 1.5 / math.sqrt(2 * rho * disk_area)
     p_shaft = p_ideal / fm
-    return n_rotors * p_shaft / ETA_MOTOR
+    em = ETA_MOTOR if eta_motor is None else max(0.30, min(0.98, float(eta_motor)))
+    return n_rotors * p_shaft / em
 
 
 def cruise_power_W(drag_N: float, speed_ms: float, interference_factor: float = 1.0,
-                   eta_prop: float | None = None) -> float:
+                   eta_prop: float | None = None,
+                   eta_motor: float | None = None) -> float:
     """Total electrical power in cruise for a given trimmed drag.
 
     `interference_factor` (<=1) is the fleet-average thrust multiplier from
@@ -79,7 +88,8 @@ def cruise_power_W(drag_N: float, speed_ms: float, interference_factor: float = 
     """
     k = max(1e-3, min(1.0, float(interference_factor)))
     eta = ETA_PROP_CRUISE if eta_prop is None else max(0.05, min(0.95, float(eta_prop)))
-    return drag_N * speed_ms / (eta * ETA_MOTOR * k)
+    em = ETA_MOTOR if eta_motor is None else max(0.30, min(0.98, float(eta_motor)))
+    return drag_N * speed_ms / (eta * em * k)
 
 
 DOWNLOAD_CD = 0.5   # wing-in-downwash drag coefficient (partial, not full bluff)
@@ -215,13 +225,23 @@ MIN_GROUP_MASS_KG = 0.03         # a rotor group is never lighter than this in p
 
 
 def rotor_mass_kg(rotor_radius_m: float, n_rotors: int,
-                  peak_torque_Nm: float | None = None) -> float:
-    """Motor + ESC + prop mass for all rotors.
+                  peak_torque_Nm: float | None = None,
+                  group_mass_kg: float | None = None) -> float:
+    """Motor + ESC + prop mass for all rotors, in descending order of trustworthiness.
 
-    `peak_torque_Nm` is the shaft torque ONE motor must deliver at its speed limit.
-    When given, the group mass comes from the torque law above. When omitted the old
-    disk-area scaling is used, which is known to be light — see the module comment.
+    `group_mass_kg` — one rotor group already sized by `motor.size_motor`, which uses
+        the measured regressions of Aerospace 2024, 11(8), 649 (mass within 10% of a
+        30-motor catalogue, and reproducing that paper's own two instrumented motors to
+        -17% and +10% here). This is the path the sizing loop takes.
+    `peak_torque_Nm` — fallback shear-stress law kept for callers that have a torque but
+        no sized motor. NOTE it takes a PEAK torque into a continuous-duty relation and
+        therefore over-sizes; `motor.size_motor` is the correct entry point.
+    neither — the original disk-area scaling, 0.12*(R/0.20)^2. That is a PROPELLER mass
+        law (mass with disk area) applied to a group the motor dominates, and it is
+        2-3x light. Kept only so nothing crashes without a torque.
     """
+    if group_mass_kg and group_mass_kg > 0:
+        return n_rotors * max(MIN_GROUP_MASS_KG, group_mass_kg)
     if peak_torque_Nm and peak_torque_Nm > 0:
         m_motor = peak_torque_Nm / MOTOR_TORQUE_DENSITY
         per_rotor = max(MIN_GROUP_MASS_KG, m_motor / MOTOR_MASS_FRACTION)

@@ -56,12 +56,18 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
     # torque, and the fallback disk-area law is 2-3x light. This is the THIRD place the
     # rotor-group mass is read (mission, thermal, here); leaving this one on the old law
     # made the BOM total miss MTOW by exactly the four motors' worth of difference.
-    _q = None
+    # Prefer the motor the sizing loop actually SIZED (motor.size_motor, measured
+    # regressions). Falling back to the peak-torque shear-stress law here would put a
+    # different motor in this model than the one the aircraft was weighed with — the
+    # BOM once missed MTOW by 0.84 kg for exactly that reason.
+    _q = _grp = None
     try:
-        _q = (res.prop_info or {}).get("peak_torque_Nm")
+        _pi = res.prop_info or {}
+        _grp = (_pi.get("motor") or {}).get("group_mass_kg")
+        _q = _pi.get("peak_torque_Nm")
     except Exception:
-        _q = None
-    motor_group_g = propulsion.rotor_mass_kg(dv.rotor_radius_m, n, _q) / n * 1000
+        _q = _grp = None
+    motor_group_g = propulsion.rotor_mass_kg(dv.rotor_radius_m, n, _q, group_mass_kg=_grp) / n * 1000
     rows.append(BomRow("Propulsion", "Motor+prop assy", n, motor_group_g,
                        f"~{kv:.0f}KV, prop {prop_dia_in:.0f}x{prop_pitch_in:.0f}in @ {cells}S"))
     rows.append(BomRow("Propulsion", "ESC", n, ESC_MASS_G, ""))

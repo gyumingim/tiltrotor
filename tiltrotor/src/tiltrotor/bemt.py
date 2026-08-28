@@ -164,7 +164,22 @@ def ideal_vs_linear_blade(dv, inp, res) -> dict:
 
     lin = _solve_collective(thrust_per_rotor, R, Nb, omega, rho, linear_chord, linear_twist)
     idl = _solve_collective(thrust_per_rotor, R, Nb, omega, rho, ideal_chord, ideal_twist)
+    # WHICH blade wins is not a fixed fact, and the reason has to travel with the
+    # number. The Betz blade is "ideal" for minimum INDUCED power with no stall and no
+    # profile drag; its chord goes as 1/x, so at a real disk loading its fat root is the
+    # first thing to stall. Measured here at 196 N/m^2: the Betz root runs 2.0x the mean
+    # chord and stalls 3 of 10 stations while the linear blade stalls none — and loses
+    # to it. At lower disk loading the ideal blade wins as the theory says. Reporting the
+    # FM pair without the stall count would hand the reader a reversal with no cause.
     return {
+        "linear_stalled_stations": lin.get("stalled_stations"),
+        "ideal_stalled_stations": idl.get("stalled_stations"),
+        "n_stations": lin.get("n_stations"),
+        "winner": "ideal" if idl["FM"] > lin["FM"] else "linear",
+        "reason": ("the ideal (Betz) blade's 1/x root chord stalls first at this disk "
+                   "loading" if idl["FM"] <= lin["FM"] else
+                   "minimum-induced-power blade wins, as the theory says when it is "
+                   "not stall-limited"),
         "thrust_per_rotor_N": thrust_per_rotor,
         "linear_FM": lin["FM"], "linear_power_W": lin["power_W"] * inp.n_rotors,
         "ideal_FM": idl["FM"], "ideal_power_W": idl["power_W"] * inp.n_rotors,

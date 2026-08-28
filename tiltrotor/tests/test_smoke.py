@@ -238,14 +238,36 @@ def test_fem_beam_matches_analytical():
         / fine.root_bending_moment_Nm < 0.02          # mesh-converged
 
 
-def test_bemt_ideal_beats_linear():
-    """Radially-integrated BEMT: the ideal Betz blade beats a naive linear blade."""
+def test_bemt_blade_comparison_explains_its_own_winner():
+    """The ideal Betz blade does NOT always beat a linear one, and the reason must ship
+    with the number.
+
+    This test used to assert `ideal_FM > linear_FM` outright. That held while the hover
+    BEMT had no stall model. With stall (validated against the UIUC static sweeps) the
+    comparison can reverse, and does here: the Betz chord goes as 1/x, so its root runs
+    twice the mean chord and is the first thing to separate — 15 of 40 stations stalled
+    against none for the linear blade, at 196 N/m^2 of disk loading. "Ideal" means
+    minimum INDUCED power with no stall and no profile drag; that is not the same as the
+    best figure of merit at a real disk loading, and at lower loading the ideal blade
+    does win as the theory says.
+
+    So the assertion is on the EXPLANATION, not on a fixed winner.
+    """
     from tiltrotor.bemt import ideal_vs_linear_blade, prop_bemt, PROP_DB
     inp = DesignInputs()
     r = evaluate(DV, inp)
     c = ideal_vs_linear_blade(DV, inp, r)
-    assert c["ideal_FM"] > c["linear_FM"]            # minimum-induced-power blade wins
     assert 0.3 < c["ideal_FM"] < 0.85                # physical hover FM range
+    assert 0.3 < c["linear_FM"] < 0.85
+    assert c["winner"] in ("ideal", "linear")
+    assert c["reason"], "the comparison must say WHY, not just which"
+    # the winner must be consistent with the stall counts that explain it
+    if c["winner"] == "linear":
+        assert c["ideal_stalled_stations"] > c["linear_stalled_stations"], (
+            "the ideal blade should only lose because it stalls more; if it lost "
+            "without stalling more, the explanation attached to the number is wrong")
+    else:
+        assert c["ideal_FM"] > c["linear_FM"]
     d = prop_bemt(PROP_DB[1], 6500)                  # catalogue prop cross-check
     assert 0.3 < d["FM"] < 0.85 and d["thrust_N"] > 0
 

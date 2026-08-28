@@ -244,6 +244,8 @@ def bemt_hover_nl(omega_rad_s: float, radius_m: float, n_blades: int,
         return {"CT": 0.0, "CP": 0.0, "FM": 0.0, "thrust_N": 0.0, "power_W": 0.0}
     dx = (1.0 - root) / n_stations
     T = Q = 0.0
+    n_stalled = 0
+    alpha_stall = section.cl_max / section.cl_alpha + math.radians(section.alpha0_deg)
     for i in range(n_stations):
         x = root + (i + 0.5) * dx
         r = x * R
@@ -281,6 +283,8 @@ def bemt_hover_nl(omega_rad_s: float, radius_m: float, n_blades: int,
         cl, cd = section.coeffs(theta - phi, re)
         cn = cl * math.cos(phi) - cd * math.sin(phi)
         ct_ = cl * math.sin(phi) + cd * math.cos(phi)
+        if (theta - phi) > alpha_stall:
+            n_stalled += 1
         dr = dx * R
         T += 0.5 * rho * W * W * Nb * c * cn * dr
         Q += 0.5 * rho * W * W * Nb * c * ct_ * r * dr
@@ -291,7 +295,9 @@ def bemt_hover_nl(omega_rad_s: float, radius_m: float, n_blades: int,
     CP = P / (rho * A * v_tip ** 3) if v_tip > 0 else 0.0
     fm = (CT ** 1.5 / math.sqrt(2)) / CP if CP > 1e-12 and CT > 0 else 0.0
     return {"CT": CT, "CP": CP, "FM": min(fm, 1.0), "thrust_N": T, "power_W": P,
-            "torque_Nm": Q, "tip_speed_ms": v_tip}
+            "torque_Nm": Q, "tip_speed_ms": v_tip,
+            "stalled_stations": n_stalled, "n_stations": n_stations,
+            "stalled_fraction": n_stalled / max(1, n_stations)}
 
 
 def design_blade(inp, twist_root_deg: float = 32.0, twist_tip_deg: float = 12.0,

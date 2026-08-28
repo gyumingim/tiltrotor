@@ -211,10 +211,27 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         # motor mass follows torque, not disk area.
         try:
             from .flight import MAX_ROTOR_SPEED_FRACTION as _ovs
-            omega_max = _ovs * inp.rotor_tip_speed_ms / R
+            omega_h = inp.rotor_tip_speed_ms / R
+            omega_max = _ovs * omega_h
             info["peak_torque_Nm"] = pf.bemt_hover_nl(
                 omega_max, R, inp.rotor_blades, chord, pitch, rho,
                 n_stations=CRUISE_BEMT_STATIONS)["torque_Nm"]
+            # CONTINUOUS (hover) torque is what sizes the motor — the shear stress in
+            # the sizing regressions is a steady-state, thermally-limited quantity, and
+            # feeding it the control-authority PEAK over-sizes the machine. The peak is
+            # checked separately as a burst.
+            info["hover_torque_Nm"] = pf.bemt_hover_nl(
+                omega_h, R, inp.rotor_blades, chord, pitch, rho,
+                n_stations=CRUISE_BEMT_STATIONS)["torque_Nm"]
+            from . import motor as _motor
+            sized = _motor.size_motor(info["hover_torque_Nm"], omega_h,
+                                      getattr(inp, "motor_shear_stress_Pa",
+                                              _motor.DEFAULT_SHEAR_STRESS_PA),
+                                      getattr(inp, "motor_aspect_ratio",
+                                              _motor.DEFAULT_STATOR_ASPECT_RATIO))
+            if sized.get("ok"):
+                info["motor"] = sized
+                info["burst"] = _motor.burst_margin(sized, info["peak_torque_Nm"])
         except Exception:
             info["peak_torque_Nm"] = None
         cr = pf.fixed_pitch_cruise(inp, R, t_cruise, inp.mission.cruise_speed_ms,
@@ -295,11 +312,12 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
             per = thrust_N / inp.n_rotors
             disk = math.pi * dv.rotor_radius_m ** 2
             p_ideal = per ** 1.5 / math.sqrt(2 * rho * disk)
-            return inp.n_rotors * (p_ideal / fm_override) / propulsion.ETA_MOTOR
+            _em = eta_motor or propulsion.ETA_MOTOR
+            return inp.n_rotors * (p_ideal / fm_override) / _em
         return propulsion.hover_power_W(
             thrust_N, dv.rotor_radius_m, inp.n_rotors, rho,
             tip_speed_ms=inp.rotor_tip_speed_ms, solidity=inp.rotor_solidity,
-            blade_cd0=inp.blade_cd0)
+            blade_cd0=inp.blade_cd0, eta_motor=eta_motor)
 
     endurance_h, hover_h = m.target_endurance_min / 60, m.hover_time_min / 60
     trans_h = m.transition_time_min / 60
@@ -334,6 +352,7 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     # `None` means "use the flat ETA_PROP_CRUISE" and is also the fallback whenever
     # the blade model cannot produce an answer.
     eta_prop = None
+    eta_motor = None            # None = the flat propulsion.ETA_MOTOR fallback
     blade_FM = None
     prop_info: dict = {}
     converged = False
@@ -353,7 +372,8 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
           # (lx = MAC/2 + R + clearance) and needs no fuselage, so it is available here
           # without a layout call.
           k_int = _cruise_interference_factor(dv, inp, weight_N, rho, m.cruise_speed_ms)
-          cruise_P = propulsion.cruise_power_W(drag_N, m.cruise_speed_ms, k_int, eta_prop)
+          cruise_P = propulsion.cruise_power_W(drag_N, m.cruise_speed_ms, k_int,
+                                             eta_prop, eta_motor)
 
           # (8) climb: extra power to gain height at ROC
           climb_P = cruise_P + weight_N * m.climb_rate_ms / (
@@ -416,7 +436,13 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
           break
       prop_info = info
       blade_FM = info.get("hover_FM")
-      if info.get("peak_torque_Nm"):
+      _mot = info.get("motor") or {}
+      if _mot.get("group_mass_kg"):
+          rotor_kg = propulsion.rotor_mass_kg(
+              dv.rotor_radius_m, inp.n_rotors,
+              group_mass_kg=_mot["group_mass_kg"])
+          eta_motor = _mot.get("efficiency")
+      elif info.get("peak_torque_Nm"):
           rotor_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors,
                                               info["peak_torque_Nm"])
       if eta_prop is not None and abs(new_eta - eta_prop) < ETA_OUTER_TOL:

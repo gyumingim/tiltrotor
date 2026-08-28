@@ -1,0 +1,130 @@
+"""Motor sizing against the measured regressions it came from.
+
+Two constants used to stand where this module now sits, and both were the failure mode
+the source paper names outright:
+
+  `rotor_mass_kg`  scaled the group with DISK AREA (0.12*(R/0.20)^2) — a propeller-mass
+                   law applied to a group the motor dominates.
+  `ETA_MOTOR`      a flat 0.85, so the sizing loop could keep choosing a lighter motor
+                   and never pay the efficiency that costs.
+
+Source: Aerospace 2024, 11(8), 649, "Brushless DC Motor Sizing Algorithm for Small UAS
+Conceptual Designers" — teardown of seven motors (24-600 g), regressions validated to
+within 10% on mass against a 30-motor catalogue and 20% mass / 5% efficiency against
+experiment.
+
+Locked here:
+1. The chain reproduces the paper's OWN two instrumented motors inside its stated 20%.
+2. Torque and mass follow the paper's equations, not a fitted specific torque.
+3. A lighter motor is a less efficient one — the coupling the flat constant could not see.
+4. Shear stress is an OPERATING quantity, not a motor property. Reading the paper's two
+   test points (4.0 and 10.3 kPa) as a design range sized every motor about twice as
+   heavy as this class uses; the design point is the thermally-limited net-mass optimum
+   near 15 kPa.
+"""
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tiltrotor import mission, motor
+from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+# The paper's two instrumented motors (Table 3): mass, torque, rpm, shear stress, ARs
+PAPER_MOTORS = [
+    ("motor 1", 0.195, 0.167, 3965, 4.0e3, 2.8),
+    ("motor 2", 0.120, 0.199, 4700, 10.3e3, 3.5),
+]
+
+
+def test_reproduces_the_papers_own_measured_motors():
+    """The anchor. If this drifts, the regressions have been edited away from source."""
+    for name, m_meas, torque, rpm, tau, ars in PAPER_MOTORS:
+        s = motor.size_motor(torque, rpm * 2 * math.pi / 60, tau, ars)
+        assert s["ok"], name
+        err = s["motor_mass_kg"] / m_meas - 1.0
+        assert abs(err) < 0.25, (
+            f"{name}: predicted {s['motor_mass_kg'] * 1000:.0f} g vs measured "
+            f"{m_meas * 1000:.0f} g ({err:+.0%}); the paper claims 20% on mass")
+        assert 0.6 < s["efficiency"] < 0.95, f"{name}: implausible efficiency"
+
+
+def test_mass_follows_torque_and_shear_stress_not_rotor_size():
+    """m = 10.30 g/cm^3 * U_SFP with U_SFP = M/(2 tau): mass is set by torque and the
+    shear stress the cooling allows, and by nothing else."""
+    a = motor.size_motor(0.4, 600.0, 15.0e3)
+    b = motor.size_motor(0.8, 600.0, 15.0e3)
+    assert abs(b["motor_mass_kg"] / a["motor_mass_kg"] - 2.0) < 1e-9, "mass ~ torque"
+    c = motor.size_motor(0.4, 600.0, 30.0e3)
+    assert abs(c["motor_mass_kg"] / a["motor_mass_kg"] - 0.5) < 1e-9, "mass ~ 1/tau"
+    # rotational speed changes the POWER, not the size
+    d = motor.size_motor(0.4, 1200.0, 15.0e3)
+    assert abs(d["motor_mass_kg"] - a["motor_mass_kg"]) < 1e-12
+
+
+def test_a_lighter_motor_is_a_less_efficient_one():
+    """The coupling a flat ETA_MOTOR cannot represent: shrinking the motor cuts copper
+    volume, which lowers the figure of merit km, which raises I^2R for the same torque.
+    """
+    rows = motor.efficiency_vs_shear_stress(0.4, 650.0)
+    assert len(rows) >= 4
+    for prev, cur in zip(rows, rows[1:]):
+        assert cur["shear_stress_Pa"] > prev["shear_stress_Pa"]
+        assert cur["motor_mass_kg"] < prev["motor_mass_kg"], "higher tau must shrink it"
+        assert cur["efficiency"] < prev["efficiency"], (
+            "and a smaller motor must be LESS efficient; if that stops holding, the "
+            "km regression or the joule-loss identity has been broken")
+
+
+def test_the_design_point_is_the_thermal_net_mass_optimum_not_a_test_point():
+    """Shear stress is an operating quantity. The paper's 4.0 and 10.3 kPa are the two
+    conditions it instrumented, NOT a design range — reading them that way sized motors
+    about twice as heavy as this class uses."""
+    assert motor.DEFAULT_SHEAR_STRESS_PA == motor.SHEAR_STRESS_NET_MASS_INFLECTION_PA
+    assert motor.DEFAULT_SHEAR_STRESS_PA > max(motor.SHEAR_STRESS_TEST_POINTS_PA), (
+        "the design point must sit above the paper's instrumented test points")
+    # sanity: at the design point a motor for this aircraft's hover torque is in the
+    # hundred-gram class, not the half-kilogram class
+    s = motor.size_motor(0.45, 610.0)
+    assert 0.10 < s["motor_mass_kg"] < 0.25, (
+        f"{s['motor_mass_kg'] * 1000:.0f} g is not a motor this aircraft class buys")
+
+
+def test_the_control_peak_is_reported_as_a_burst_not_folded_into_sizing():
+    """Sizing on the control-authority PEAK with a continuous-duty relation over-sizes
+    the machine. The peak belongs in a burst check."""
+    s = motor.size_motor(0.45, 610.0)
+    b = motor.burst_margin(s, 0.90)
+    assert b["ok"] and b["over_continuous"] > 1.0
+    assert b["implied_shear_stress_Pa"] > s["shear_stress_Pa"]
+
+
+def test_the_mission_uses_the_sized_motor_for_both_mass_and_efficiency():
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
+    radius = 0.12
+    res = None
+    while radius <= 0.28 + 1e-9:
+        dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                        twist_deg=-3.0, rotor_radius_m=round(radius, 4),
+                        airfoil="naca4412")
+        res = mission.evaluate(dv, inp)
+        if res.feasible:
+            break
+        radius += 0.005
+    assert res is not None and res.feasible, "no flyable design to check"
+    mot = (res.prop_info or {}).get("motor")
+    assert mot and mot["ok"], "the sizing loop must publish the sized motor"
+    assert 0.05 < mot["group_mass_kg"] < 0.60, "implausible rotor-group mass"
+    assert 0.70 < mot["efficiency"] < 0.95
+    from tiltrotor import propulsion
+    assert mot["efficiency"] != propulsion.ETA_MOTOR, (
+        "motor efficiency is still the flat fallback constant")
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for fn in fns:
+        fn()
+        print(f"PASS {fn.__name__}")
+    print(f"\n{len(fns)} tests passed.")

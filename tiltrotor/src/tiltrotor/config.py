@@ -136,6 +136,16 @@ class DesignInputs:
     # interference were absent entirely. Fairing the four hubs with printed spinners
     # is worth ~14% of the whole airframe drag area, at nearly no mass.
     model_component_drag: bool = True
+    # --- Motor sizing (motor.py, Aerospace 2024 11(8) 649 regressions) -------------
+    # Electromagnetic shear stress sets motor size, mass AND efficiency at once. It is an
+    # OPERATING quantity set by cooling, not a motor property: the paper iterates it
+    # upward until the motor reaches 100 C, and finds the NET mass (motor + the battery
+    # needed to feed a less efficient motor) minimises near 15 kPa. Its two instrumented
+    # motors ran at 4.0 and 10.3 kPa, but those are TEST POINTS, not design values -
+    # reading them as a design range sized every motor about twice as heavy as this
+    # class actually uses.
+    motor_shear_stress_Pa: float = 15.0e3
+    motor_aspect_ratio: float = 3.5       # stator diameter / length; teardown span 1.4-9.0
     hub_faired: bool = True               # printed spinner over each rotor hub
     # Battery pack electrical spec (for the discharge-current / C-rate check — a
     # VTOL pack must deliver the hover/takeoff *current*, not just store the energy).

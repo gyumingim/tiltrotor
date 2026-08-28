@@ -146,12 +146,18 @@ def thermal_analysis(dv, inp, res) -> dict:
     # disk-area law is 2-3x light, which would give this model a motor with far too
     # little thermal mass and cooling area — it would then report an overheat that is an
     # artifact of the mass model rather than a property of the aircraft.
-    _q = None
+    # Prefer the motor the sizing loop actually SIZED (motor.size_motor, measured
+    # regressions). Falling back to the peak-torque shear-stress law here would put a
+    # different motor in this model than the one the aircraft was weighed with — the
+    # BOM once missed MTOW by 0.84 kg for exactly that reason.
+    _q = _grp = None
     try:
-        _q = (res.prop_info or {}).get("peak_torque_Nm")
+        _pi = res.prop_info or {}
+        _grp = (_pi.get("motor") or {}).get("group_mass_kg")
+        _q = _pi.get("peak_torque_Nm")
     except Exception:
-        _q = None
-    group_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, n, _q) / n
+        _q = _grp = None
+    group_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, n, _q, group_mass_kg=_grp) / n
     m_motor = MOTOR_MASS_FRAC * group_kg
     a_motor = _surface_area_m2(m_motor, MOTOR_DENSITY)
     # Equivalent can diameter from the same volume (cylinder h=0.6*d) -> characteristic length.
