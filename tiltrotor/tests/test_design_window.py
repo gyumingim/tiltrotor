@@ -1041,3 +1041,67 @@ def test_blade_mass_never_comes_from_a_fraction_again():
         f"blade mass is not proportional to material density: {per_density}. A mass "
         "carrying a share of the motor/ESC group would not scale cleanly with the "
         "BLADE material at all")
+
+
+def test_every_keep_in_sync_comment_names_something_that_exists():
+    """"matches X" notes rot, and a rotted one is worse than none.
+
+    Thirteen constants in this tree carry a comment admitting they are a hand copy --
+    "mirrors solid.BOOM_CARBON_OD_MM", "matches thermal.py", "same as mission.py". Every
+    resolvable pair agreed on value when checked on 2026-08-29. What did NOT hold up was
+    the pointers: four named something that does not exist.
+
+      conversion_corridor.DIVE_FACTOR   "matches aeroelasticity.py"  -- not defined there
+      flight_envelope.DIVE_FACTOR       "aeroelasticity.aeroelastic_summary"  -- likewise
+      survivability.OSWALD_E            "matches mission/flight modules"  -- mission had
+                                        no such constant, only a bare `e_osw = 0.8`
+                                        inside `evaluate`
+      fem_shell.SPAR_CHORD_FRAC         "matches solar._spar_channel_geom"  -- `solar`
+                                        does not exist; it is `solid`
+
+    A maintainer following any of those is told to keep a value in step with a place that
+    cannot be opened, which is how the copies drift in the first place. Those four are
+    now single-sourced in `config` or corrected; this keeps the remaining notes honest.
+    """
+    import importlib
+    import re
+    from pathlib import Path
+
+    src_dir = Path(__file__).resolve().parent.parent / "src" / "tiltrotor"
+    modules = {p.stem for p in src_dir.glob("*.py")}
+    # `<module>.<SYMBOL>` inside a comment, where <module> is one of ours
+    ref = re.compile(r"\b([a-z_][a-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\b")
+
+    broken, checked = [], 0
+    for path in sorted(src_dir.glob("*.py")):
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "#" not in line:
+                continue
+            comment = line.split("#", 1)[1]
+            if not re.search(r"mirrors|matches|same as|keep in sync|single source",
+                             comment, re.I):
+                continue
+            for mod, sym in ref.findall(comment):
+                if mod not in modules or mod == path.stem or not sym.isupper():
+                    # "see thermal.py" is a file pointer; `reliability.gust_load` is a
+                    # limit-state KEY, not an attribute. The defect class here is copied
+                    # CONSTANTS, so only uppercase names are claims this can check.
+                    continue
+                checked += 1
+                try:
+                    m = importlib.import_module(f"tiltrotor.{mod}")
+                except Exception as exc:                      # pragma: no cover
+                    broken.append(f"{path.name}:{lineno} -> tiltrotor.{mod} ({exc})")
+                    continue
+                if not hasattr(m, sym):
+                    broken.append(f"{path.name}:{lineno} names {mod}.{sym}, which does "
+                                  "not exist")
+
+    assert checked >= 5, (
+        f"only {checked} cross-module references found in sync comments; the pattern "
+        "has probably changed and this guard has stopped guarding")
+    assert not broken, (
+        "these 'keep in sync' comments point at something that is not there:\n  "
+        + "\n  ".join(broken)
+        + "\nEither fix the pointer or, better, single-source the value so no pointer "
+          "is needed.")

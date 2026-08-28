@@ -75,7 +75,12 @@ SPAR_SOCKET_MIN_MM = 20.0             # a socket shorter than this is fiddly to 
 # a pin of clearance ``cl`` engaged length ``L`` allows an angular incidence play
 # theta ~ cl / L.  Requiring theta <= PIN_MAX_PLAY gives L >= cl / tan(theta_max).
 PIN_MAX_PLAY_DEG = 0.5                 # max incidence/rotation slop from the pin fit
-PIN_FIT_CLEARANCE_MM = 0.20            # printed pin/hole clearance (matches solid.ALIGNMENT_PIN_CLEARANCE_MM)
+PIN_FIT_CLEARANCE_MM = 0.20            # printed pin in a printed hole. NOT the same as
+#                                      solid.SPAR_SOCKET_CLEARANCE_MM (0.25), which is
+#                                      the gap around a BOUGHT carbon tube. The comment
+#                                      here used to claim it matched a constant
+#                                      `solid.ALIGNMENT_PIN_CLEARANCE_MM` that has never
+#                                      existed under that name.
 
 
 def wing_joint_sizing(dv: DesignVars, inp: DesignInputs, res: Result,
