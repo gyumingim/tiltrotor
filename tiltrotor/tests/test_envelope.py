@@ -158,3 +158,59 @@ def test_the_vn_envelope_closes_and_that_is_a_constraint():
         assert _constraint_penalty(thin, inp, r_thin) > _constraint_penalty(dv, inp, res)
         assert c_thin["cruise_speed_required_ms"] > inp.mission.cruise_speed_ms, (
             "the tool must say HOW MUCH faster it would have to cruise to close")
+
+
+def test_the_manoeuvre_limit_prices_the_envelope_but_not_the_wing():
+    """`MANOEUVRE_LIMIT_N` was the literal 3.5 buried in a case list, with no source,
+    doing two jobs of very unequal reality.
+
+    Structurally it does almost nothing here: the wing is sized to the WORSE of
+    manoeuvre and gust, and the design gust already gives n = 3.44, so this aircraft is
+    GUST-critical. Measured, the wing safety factor is flat at 1.669 for every
+    manoeuvre limit at or below 3.2 -- the gust case has taken over the sizing.
+
+    For the V-n diagram it is decisive, because V_A = V_stall*sqrt(n_max):
+        n 3.5 -> V_A 27.96, envelope closes by 0.1%
+        n 3.0 -> V_A 25.89, envelope closes by 8.2%
+    and that carries straight into system reliability (0.021 -> 0.219, with the
+    governing constraint moving off the envelope).
+
+    The test locks the SHAPE of that coupling, not the numbers: a lower manoeuvre limit
+    must buy envelope slack, and must not cost meaningful wing safety factor while the
+    gust case governs. If either stops holding, the aircraft has stopped being
+    gust-critical and the constant's justification has to be rewritten.
+    """
+    import dataclasses as dc
+    from tiltrotor import loadcases
+    from tiltrotor.flight_envelope import corner_speed_closure
+    from tiltrotor.gust import pratt_gust_load
+    from tiltrotor.structures import compute_structures
+
+    env, dv, inp = _env()
+    res = evaluate(dv, inp)
+    assert res.feasible
+    gust_n = pratt_gust_load(dv, inp, res)["n_total"]
+
+    base = loadcases.MANOEUVRE_LIMIT_N
+    try:
+        got = {}
+        for n in (base, 3.0):
+            loadcases.MANOEUVRE_LIMIT_N = n
+            cl = corner_speed_closure(dv, inp, res)
+            sf = compute_structures(dv, inp, res,
+                                    load_factor=max(n, gust_n)).safety_factor
+            got[n] = (cl["V_A"], cl["V_D"] / cl["V_A"] - 1.0, sf)
+    finally:
+        loadcases.MANOEUVRE_LIMIT_N = base
+
+    hi, lo = got[base], got[3.0]
+    assert lo[0] < hi[0], "a lower manoeuvre limit must lower the manoeuvre corner V_A"
+    assert lo[1] > hi[1] + 0.02, (
+        f"and must buy real envelope slack: {hi[1]:+.1%} -> {lo[1]:+.1%}")
+    # the structural price must stay negligible while the gust case governs
+    assert gust_n > 3.0, (
+        f"the design gust is {gust_n:.2f} g; if it drops below the manoeuvre limit "
+        "being tested, the wing IS manoeuvre-sized and this argument no longer holds")
+    assert abs(lo[2] - hi[2]) / hi[2] < 0.05, (
+        f"wing safety factor moved {abs(lo[2] - hi[2]) / hi[2]:.1%} — the manoeuvre "
+        "limit is supposed to be structurally inert here")
