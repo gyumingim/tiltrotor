@@ -581,6 +581,20 @@ MIN_RPM_FRACTION = 0.35     # ASSERTED, not derived -- see the caveat below
 #   an UPPER BOUND on what that architecture buys, not a prediction. Fixed pitch is
 #   the default for exactly this reason.
 MAX_RPM_FRACTION = 1.00     # never faster than the hover rotor speed
+
+# Cruise/hover rotor-speed ratio actually used by flying variable-pitch VTOL proprotors.
+# The band was asserted here for a long time with no source. It now has one, and better
+# than a band: a single MEASURED design point sits near its middle -- 2000 rpm cruise
+# against 3200 rpm hover (0.625) on the IIT Kanpur variable-pitch quadrotor biplane VTOL,
+# whose BEMT was validated against experiment and which flew as a scaled prototype
+# (arXiv:1801.02938; docs/LITERATURE_2020s.md section 62.1).
+#
+# Why this ratio is an ARCHITECTURE fact, not a tuning choice: a fixed-pitch rotor cannot
+# reach it. Slowing a fixed-pitch blade at cruise speed raises the inflow angle until the
+# blade windmills -- which is the upper bound of this tool's own design window. Measured
+# here, fixed pitch cruises at 0.956 of hover rotor speed and variable pitch wants 0.400.
+CRUISE_RPM_RATIO_BAND = (0.40, 0.70)
+CRUISE_RPM_RATIO_FLOWN = 0.625
 TIP_MACH_LIMIT = 0.75       # helical tip Mach ceiling (compressibility + noise)
 
 
@@ -664,7 +678,9 @@ def cruise_rpm_schedule(dv, inp, thrust_required_N: float, V_ms: float,
             "eta_at_hover_rpm": hover_pt["eta"] if hover_pt else None,
             "gain_vs_hover_rpm": gain, "sweep": sweep,
             "flat_width": flat_width,
-            "in_literature_band": 0.40 - 1e-9 <= best["rpm_fraction"] <= 0.70 + 1e-9,
+            "in_literature_band": (CRUISE_RPM_RATIO_BAND[0] - 1e-9 <= best["rpm_fraction"]
+                                   <= CRUISE_RPM_RATIO_BAND[1] + 1e-9),
+            "rpm_ratio_vs_flown": best["rpm_fraction"] / CRUISE_RPM_RATIO_FLOWN,
             "reason": ""}
 
 

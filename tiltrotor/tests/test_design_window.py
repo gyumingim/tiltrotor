@@ -284,3 +284,36 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_the_cruise_rpm_band_is_anchored_on_a_flown_design_point():
+    """`in_literature_band` tested 0.40-0.70 as a bare literal for a long time. It now
+    carries a source, and a measured point inside it: 0.625 (3200 rpm hover -> 2000 rpm
+    cruise) on a variable-pitch quadrotor biplane VTOL that was BEMT-validated against
+    experiment and flown as a scaled prototype (arXiv:1801.02938).
+
+    The point of the check is that the ratio is an ARCHITECTURE fact. A fixed-pitch rotor
+    cannot reach it: slowing a fixed-pitch blade at cruise speed drives it toward
+    windmilling, which is this tool's own design-window upper bound. So fixed pitch must
+    cruise near hover rotor speed and variable pitch must not.
+    """
+    from tiltrotor import prop_forward as pf
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.mission import evaluate
+
+    lo, hi = pf.CRUISE_RPM_RATIO_BAND
+    assert lo <= pf.CRUISE_RPM_RATIO_FLOWN <= hi, (
+        "the flown design point must lie inside the band it anchors")
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                    twist_deg=-3.0, rotor_radius_m=0.15, airfoil="naca4412")
+    fixed = evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2, variable_pitch=False))
+    var = evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2, variable_pitch=True))
+    assert fixed.feasible and var.feasible
+    f_frac = (fixed.prop_info or {})["rpm_fraction"]
+    v_frac = (var.prop_info or {})["rpm_fraction"]
+    assert f_frac > hi, (
+        f"a fixed-pitch proprotor cruises near its hover rotor speed ({f_frac:.3f}); if "
+        "it reached the variable-pitch band the design window's windmilling bound would "
+        "not mean anything")
+    assert v_frac < f_frac, "variable pitch must be able to slow the rotor down"
