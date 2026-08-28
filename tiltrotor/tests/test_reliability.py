@@ -193,3 +193,79 @@ def test_every_optimiser_gate_is_either_counted_or_explicitly_exempt():
     assert counted >= {"structural_sf", "hover_thrust", "flutter", "vn_envelope",
                        "cruise_cl_separation"}
     assert len(EXEMPT_BECAUSE_NEVER_BINDS) == 4
+
+
+def test_every_counted_constraint_is_one_the_deterministic_optimiser_can_actually_fix():
+    """The mirror of the guard above, and it found a real asymmetry.
+
+    That guard asks: does reliability COUNT everything the optimiser enforces? The
+    failure it prevents is a reported number that is about a smaller problem than the
+    one being solved. This asks the opposite: can the optimiser FIX everything
+    reliability counts? The failure this prevents is worse in a quiet way -- a limit
+    state that drags the system figure down while no design the deterministic loop can
+    reach is able to improve it, because nothing in `_constraint_penalty` points at it.
+
+    Measured 2026-08-28, six of the seven are enforced, three of them under a different
+    name than the constraint carries:
+
+        structural_sf         `sf < sf_target`
+        gust_load             through structural_sf -- `sf` is evaluated at the design
+                              gust load factor, so the gust case sizes that same margin
+        vn_envelope           `corner_speed_closure(...)["closes"]`
+        cruise_cl_separation  `res.cruise_CL > CRUISE_CL_SEPARATION_LIMIT`
+        hover_thrust          `hover_thrust_check(...)["ok"]`
+        flutter               `is_aeroelastically_clear(...)["flutter_ok"]`
+
+    `thermal` is the exception: it appears only in `_robust_penalty`. In deterministic
+    mode the hover thermal limit is counted and never enforced. It is harmless TODAY --
+    measured on both the deterministic and the robust design, thermal's P equals the
+    flyable-window ceiling exactly (0.615 and 0.667), i.e. it fails only on samples that
+    were infeasible anyway. That is a measurement, not a property, which is why it is
+    pinned here rather than assumed.
+    """
+    import re
+    from pathlib import Path
+    from tiltrotor import reliability
+
+    src = (Path(__file__).resolve().parent.parent / "src" / "tiltrotor" / "optimize.py"
+           ).read_text(encoding="utf-8")
+    det = src[src.index("def _constraint_penalty("):]
+    det = det[:det.index("\ndef ", 1)]
+
+    ENFORCED_BY = {
+        "structural_sf": "sf_target",
+        "gust_load": "sf_target",          # same margin, evaluated at the design gust
+        "vn_envelope": "corner_speed_closure",
+        "cruise_cl_separation": "CRUISE_CL_SEPARATION_LIMIT",
+        "hover_thrust": "hover_thrust_check",
+        "flutter": "flutter_ok",
+    }
+    # name -> the CODE token that would enforce it. Bare words are useless here: the
+    # first version of this test looked for "thermal" and matched `_constraint_penalty`'s
+    # own docstring, which names the robust additions it does not make.
+    ROBUST_ONLY = {"thermal": "thermal_analysis"}
+
+    counted = set(reliability._G_DEFS)
+    assert counted == set(ENFORCED_BY) | set(ROBUST_ONLY), (
+        f"the constraint set changed to {sorted(counted)}. For each new member, find the "
+        "term in `_constraint_penalty` that lets a deterministic design fix it and add "
+        "it to ENFORCED_BY -- or, if there is none, establish that it never binds before "
+        "moving it to ROBUST_ONLY")
+
+    for name, token in sorted(ENFORCED_BY.items()):
+        assert token in det, (
+            f"`reliability` counts {name} but `_constraint_penalty` no longer contains "
+            f"`{token}`, so no deterministic design can improve it. Either restore the "
+            "gate or move the constraint to ROBUST_ONLY with a measurement showing it "
+            "never binds")
+
+    for name, token in sorted(ROBUST_ONLY.items()):
+        assert token not in det, (
+            f"{name} is now enforced deterministically too -- good; move it into "
+            "ENFORCED_BY with the token that does it, so the asymmetry stops being "
+            "documented as one")
+        rob = src[src.index("def _robust_penalty("):]
+        rob = rob[:rob.index("\ndef ", 1)]
+        assert token in rob, (
+            f"{name} is counted by reliability and enforced by NEITHER penalty function. "
+            "Nothing the optimiser does can move it, in either mode.")
