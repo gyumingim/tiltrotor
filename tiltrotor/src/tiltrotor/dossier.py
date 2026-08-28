@@ -1630,6 +1630,12 @@ def _page_vv(dv, inp, res, D, overall):
             caveats.append("- variable pitch: 4 collective mechanisms are NOT in the "
                            "mass model, so its mass advantage is optimistic by 4x that "
                            "unknown")
+            _col = _pi.get("cruise_collective_deg")
+            _rat = _pi.get("rpm_ratio_vs_flown")
+            if _col is not None and _rat is not None:
+                caveats.append(f"  cruise optimum needs {_col:.0f}deg collective at "
+                               f"{_rat:.0%} of the flown rpm ratio; no collective TRAVEL "
+                               "limit is modelled")
 
         # AVL control effectiveness. `verify.control_effectiveness` computes elevator
         # power, rudder power and the cruise trim deflection with AVL -- an independent,

@@ -286,7 +286,20 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
             # No burst check here yet: a variable-pitch rotor gets control authority
             # from COLLECTIVE, not from the rotor overspeed the fixed-pitch peak below
             # assumes, so that peak does not describe it. Stated rather than borrowed.
+            # Carry what the schedule MEASURED about its own optimum. Dropping these
+            # is how the cruise-rpm choice looked free: the model's best point sits at
+            # 40% of hover rpm, which is 64% of the ratio the XV-15 and V-22 actually
+            # fly, and getting there costs a +25.7 deg collective offset against +10.2
+            # deg at the flown ratio. Measured 2026-08-29, motor efficiency does NOT
+            # explain the gap -- it rises with rpm (0.818 at 0.35 to 0.888 at 1.00) while
+            # propeller efficiency falls faster, so the combined optimum is still 0.400.
+            # What is missing is a collective TRAVEL limit, which is part of the same
+            # unmodelled mechanism as its mass.
             info.update({"eta": sch["eta"], "rpm_fraction": sch["rpm_fraction"],
+                         "cruise_collective_deg": sch.get("collective_deg"),
+                         "rpm_ratio_vs_flown": sch.get("rpm_ratio_vs_flown"),
+                         "in_literature_band": sch.get("in_literature_band"),
+                         "rpm_bound_driven": sch.get("bound_driven"),
                          "architecture": "variable pitch",
                          "peak_torque_Nm": None,
                          "burst_note": "collective-authority peak torque not modelled",
