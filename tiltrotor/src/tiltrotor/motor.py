@@ -162,3 +162,39 @@ def efficiency_vs_shear_stress(torque_Nm: float, omega_rad_s: float,
                          "efficiency": s["efficiency"],
                          "figure_of_merit_km": s["figure_of_merit_km"]})
     return rows
+
+
+def operating_efficiency(sized: dict, torque_Nm: float, omega_rad_s: float,
+                         no_load_current_A: float = DEFAULT_NO_LOAD_CURRENT_A,
+                         kt_Nm_per_A: float | None = None) -> dict:
+    """Efficiency of an ALREADY-SIZED motor at a different operating point.
+
+    A motor is sized once, in hover, and then flown at other torques. Its figure of
+    merit km is fixed by the hardware, so the copper loss at any other point is just
+    M^2/km^2 again — the same identity, different M. Using the hover efficiency in
+    cruise would assume a motor whose losses do not depend on load.
+
+    This matters for the rotor-speed question. Slowing a proprotor in cruise raises
+    TORQUE even as it lowers power (M = P/omega, and omega falls faster than P), and
+    both the motor and the ESC lose efficiency with torque, not with speed: Cal Poly
+    (Green, MS thesis 2015, "Modeling and Test of the Efficiency of Electronic Speed
+    Controllers for Brushless DC Motors") measures ESC efficiency falling with torque
+    and bus voltage and NOT varying much with speed or switching frequency. An earlier
+    note in this repo framed that cost as an rpm effect; the mechanism is torque.
+    """
+    if not sized.get("ok") or torque_Nm <= 0 or omega_rad_s <= 0:
+        return {"ok": False}
+    km = sized["figure_of_merit_km"]
+    p_out = torque_Nm * omega_rad_s
+    p_joule = (torque_Nm / km) ** 2 if km > 0 else float("inf")
+    p_iron = (kt_Nm_per_A * omega_rad_s * no_load_current_A if kt_Nm_per_A else 0.0)
+    p_loss = p_joule + p_iron + IRON_LOSS_UPLIFT * p_out
+    return {"ok": True, "torque_Nm": torque_Nm, "omega_rad_s": omega_rad_s,
+            "shaft_power_W": p_out, "loss_joule_W": p_joule,
+            "efficiency": p_out / (p_out + p_loss),
+            "torque_over_design": torque_Nm / sized_design_torque(sized)}
+
+
+def sized_design_torque(sized: dict) -> float:
+    """The continuous torque the motor was sized for, recovered from its footprint."""
+    return 2.0 * sized["shear_stress_Pa"] * sized["stator_footprint_m3"]

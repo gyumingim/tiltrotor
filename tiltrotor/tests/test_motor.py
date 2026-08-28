@@ -122,6 +122,57 @@ def test_the_mission_uses_the_sized_motor_for_both_mass_and_efficiency():
         "motor efficiency is still the flat fallback constant")
 
 
+def test_a_sized_motor_is_re_evaluated_at_other_operating_points():
+    """One motor, many operating points. km is fixed by the hardware, so copper loss is
+    M^2/km^2 at ANY torque — using the hover efficiency in cruise assumes a motor whose
+    losses do not depend on load.
+
+    It also settles where the electrical cost of a slow rotor comes from. Slowing a
+    proprotor lowers power but lowers omega faster, so TORQUE rises; motor copper loss
+    goes as torque squared, and Cal Poly (MS thesis 2015) measures ESC efficiency
+    falling with torque and bus voltage while hardly varying with SPEED. An earlier note
+    in this repo blamed rpm; the mechanism is torque.
+    """
+    s = motor.size_motor(0.40, 620.0)
+    design_q = motor.sized_design_torque(s)
+    assert abs(design_q - 0.40) / 0.40 < 1e-9
+
+    light = motor.operating_efficiency(s, 0.15, 620.0)
+    heavy = motor.operating_efficiency(s, 0.60, 620.0)
+    assert light["ok"] and heavy["ok"]
+    assert light["efficiency"] > heavy["efficiency"], (
+        "copper loss goes as torque squared, so a lightly loaded motor must be MORE "
+        "efficient than the same motor worked hard")
+    assert light["torque_over_design"] < 1.0 < heavy["torque_over_design"]
+    # speed alone must not move it much (only through the output-power term)
+    fast = motor.operating_efficiency(s, 0.40, 1240.0)
+    slow = motor.operating_efficiency(s, 0.40, 620.0)
+    assert fast["efficiency"] > slow["efficiency"], (
+        "at fixed torque, more speed is more output for the same copper loss")
+
+
+def test_cruise_uses_the_cruise_point_not_the_hover_point():
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
+    radius, res = 0.12, None
+    while radius <= 0.28 + 1e-9:
+        dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                        twist_deg=-3.0, rotor_radius_m=round(radius, 4),
+                        airfoil="naca4412")
+        res = mission.evaluate(dv, inp)
+        if res.feasible:
+            break
+        radius += 0.005
+    assert res is not None and res.feasible
+    pi_ = res.prop_info or {}
+    hov, cru = pi_.get("motor", {}), pi_.get("motor_cruise", {})
+    assert hov.get("ok") and cru.get("ok"), "both operating points must be reported"
+    assert cru["torque_over_design"] < 1.0, (
+        "cruise asks far less torque than hover on a hover-sized motor")
+    assert cru["efficiency"] > hov["efficiency"], (
+        "and it should therefore be MORE efficient there; using the hover figure in "
+        "cruise was pessimistic")
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

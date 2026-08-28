@@ -151,6 +151,11 @@ def _cruise_interference_factor(dv, inp, weight_N: float, rho: float, V_ms: floa
         return 1.0
 
 
+def _motor_operating(sized: dict, torque_Nm: float, omega_rad_s: float) -> dict:
+    from . import motor as _m
+    return _m.operating_efficiency(sized, torque_Nm, omega_rad_s)
+
+
 _PROP_CACHE: dict = {}
 PROP_CACHE_MAX = 4096
 
@@ -266,6 +271,19 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         info["cruise_rpm_headroom"] = (cap - cr["rpm_fraction"]) / cap
         info["tip_pitch_margin_deg"] = info["tip_pitch_deg"] - math.degrees(
             math.atan2(inp.mission.cruise_speed_ms, cap * inp.rotor_tip_speed_ms))
+        # The SAME motor at the CRUISE operating point. Copper loss is M^2/km^2 with km
+        # fixed by the hardware, so cruise efficiency is not the hover efficiency. This
+        # is also where the electrical cost of a slow rotor really lives: slowing a
+        # proprotor lowers power but lowers omega faster, so TORQUE rises — and both
+        # motor and ESC lose efficiency with torque, not with speed (Cal Poly MS thesis
+        # 2015 measures ESC efficiency falling with torque and bus voltage and hardly
+        # varying with speed).
+        mot = info.get("motor")
+        if mot and mot.get("ok") and cr.get("rpm_fraction"):
+            om_cr = cr["rpm_fraction"] * inp.rotor_tip_speed_ms / R
+            q_cr = cr["power_W"] / om_cr if om_cr > 0 else 0.0
+            if q_cr > 0:
+                info["motor_cruise"] = _motor_operating(mot, q_cr, om_cr)
         info.update({"eta": cr["eta"], "rpm_fraction": cr["rpm_fraction"],
                      "J": cr["J"], "n_powered": n_powered,
                      "architecture": "fixed pitch"})
@@ -352,7 +370,8 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     # `None` means "use the flat ETA_PROP_CRUISE" and is also the fallback whenever
     # the blade model cannot produce an answer.
     eta_prop = None
-    eta_motor = None            # None = the flat propulsion.ETA_MOTOR fallback
+    eta_motor = None            # hover point; None = the flat propulsion.ETA_MOTOR
+    eta_motor_cruise = None     # the SAME motor at cruise torque (copper loss ~ M^2)
     blade_FM = None
     prop_info: dict = {}
     converged = False
@@ -373,7 +392,7 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
           # without a layout call.
           k_int = _cruise_interference_factor(dv, inp, weight_N, rho, m.cruise_speed_ms)
           cruise_P = propulsion.cruise_power_W(drag_N, m.cruise_speed_ms, k_int,
-                                             eta_prop, eta_motor)
+                                             eta_prop, eta_motor_cruise or eta_motor)
 
           # (8) climb: extra power to gain height at ROC
           climb_P = cruise_P + weight_N * m.climb_rate_ms / (
@@ -442,6 +461,7 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
               dv.rotor_radius_m, inp.n_rotors,
               group_mass_kg=_mot["group_mass_kg"])
           eta_motor = _mot.get("efficiency")
+          eta_motor_cruise = (info.get("motor_cruise") or {}).get("efficiency")
       elif info.get("peak_torque_Nm"):
           rotor_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors,
                                               info["peak_torque_Nm"])
