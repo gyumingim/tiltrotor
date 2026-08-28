@@ -64,7 +64,7 @@ envelope에서 Level 1 유지**(stall ζ=0.93→dive ζ=0.42, 둘 다 L1 밴드 
 | `whirl_flutter` overhang `a` | 0.6c+0.5R = 172mm | 선택; XV-15 앵커. **✅ 민감도 측정 완료 (2026-08-28) — 지배하지 않음** | 구조 위상이 달라 더 클 수 있다: XV-15는 파일런이 날개끝(탄성축=날개)이지만 우리는 로터가 날개에서 앞뒤로 뻗은 **붐 위**라 붐 뿌리 피벗이면 a ~ 붐 반길이 262mm(1.5배). 지렛대를 100~360mm(3.6배)로 흔든 결과 V_whirl 76.0→54.0 m/s로 **요구치를 항상 1.68~2.36배 통과**. 값은 ±50% 불확실하나 **결론 불변** → 두 번째 추정치로 바꾸지 않고 선택 상수로 유지하되 민감도를 코드에 기록 |
 | ~~`conversion_corridor` CLMAX_TILT_LOSS 0.20~~ | → **k=f_immersed·0.5** | **✅ 근거화 완료** (§1) | 기하 침수분율로 교체. per-immersed 손실 0.5만 인용상수로 남음 |
 | `acoustics` K_BB | 1e-7 | V⁶ 다이폴 **스케일링은 근거**(Curle/Lighthill); 절대레벨만 보정 | **의도적 유지**: SKM/BPM 경험상수를 정확히 재현 못 하면 "disclosed 보정"을 "권위 있어 보이는 틀린 공식"으로 바꾸는 꼴(§2 W² 교훈) → 정직 라벨 유지가 더 신뢰성 높음. 대체하려면 SKM(USAAVLABS TR 66-4) 원문 상수 필요 |
-| `survivability` CUSHION_REALIZABLE_FRACTION | 0.10 | 선택; **고정피치는 물리적으로 ~0** | 밴드 0..0.15. 영향 제한적(로터 KE 작음). collective 플레어 에너지밸런스(Leishman 5장) |
+| `survivability` CUSHION_REALIZABLE_FRACTION | **아키텍처에서 유도** | **✅ 선택 해제 (2026-08-28)** | 도구가 이제 `variable_pitch`를 아므로 골라 쓸 필요가 없다: **고정피치 → 0.0**(콜렉티브 없이는 로터 KE를 플레어로 못 바꾼다), **가변피치 → 0.10**(여전히 선택, 밴드 0..0.15). 영향이 안전 수치에 직결: HV 무릎이 f=0에서 1.274m, f=0.10에서 1.473m — 고정피치 기체에 0.10을 지고 있던 것은 **아키텍처가 못 주는 생존 높이를 16% 더 주장**한 것이었다 |
 | ~~`survivability` RECOVERY_DIVE_MARGIN 1.5~~ | → **V_ref=1.3·Vs + 1/LD** | **✅ 근거화 완료** (§1) | FAR/CS-23 복구속도 + 설계 L/D 항력할증으로 교체 |
 | `survivability` MIN_GLIDE_LD | 4.0 | 선택 분류 컷오프 | 경계값으로 표기 |
 | `blade_structure`/`ground_resonance` SOUTHWELL_K_LAG | 0.2 | 선택; 에지와이즈 원심강성은 **실제로 작음** | 결론 stiff-inplane이라 강건 |

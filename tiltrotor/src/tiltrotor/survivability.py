@@ -44,13 +44,31 @@ from .flight import G, transition_corridor
 # --- energy / survivability constants (all stated, none hand-tuned to a result) ---
 OSWALD_E = 0.8                    # Oswald efficiency (matches mission/flight modules)
 PROP_MASS_FRACTION = 0.20         # rotating prop share of the motor+ESC+prop group mass
-CUSHION_REALIZABLE_FRACTION = 0.10  # PICKED (no citation): fraction of stored rotor KE a
-#                                     FIXED-PITCH rotor can trade into a flare cushion. With
-#                                     no collective the physically defensible value is ~0;
-#                                     0.10 is a small non-zero upper bound. Impact is limited
-#                                     (rotor KE is tiny here); reported band 0..0.15. See
-#                                     PROVENANCE_AUDIT.md. A collective-pitch autorotative
-#                                     flare energy balance (Leishman ch.5) would replace it.
+# Fraction of stored rotor kinetic energy that can be traded into a flare cushion during
+# an autorotative touchdown. This used to be a flat PICKED 0.10 with the note that "with
+# no collective the physically defensible value is ~0". The tool now KNOWS whether the
+# aircraft has collective (`DesignInputs.variable_pitch`), so the constant does not have
+# to be picked any more — it follows the architecture:
+#
+#   fixed pitch     -> 0.0   trading rotor KE for lift needs collective; without it the
+#                            rotor cannot convert stored energy into a flare at all.
+#   variable pitch  -> 0.10  still picked, still a small non-zero upper bound; a proper
+#                            collective flare energy balance (Leishman ch.5) would set it.
+#
+# It matters because the number it feeds is a SAFETY one: the height-velocity knee, the
+# height below which losing power is survivable. Measured on the reference design the
+# knee is 1.274 m at f = 0 and 1.473 m at f = 0.10 — so carrying 0.10 on a fixed-pitch
+# aircraft claimed 16% more survivable height than the architecture can deliver.
+CUSHION_FRACTION_FIXED_PITCH = 0.0
+CUSHION_FRACTION_VARIABLE_PITCH = 0.10     # still picked; band 0..0.15
+CUSHION_REALIZABLE_FRACTION = CUSHION_FRACTION_VARIABLE_PITCH   # module-level fallback
+
+
+def cushion_fraction(inp) -> float:
+    """The realizable flare-cushion fraction for THIS aircraft's rotor architecture."""
+    if getattr(inp, "variable_pitch", False):
+        return CUSHION_FRACTION_VARIABLE_PITCH
+    return CUSHION_FRACTION_FIXED_PITCH
 V_SURVIVABLE_TOUCHDOWN_MS = 5.0   # vertical impact a light-UAV structure/gear can absorb
 V_GLIDE_LANDING_MAX_MS = 20.0     # max flared (belly) touchdown speed survivable for a small UAV
 MIN_GLIDE_LD = 4.0                # PICKED classification cutoff: below this the airframe mushes
@@ -177,7 +195,7 @@ def power_loss_survivability(dv, inp, res) -> dict:
     # (energy W·h to hold the aircraft), h_cushion = f·KE/W.
     h_freefall = V_SURVIVABLE_TOUCHDOWN_MS ** 2 / (2 * G)
     h_cushion_ideal = ke_total / W if W > 0 else 0.0            # if all KE were usable
-    h_cushion_realizable = CUSHION_REALIZABLE_FRACTION * h_cushion_ideal
+    h_cushion_realizable = cushion_fraction(inp) * h_cushion_ideal
     hv_knee_height_m = h_freefall + h_cushion_realizable
     hv_knee_speed_ms = 0.0                                       # the knee sits at hover
 
