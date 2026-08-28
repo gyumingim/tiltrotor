@@ -94,20 +94,43 @@ def bemt_hover(radius_m: float, n_blades: int, omega_rad_s: float, rho: float,
 
 
 def _solve_collective(target_thrust_N, radius_m, n_blades, omega, rho, chord_over_R,
-                      base_pitch, cl_alpha=CL_ALPHA, cd0=BLADE_CD0) -> dict:
-    """Bisection on a collective pitch offset so BEMT thrust hits the target."""
+                      base_pitch, cl_alpha=CL_ALPHA, cd0=BLADE_CD0,
+                      stall_aware: bool = True) -> dict:
+    """Bisection on a collective pitch offset so BEMT thrust hits the target.
+
+    `stall_aware` routes the hover solve through `prop_forward.bemt_hover_nl`, whose
+    section can stall. The closed-form `bemt_hover` above cannot: it uses Cl = a*alpha
+    with no ceiling, which against the six measured UIUC static sweeps over-predicts
+    figure of merit by ~73% at this scale (validation/validate_bemt_static.py). The
+    numbers this function feeds reach the user through the dossier, and with the linear
+    model they read 1.26x high in absolute FM and 2.2x high on the ideal-vs-linear blade
+    GAIN (0.756/0.798/+5.6% against a stall-aware 0.657/0.673/+2.5%). The conclusion —
+    the ideal blade wins — survives; only its size was inflated.
+    """
+    solver = None
+    if stall_aware:
+        try:
+            from .prop_forward import bemt_hover_nl as _nl
+            solver = _nl
+        except Exception:
+            solver = None
     lo, hi = math.radians(-5), math.radians(35)
     res = None
     for _ in range(40):
         mid = 0.5 * (lo + hi)
-        res = bemt_hover(radius_m, n_blades, omega, rho,
-                         chord_over_R, lambda x, m=mid: base_pitch(x) + m,
-                         cl_alpha, cd0)
+        if solver is not None:
+            res = solver(omega, radius_m, n_blades, chord_over_R,
+                         lambda x, m=mid: base_pitch(x) + m, rho)
+        else:
+            res = bemt_hover(radius_m, n_blades, omega, rho,
+                             chord_over_R, lambda x, m=mid: base_pitch(x) + m,
+                             cl_alpha, cd0)
         if res["thrust_N"] < target_thrust_N:
             lo = mid
         else:
             hi = mid
     res["collective_deg"] = math.degrees(mid)
+    res["stall_aware"] = solver is not None
     return res
 
 

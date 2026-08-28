@@ -515,6 +515,28 @@ def test_every_consumer_of_rotor_group_mass_agrees():
     assert expected > 0
 
 
+def test_the_report_quotes_stall_aware_figures_of_merit():
+    """`bemt.ideal_vs_linear_blade` feeds the dossier, so its numbers reach the user.
+
+    On the linear (no-stall) hover solve it read 0.756 / 0.798 / +5.6% (42 W saved);
+    stall-aware the same comparison is 0.655 / 0.672 / +2.6% (27 W). The CONCLUSION —
+    the ideal Betz blade beats a naive linear one — survives; what was inflated was its
+    size, by about 2.2x, and the absolute figures of merit by 1.26x.
+    """
+    from tiltrotor import bemt
+    inp = DesignInputs()
+    res = mission.evaluate(DV, inp)
+    assert res.feasible
+    cmp = bemt.ideal_vs_linear_blade(DV, inp, res)
+    assert cmp["ideal_FM"] > cmp["linear_FM"], "the ideal blade must still win"
+    assert cmp["linear_FM"] < 0.72, (
+        f"linear-blade FM {cmp['linear_FM']:.3f} is back in no-stall territory; the "
+        "dossier would quote a rotor that cannot exist at this scale")
+    # and it must agree with the aircraft's own validated blade to within the
+    # difference between an idealised blade shape and the designed one
+    assert abs(cmp["linear_FM"] - res.prop_info["hover_FM"]) < 0.12
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
