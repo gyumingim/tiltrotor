@@ -393,3 +393,41 @@ def test_the_tandem_configuration_is_normalised_consistently():
         f"each tandem wing now cruises at CL {two[2]:.3f}, past the 0.75 separation "
         "limit. That would be a real finding rather than the normalisation error this "
         "test was written for -- check the lift split before changing the limit")
+
+
+def test_the_tandem_says_which_analyses_do_not_run_for_it():
+    """The tandem's advantage is real in the analyses that run, and some do not run.
+
+    `layout.compute_layout` sizes the tail only `if inp.add_tail and inp.n_wings == 1`.
+    For a tandem there is no tail, the CG is parked at the single-wing aerodynamic
+    centre, and the rear wing's stabilising contribution never enters the static margin.
+    The short-period frequency gives it away: 68.4 rad/s against 10.2 for the same
+    aircraft with one wing -- not a stiffer aeroplane, an unset-up one.
+
+    That is the same shape as the variable-pitch finding: a configuration looks good
+    partly because a class of constraints is not being applied to it. Structure, drag,
+    envelope and reliability ARE evaluated for a tandem; pitch stability is not. So the
+    tool has to say so, and this checks that it does.
+    """
+    import inspect
+
+    from tiltrotor import dossier, layout, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
+    lay = layout.compute_layout(dv, inp, mission.evaluate(dv, inp))
+
+    assert lay.tail is None, (
+        "a tandem now gets a sized tail. If `compute_tail` learned to size one against "
+        "the rear wing, that is the gap closed -- delete this test and put the static "
+        "margin back in the tandem comparison")
+    assert inp.add_tail is True, (
+        "this test is about n_wings, not about the user turning the tail off")
+
+    src = inspect.getsource(dossier)
+    assert "TANDEM" in src and "static margin is not" in src, (
+        "the dossier stopped warning that a tandem is not stability-sized. Its "
+        "reliability and envelope numbers are real; its handling numbers are absent, "
+        "and a reader cannot tell those apart without being told")
