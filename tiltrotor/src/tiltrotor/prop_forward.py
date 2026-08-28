@@ -306,6 +306,36 @@ def bemt_hover_nl(omega_rad_s: float, radius_m: float, n_blades: int,
             "stalled_fraction": n_stalled / max(1, n_stations)}
 
 
+def solidity_of(chord_over_R, n_blades: int, root: float = ROOT_CUTOUT,
+                n: int = 400) -> float:
+    """The solidity a chord distribution ACTUALLY has.
+
+    sigma = Nb/pi * integral_root^1 (c/R) dx. The integral runs from the root cutout,
+    not from the axis, because that is where the blade starts.
+    """
+    step = (1.0 - root) / n
+    return (n_blades / math.pi
+            * sum(chord_over_R(root + step * (i + 0.5)) for i in range(n)) * step)
+
+
+def at_solidity(shape, n_blades: int, sigma: float, root: float = ROOT_CUTOUT):
+    """Scale a chord SHAPE so the blade has exactly `sigma` solidity.
+
+    Every chord shape here used to carry its own hand-fitted normalising constant
+    (1.27 for the ellipse, (1+lambda)/(1+lambda/2) for the linear taper, none at all
+    for Betz), each derived by integrating the shape over [0, 1] -- over the whole
+    disk, including the hub the blade does not occupy. Integrated over the real span
+    [ROOT_CUTOUT, 1] those constants left the three shapes at 0.89, 0.81 and 0.81 of
+    the requested solidity: all three blades too small, and by DIFFERENT amounts, so a
+    chord-shape trade study was comparing blade AREA and calling it blade SHAPE.
+
+    Normalising numerically removes the constants and the discrepancy together.
+    """
+    a = solidity_of(shape, n_blades, root)
+    k = sigma / a if a > 0 else 0.0
+    return lambda x, k=k: k * shape(x)
+
+
 def design_blade(inp, twist_root_deg: float = 32.0, twist_tip_deg: float = 12.0,
                  chord_shape: str = "betz", taper: float = 0.6):
     """(chord_over_R, pitch_rad) for a proprotor blade — ONE definition, used by both
@@ -326,17 +356,14 @@ def design_blade(inp, twist_root_deg: float = 32.0, twist_tip_deg: float = 12.0,
       "ellipse" elliptical, the cruise-favouring shape in the literature
     """
     Nb = inp.rotor_blades
-    c_bar = inp.rotor_solidity * math.pi / Nb
-
     if chord_shape == "betz":
-        def chord_over_R(x):
-            return c_bar * min(2.0, 0.5 / max(x, 0.2))
+        shape = lambda x: min(2.0, 0.5 / max(x, 0.2))          # noqa: E731
     elif chord_shape == "ellipse":
-        def chord_over_R(x):
-            return c_bar * 1.27 * math.sqrt(max(0.0, 1.0 - x * x))
+        shape = lambda x: math.sqrt(max(0.0, 1.0 - x * x))     # noqa: E731
     else:
-        def chord_over_R(x):
-            return c_bar * (1.0 + taper) * (1.0 - (1.0 - taper) * x) / (1.0 + taper / 2)
+        shape = lambda x: 1.0 - (1.0 - taper) * x              # noqa: E731
+    # normalised over the REAL span, so all three shapes carry the same blade area
+    chord_over_R = at_solidity(shape, Nb, inp.rotor_solidity)
 
     t_root, t_tip = math.radians(twist_root_deg), math.radians(twist_tip_deg)
 

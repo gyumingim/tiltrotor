@@ -114,22 +114,66 @@ def _solve_collective(target_thrust_N, radius_m, n_blades, omega, rho, chord_ove
             solver = _nl
         except Exception:
             solver = None
-    lo, hi = math.radians(-5), math.radians(35)
-    res = None
-    for _ in range(40):
-        mid = 0.5 * (lo + hi)
+    lo_deg, hi_deg = -5.0, 35.0
+
+    def _at(collective_rad):
         if solver is not None:
-            res = solver(omega, radius_m, n_blades, chord_over_R,
-                         lambda x, m=mid: base_pitch(x) + m, rho)
-        else:
-            res = bemt_hover(radius_m, n_blades, omega, rho,
-                             chord_over_R, lambda x, m=mid: base_pitch(x) + m,
-                             cl_alpha, cd0)
+            return solver(omega, radius_m, n_blades, chord_over_R,
+                          lambda x, m=collective_rad: base_pitch(x) + m, rho)
+        return bemt_hover(radius_m, n_blades, omega, rho, chord_over_R,
+                          lambda x, m=collective_rad: base_pitch(x) + m, cl_alpha, cd0)
+
+    # SCAN, then refine -- and say so when the target is out of reach.
+    # Plain bisection assumes thrust rises monotonically with collective. With a
+    # stalling section it SATURATES and can fall back, so bisection walks to a bracket
+    # end, and the version this replaces then returned that end AS IF it were a trim.
+    # The signature was two different disk loadings coming back with identical figures
+    # of merit: 100 and 150 N/m^2 both gave FM 0.5392 (pinned at -5 deg), and 500 through
+    # 1000 N/m^2 all gave 0.4552 (pinned at 35 deg). Neither was a trimmed rotor.
+    n_scan = 17
+    pts = [(x, _at(math.radians(x)))
+           for x in (lo_deg + (hi_deg - lo_deg) * i / (n_scan - 1) for i in range(n_scan))]
+    thrusts = [r["thrust_N"] for _, r in pts]
+
+    a_deg = b_deg = None
+    for (xa, ra), (xb, rb) in zip(pts, pts[1:]):
+        if (ra["thrust_N"] - target_thrust_N) * (rb["thrust_N"] - target_thrust_N) <= 0.0:
+            # order the bracket so thrust increases from a to b, post-stall segments too
+            a_deg, b_deg = ((xa, xb) if ra["thrust_N"] <= rb["thrust_N"] else (xb, xa))
+            break
+
+    if a_deg is None:
+        short = max(thrusts) < target_thrust_N
+        pick = max(pts, key=lambda p: p[1]["thrust_N"]) if short else             min(pts, key=lambda p: p[1]["thrust_N"])
+        out = dict(pick[1])
+        out["collective_deg"] = pick[0]
+        out["trimmed"] = False
+        out["trim_error"] = pick[1]["thrust_N"] / target_thrust_N - 1.0
+        out["trim_reason"] = (
+            f"blade cannot reach {target_thrust_N:.1f} N anywhere in "
+            f"{lo_deg:.0f}..{hi_deg:.0f} deg collective (max {max(thrusts):.1f} N)"
+            if short else
+            f"blade makes {min(thrusts):.1f} N even at {lo_deg:.0f} deg, above the "
+            f"{target_thrust_N:.1f} N target")
+        out["stall_aware"] = solver is not None
+        return out
+
+    a, b = math.radians(a_deg), math.radians(b_deg)
+    res, mid = None, 0.5 * (a + b)
+    for _ in range(20):
+        mid = 0.5 * (a + b)
+        res = _at(mid)
         if res["thrust_N"] < target_thrust_N:
-            lo = mid
+            a = mid
         else:
-            hi = mid
+            b = mid
+    res = dict(res)
+    err = res["thrust_N"] / target_thrust_N - 1.0
     res["collective_deg"] = math.degrees(mid)
+    res["trim_error"] = err
+    res["trimmed"] = abs(err) < 0.02
+    res["trim_reason"] = "" if res["trimmed"] else (
+        f"bisection closed {err:+.1%} off the target thrust")
     res["stall_aware"] = solver is not None
     return res
 
@@ -149,14 +193,25 @@ def ideal_vs_linear_blade(dv, inp, res) -> dict:
     download = hover_download_factor(dv, inp)
     thrust_per_rotor = res.mtow_kg * 9.81 * download / inp.n_rotors
 
-    # equal thrust-weighted solidity for a fair comparison
+    # EQUAL SOLIDITY, or this measures blade AREA instead of blade SHAPE.
+    # The two shape functions do not carry the same area on their own: integrated over
+    # the working span [ROOT_CUTOUT, 1] the Betz 1/x chord holds 10% more blade than the
+    # linear one. The earlier version multiplied both by `sigma*pi/Nb` and called that
+    # equal solidity, which handed the "ideal" blade a tenth more area to win with -- and
+    # it still lost. Each shape is scaled to the same solidity here, and the realised
+    # solidity of both ships in the result so the claim stays checkable.
     sigma = inp.rotor_solidity
-    c_bar_over_R = sigma * math.pi / Nb                    # constant-chord equivalent
-    # linear taper 0.7 about the same mean; ideal ~ 1/x (Betz), clamped near root/tip
-    def linear_chord(x):
-        return c_bar_over_R * (1.3 - 0.6 * x)              # mild taper, same mean ~1
-    def ideal_chord(x):
-        return c_bar_over_R * min(2.0, 0.5 / max(x, 0.2))  # hyperbolic, capped
+
+    from .prop_forward import at_solidity, solidity_of
+
+    def _solidity_of(c_over_R):
+        return solidity_of(c_over_R, Nb, ROOT_CUTOUT)
+
+    def _at_solidity(shape):
+        return at_solidity(shape, Nb, sigma, ROOT_CUTOUT)
+
+    linear_chord = _at_solidity(lambda x: 1.3 - 0.6 * x)               # linear taper
+    ideal_chord = _at_solidity(lambda x: min(2.0, 0.5 / max(x, 0.2)))  # Betz 1/x, capped
     def linear_twist(x):
         return math.radians(20 - 12 * x)                   # simple washout
     def ideal_twist(x):
@@ -165,22 +220,40 @@ def ideal_vs_linear_blade(dv, inp, res) -> dict:
     lin = _solve_collective(thrust_per_rotor, R, Nb, omega, rho, linear_chord, linear_twist)
     idl = _solve_collective(thrust_per_rotor, R, Nb, omega, rho, ideal_chord, ideal_twist)
     # WHICH blade wins is not a fixed fact, and the reason has to travel with the
-    # number. The Betz blade is "ideal" for minimum INDUCED power with no stall and no
-    # profile drag; its chord goes as 1/x, so at a real disk loading its fat root is the
-    # first thing to stall. Measured here at 196 N/m^2: the Betz root runs 2.0x the mean
-    # chord and stalls 3 of 10 stations while the linear blade stalls none — and loses
-    # to it. At lower disk loading the ideal blade wins as the theory says. Reporting the
-    # FM pair without the stall count would hand the reader a reversal with no cause.
+    # number. "Ideal" (Betz/Goldstein) means minimum INDUCED power for a blade with no
+    # stall and no profile drag. That is not the same as the best figure of merit at a
+    # real disk loading: the Betz chord goes as 1/x, so its fat root runs the highest
+    # local lift coefficient and is the first thing to separate. Below the loading where
+    # that root separates, the ideal blade wins as the theory says; above it, it loses.
+    # The stall counts and disk loading that decide it for THIS rotor are returned rather
+    # than written here, because a measured number in a comment goes stale silently and
+    # this one already did twice.
     return {
+        "linear_trimmed": lin.get("trimmed"), "ideal_trimmed": idl.get("trimmed"),
+        "trimmed": bool(lin.get("trimmed") and idl.get("trimmed")),
+        "linear_trim_reason": lin.get("trim_reason"),
+        "ideal_trim_reason": idl.get("trim_reason"),
+        "linear_collective_deg": lin.get("collective_deg"),
+        "ideal_collective_deg": idl.get("collective_deg"),
         "linear_stalled_stations": lin.get("stalled_stations"),
         "ideal_stalled_stations": idl.get("stalled_stations"),
         "n_stations": lin.get("n_stations"),
-        "winner": "ideal" if idl["FM"] > lin["FM"] else "linear",
-        "reason": ("the ideal (Betz) blade's 1/x root chord stalls first at this disk "
-                   "loading" if idl["FM"] <= lin["FM"] else
-                   "minimum-induced-power blade wins, as the theory says when it is "
-                   "not stall-limited"),
+        "winner": ("ideal" if idl["FM"] > lin["FM"] else "linear")
+                  if (lin.get("trimmed") and idl.get("trimmed")) else None,
+        "reason": (
+            "figures of merit are not comparable here: "
+            + "; ".join(f"{n} blade {r}" for n, r in
+                        (("linear", lin.get("trim_reason")), ("ideal", idl.get("trim_reason")))
+                        if r)
+            if not (lin.get("trimmed") and idl.get("trimmed")) else
+            "minimum-induced-power blade wins at equal solidity, as the theory says "
+            "when neither blade is stall-limited" if idl["FM"] > lin["FM"] else
+            "the ideal (Betz) blade's 1/x root chord stalls first at this disk loading"),
         "thrust_per_rotor_N": thrust_per_rotor,
+        "disk_loading_N_m2": thrust_per_rotor / (math.pi * R * R),
+        "solidity": sigma,
+        "linear_solidity": _solidity_of(linear_chord),
+        "ideal_solidity": _solidity_of(ideal_chord),
         "linear_FM": lin["FM"], "linear_power_W": lin["power_W"] * inp.n_rotors,
         "ideal_FM": idl["FM"], "ideal_power_W": idl["power_W"] * inp.n_rotors,
         "FM_gain_pct": (idl["FM"] / lin["FM"] - 1) * 100 if lin["FM"] > 0 else 0.0,

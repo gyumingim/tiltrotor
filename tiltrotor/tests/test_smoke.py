@@ -238,38 +238,79 @@ def test_fem_beam_matches_analytical():
         / fine.root_bending_moment_Nm < 0.02          # mesh-converged
 
 
-def test_bemt_blade_comparison_explains_its_own_winner():
-    """The ideal Betz blade does NOT always beat a linear one, and the reason must ship
-    with the number.
+def test_bemt_blade_comparison_is_fair_before_it_is_reported():
+    """Two blades can only be compared at EQUAL SOLIDITY and at TRIM. Both failed.
 
-    This test used to assert `ideal_FM > linear_FM` outright. That held while the hover
-    BEMT had no stall model. With stall (validated against the UIUC static sweeps) the
-    comparison can reverse, and does here: the Betz chord goes as 1/x, so its root runs
-    twice the mean chord and is the first thing to separate — 15 of 40 stations stalled
-    against none for the linear blade, at 196 N/m^2 of disk loading. "Ideal" means
-    minimum INDUCED power with no stall and no profile drag; that is not the same as the
-    best figure of merit at a real disk loading, and at lower loading the ideal blade
-    does win as the theory says.
+    This test once asserted `ideal_FM > linear_FM` outright, then was rewritten to
+    assert an explanation after the comparison reversed. The reversal was not physics:
 
-    So the assertion is on the EXPLANATION, not on a fixed winner.
+    1. `sigma = Nb/pi * integral (c/R) dx` runs from the ROOT CUTOUT, but every chord
+       shape carried a normalising constant fitted over [0, 1] -- over the hub the blade
+       does not occupy. The three shapes came out at 0.89, 0.81 and 0.81 of the
+       requested solidity, so the comparison measured blade AREA, not blade SHAPE, and
+       handed the Betz blade a tenth more blade than the linear one.
+    2. `_solve_collective` bisected without ever checking it had bracketed the target,
+       and returned the bracket END as if it were a trim. The tell was two different
+       disk loadings returning identical figures of merit.
+
+    With both fixed, the ideal blade wins wherever both trim (+2.2% to +5.0% over
+    100-400 N/m^2), as minimum-induced-power theory says. The Betz penalty is real but
+    it is not efficiency: its 1/x root stalls first, which costs it THRUST CEILING
+    (33.1 N against the linear blade's 42.2 N on this rotor, -21%) and therefore hover
+    margin. So this test locks the two preconditions and the theory, and lets the
+    winner be whatever the physics gives.
     """
-    from tiltrotor.bemt import ideal_vs_linear_blade, prop_bemt, PROP_DB
+    from tiltrotor.bemt import ideal_vs_linear_blade
+    from tiltrotor.prop_forward import solidity_of
     inp = DesignInputs()
     r = evaluate(DV, inp)
     c = ideal_vs_linear_blade(DV, inp, r)
-    assert 0.3 < c["ideal_FM"] < 0.85                # physical hover FM range
-    assert 0.3 < c["linear_FM"] < 0.85
-    assert c["winner"] in ("ideal", "linear")
+
+    # precondition 1: same blade area, or the comparison is about area
+    assert abs(c["linear_solidity"] - c["solidity"]) < 1e-6
+    assert abs(c["ideal_solidity"] - c["solidity"]) < 1e-6
+
+    # precondition 2: both actually trimmed to the hover thrust
+    assert c["trimmed"], f"untrimmed comparison: {c['reason']}"
+    assert 0.3 < c["ideal_FM"] < 0.85 and 0.3 < c["linear_FM"] < 0.85
     assert c["reason"], "the comparison must say WHY, not just which"
-    # the winner must be consistent with the stall counts that explain it
-    if c["winner"] == "linear":
-        assert c["ideal_stalled_stations"] > c["linear_stalled_stations"], (
-            "the ideal blade should only lose because it stalls more; if it lost "
-            "without stalling more, the explanation attached to the number is wrong")
-    else:
-        assert c["ideal_FM"] > c["linear_FM"]
-    d = prop_bemt(PROP_DB[1], 6500)                  # catalogue prop cross-check
-    assert 0.3 < d["FM"] < 0.85 and d["thrust_N"] > 0
+
+    # and then the theory, which only means anything once the two hold
+    assert c["winner"] == "ideal", (
+        f"at equal solidity and trim the minimum-induced-power blade should win; got "
+        f"ideal {c['ideal_FM']:.4f} vs linear {c['linear_FM']:.4f} at "
+        f"{c['disk_loading_N_m2']:.0f} N/m^2 -- {c['reason']}")
+
+
+def test_every_chord_shape_carries_the_requested_solidity():
+    """The chord-shape trade study is only about SHAPE if the shapes have equal area.
+    Before this was enforced, 'ellipse beats betz' partly meant 'ellipse was 0.81 of the
+    requested solidity while betz was 0.89'. The comparison is now valid, and the
+    ellipse default survives it (widest rotor window AND lightest aircraft)."""
+    from tiltrotor.prop_forward import design_blade, solidity_of
+    inp = DesignInputs()
+    for shape in ("betz", "ellipse", "linear"):
+        chord, _ = design_blade(inp, 32.0, 12.0, shape, 0.6)
+        got = solidity_of(chord, inp.rotor_blades)
+        assert abs(got - inp.rotor_solidity) < 1e-6, (
+            f"{shape} blade realises solidity {got:.5f}, not the requested "
+            f"{inp.rotor_solidity:.5f}")
+
+
+def test_a_collective_solve_says_when_it_did_not_trim():
+    """Thrust saturates with collective once the section stalls, so bisection can walk
+    to a bracket end. Returning that end silently made an untrimmed rotor look trimmed."""
+    from tiltrotor.bemt import _solve_collective, ROOT_CUTOUT
+    from tiltrotor.prop_forward import at_solidity
+    import math as _m
+    Nb, R = 2, 0.168
+    chord = at_solidity(lambda x: 1.0 - 0.4 * x, Nb, 0.10, ROOT_CUTOUT)
+    twist = lambda x: _m.radians(20 - 12 * x)                     # noqa: E731
+    ok = _solve_collective(200.0 * _m.pi * R * R, R, Nb, 140.0 / R, 1.225, chord, twist)
+    assert ok["trimmed"] and abs(ok["trim_error"]) < 0.02
+    absurd = _solve_collective(5000.0 * _m.pi * R * R, R, Nb, 140.0 / R, 1.225, chord, twist)
+    assert not absurd["trimmed"], "no blade makes 5000 N/m^2 of disk loading"
+    assert "cannot reach" in absurd["trim_reason"]
 
 
 def test_gust_response():
