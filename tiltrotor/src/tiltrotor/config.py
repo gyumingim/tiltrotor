@@ -113,6 +113,13 @@ class DesignInputs:
     rotor_solidity: float = 0.10          # blade area / disk area (BEMT)
     blade_cd0: float = 0.02               # blade profile drag coefficient (BEMT)
     rotor_blades: int = 2                 # blades per rotor (acoustics / prop spec)
+    # Regulatory take-off mass ceiling. This project targets the Korean class-3 band
+    # (>2 kg and <=7 kg maximum take-off mass), which every reliability and trade result
+    # in this repo is discussed against -- and which, until 2026-08-28, NOTHING enforced.
+    # MTOW entered the objective only as `w.weight * mtow / MTOW_NOM`, a soft pull with
+    # no ceiling, so a default `generate.py` run returned a 7.23 kg aircraft: over the
+    # limit the whole design premise rests on. Set to None to optimise without a ceiling.
+    mtow_limit_kg: float | None = 7.0
     # --- Proprotor blade + cruise architecture (prop_forward.py) ------------------
     # Cruise efficiency used to be the constant ETA_PROP_CRUISE = 0.70, which quietly
     # assumed the rotor operates near its peak advance ratio. It does not: these

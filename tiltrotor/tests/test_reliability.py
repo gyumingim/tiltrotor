@@ -30,7 +30,9 @@ DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
 # So: changing this set is a real decision about what "reliable" means, and it should
 # fail here first rather than silently move a headline number.
 _EXPECTED_CONSTRAINTS = {"structural_sf", "gust_load", "flutter", "thermal",
-                         "hover_thrust", "vn_envelope", "cruise_cl_separation"}
+                         "hover_thrust", "vn_envelope", "cruise_cl_separation",
+    "mtow_ceiling",          # regulatory 7 kg ceiling, added 2026-08-28
+}
 
 
 def _run(n=64):
@@ -185,8 +187,8 @@ def test_every_optimiser_gate_is_either_counted_or_explicitly_exempt():
     # separate limit states -- they tighten the gates already listed.
     counted = set(reliability._G_DEFS)
 
-    assert len(gates) == 13, (
-        f"`_constraint_penalty` now has {len(gates)} penalty terms, not 13. A gate has "
+    assert len(gates) == 14, (
+        f"`_constraint_penalty` now has {len(gates)} penalty terms, not 14. A gate has "
         "been added or removed: decide whether `reliability._constraint_margins` should "
         "count it, then update this number. Two gates were once missing from that set "
         "and one of them was governing.")
@@ -239,6 +241,7 @@ def test_every_counted_constraint_is_one_the_deterministic_optimiser_can_actuall
         "cruise_cl_separation": "CRUISE_CL_SEPARATION_LIMIT",
         "hover_thrust": "hover_thrust_check",
         "flutter": "flutter_ok",
+        "mtow_ceiling": "mtow_limit_kg",   # regulatory, added with the constraint itself
     }
     # name -> the CODE token that would enforce it. Bare words are useless here: the
     # first version of this test looked for "thermal" and matched `_constraint_penalty`'s
@@ -338,7 +341,17 @@ def test_every_limit_state_moves_the_way_its_physics_says():
             f"{name} did not get worse when the rotor shrank: "
             f"{base[name]:.4f} -> {small_rotor[name]:.4f}")
 
-    # and a satisfied state really is positive on the feasible baseline
+    # `feasible` is a statement about physics and the mission, NOT about the regulator.
+    # This baseline weighs 7.69 kg: `mission.evaluate` calls it feasible and the class-3
+    # ceiling says it may not fly. That gap is the whole reason `mtow_ceiling` exists as
+    # a limit state, so it is asserted rather than excused.
+    assert base["mtow_ceiling"] < 0.0, (
+        "the AR 9 / R 0.16 baseline is now under the 7 kg ceiling. Good -- but this "
+        "assertion was documenting that `feasible` does not imply legal, so find another "
+        "over-weight feasible design to make that point with before deleting it")
     for name, g in base.items():
-        if name != "vn_envelope":                    # sits at +0.02 here, deliberately tight
-            assert g > 0.0 or name in {"structural_sf"}, f"{name} negative on a feasible design"
+        if name in {"vn_envelope",        # sits at +0.02 here, deliberately tight
+                    "structural_sf",      # our own 1.6 gate, not physics
+                    "mtow_ceiling"}:      # regulatory, checked above
+            continue
+        assert g > 0.0, f"{name} negative on a design the mission model calls feasible"

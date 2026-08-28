@@ -243,7 +243,15 @@ def test_reliability_says_which_limits_are_physics_and_which_are_our_own_caution
     a = reliability_analysis(dv, inp, n=64, seed=0)
 
     kinds = {k: v["kind"] for k, v in a["constraints"].items()}
-    assert set(kinds.values()) <= {"physical", "margin"}
+    # "regulatory" joined on 2026-08-28 with the class-3 7 kg ceiling: not physics
+    # (busting it breaks no part) and not our own caution (we did not choose 7 kg), so
+    # it is counted in the system figure and kept out of the physical one.
+    assert set(kinds.values()) <= {"physical", "margin", "regulatory"}
+    assert kinds["mtow_ceiling"] == "regulatory", (
+        "the take-off mass ceiling has been reclassified. It is an EXTERNAL requirement: "
+        "calling it 'physical' would put it in system_reliability_physical, which is "
+        "supposed to answer 'does the aircraft break', and calling it 'margin' would "
+        "imply we could relax it")
     assert kinds["structural_sf"] == "margin", (
         "the structural gate is 1.6 against a 1.5 certification ultimate factor, so it "
         "carries our own conservatism and must be labelled as a margin")

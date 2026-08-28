@@ -252,6 +252,11 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
     sf_target = MIN_SAFETY_FACTOR + (ROBUST_SF_BUFFER if robust else 0.0)
     if sf < sf_target:
         pen += 5.0 * (sf_target - sf)                  # structural failure margin (buffered if robust)
+    # Regulatory take-off mass ceiling (Korean class-3, <=7 kg). Graded, so the search
+    # is pushed back under the line rather than seeing a cliff. Nothing enforced this
+    # before 2026-08-28 and the default run came back at 7.23 kg.
+    if inp.mtow_limit_kg and res.mtow_kg > inp.mtow_limit_kg:
+        pen += 5.0 * (res.mtow_kg / inp.mtow_limit_kg - 1.0)
     if inp.enforce_balance and not compute_layout(dv, inp, res).balance_ok:
         pen += 2.0                                     # cannot trim CG with battery
     if not hover_thrust_check(dv, inp, res)["ok"]:

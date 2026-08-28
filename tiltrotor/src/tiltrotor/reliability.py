@@ -188,6 +188,15 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
     _cl_cruise = float(getattr(res, "cruise_CL", 0.0) or 0.0)
     g_cl_sep = (CRUISE_CL_SEPARATION_LIMIT / _cl_cruise - 1.0) if _cl_cruise > 0 else 1.0
 
+    # --- Regulatory take-off mass ceiling. g = limit/MTOW - 1, so g > 0 iff the
+    #     aircraft is under the line. Not physics and not our own caution: an external
+    #     requirement the whole design premise rests on, which nothing enforced until
+    #     2026-08-28. Under `uq.UNCERTAIN` (payload 1.8-2.2 kg, structure_calibration
+    #     0.9-1.2) MTOW moves a long way, so the probability of busting it is real and
+    #     was simply not being counted.
+    lim = inp.mtow_limit_kg          # read the field; do not re-default it
+    g_mtow = (lim / res.mtow_kg - 1.0) if (lim and res.mtow_kg > 0) else BETA_CLAMP
+
     return {
         "structural_sf": g_struct,
         "gust_load": g_gust,
@@ -196,6 +205,7 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
         "hover_thrust": g_hover,
         "vn_envelope": g_envelope,
         "cruise_cl_separation": g_cl_sep,
+        "mtow_ceiling": g_mtow,
     }
 
 
@@ -215,6 +225,8 @@ _G_DEFS = {
     "hover_thrust": "g = MAX_DISK_LOADING / hover_disk_loading - 1",
     "cruise_cl_separation": "g = CRUISE_CL_SEPARATION_LIMIT / cruise_CL - 1 "
                             "(3-D RANS: this wing separates above CL ~ 0.8)",
+    "mtow_ceiling": "g = mtow_limit_kg / MTOW - 1  (regulatory: Korean class-3 <= 7 kg; "
+                    "+inf when no limit is set)",
 }
 
 # WHAT KIND OF LIMIT IS IT? Not every constraint here means the same thing, and a
@@ -223,6 +235,11 @@ _G_DEFS = {
 #   "physical"  the aircraft stops working: it flutters, it overheats, its V-n diagram
 #               does not close, its rotor cannot lift it. Failing these is a fact about
 #               the aircraft.
+#   "regulatory" an external requirement: the Korean class-3 7 kg take-off mass
+#               ceiling. Busting it does not break the aircraft, so it is kept out of
+#               `system_reliability_physical` -- but it grounds the aircraft just as
+#               surely, so it IS in the system figure. Added 2026-08-28, when a default
+#               `generate.py` run came back at 7.23 kg and nothing had objected.
 #   "margin"    a gate WE set above what physics or code requires. `structural_sf`
 #               demands 1.6 where the certification ultimate factor is 1.5, so 6.7% of
 #               it is our own conservatism. Failing it is partly a fact about our
@@ -244,6 +261,7 @@ _G_KIND = {
     "vn_envelope": "physical",
     "hover_thrust": "physical",
     "cruise_cl_separation": "physical",
+    "mtow_ceiling": "regulatory",
 }
 
 
