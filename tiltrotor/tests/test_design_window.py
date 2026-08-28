@@ -865,3 +865,51 @@ def test_the_inertia_floor_never_decides_airworthiness():
         "no sampled design is floor-bound any more, so this guard is no longer testing "
         "anything -- either the mass sums grew up (good: re-sweep and retire this) or "
         "the sample set drifted off the designs where the floor binds")
+
+
+def test_blade_material_verdicts_are_thickness_thresholds_not_yes_no():
+    """The blade-material decision is a thickness threshold, and the thresholds differ
+    in KIND — which is what makes two thirds of the decision closable.
+
+    Root stress is 87% flap bending, 13% centrifugal, and bending goes as
+    1/(fill*c*t^2), so section thickness is the strongest lever available without
+    changing material. Bisecting `blade_safe` against `BLADE_TC_RATIO` (measured
+    2026-08-28, `validation/blade_thickness_threshold.py`):
+
+        composite       7.99%   -- thickness is not a constraint on it
+        catalogue_prop 12.41%   -- the model assumes 12.00%, short by 7.0% in c*t^2
+        printed_pla    31.08%   -- a 31% section is not an airfoil
+
+    The PLA line is the useful one: it fails on GEOMETRY, not on allowable stress, so
+    the verdict does not rest on the 0.55 knockdown applied to the printed allowable.
+    And the catalogue prop's "undetermined" is explained rather than asserted -- its
+    threshold lands inside the tolerance of the assumed 12%, so a caliper on one real
+    section (c and t at 0.15R, against c*t^2 >= 204 mm^3) settles it.
+
+    Bisection is valid here because both stress terms fall monotonically with t, so the
+    pass region is a single upper interval -- unlike the delta-3 sweep, which is not
+    monotone and is tested for that separately.
+    """
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent / "validation"))
+    from blade_thickness_threshold import threshold_tc
+
+    thr = {m: threshold_tc(m) for m in ("composite", "catalogue_prop", "printed_pla")}
+    assert all(t is not None for t in thr.values()), thr
+
+    assert thr["composite"] < 0.10, (
+        f"moulded composite now needs {thr['composite']:.1%} section; it used to clear "
+        "at 8% and thickness was not a constraint on it")
+    assert 0.115 < thr["catalogue_prop"] < 0.135, (
+        f"the catalogue-prop threshold moved to {thr['catalogue_prop']:.2%}. It sat at "
+        "12.41%, just above the assumed 12%, which is exactly why that option reads "
+        "'undetermined' -- if it has moved clear of the assumption the decision may now "
+        "be closable without measuring anything")
+    assert thr["printed_pla"] > 0.25, (
+        f"printed PLA now clears at {thr['printed_pla']:.1%}. It needed 31%, which is "
+        "not an airfoil -- that is what rules PLA out on geometry rather than on the "
+        "0.55 print knockdown, and this assertion is what keeps that argument honest")
+
+    assert thr["composite"] < thr["catalogue_prop"] < thr["printed_pla"], (
+        f"the material ordering by required section has changed: {thr}")
