@@ -345,8 +345,9 @@ def delta3_sweep(dv, inp, res, deltas_deg=(-45, -30, -15, 0, 15),
 
     For each delta-3 in ``deltas_deg`` runs the coupled pylon+flap sweep, reports
     ``V_whirl`` and the margin vs the required speed, finds the delta-3 that
-    MAXIMISES the whirl-flutter speed, and — by bisecting the bracket where the
-    margin first reaches 1.0 over a sensible ``-45..0 deg`` range — the MINIMUM
+    MAXIMISES the whirl-flutter speed, and — by scanning 1 deg at a time over
+    ``-45..0 deg`` and then bisecting the bracket where the margin first reaches
+    1.0 — the MINIMUM
     ``|delta3|`` that clears (``None`` if no delta-3 in range clears).
 
     Returns a dict with a ``points`` list (one entry per delta-3), the best point,
@@ -416,6 +417,35 @@ def delta3_sweep(dv, inp, res, deltas_deg=(-45, -30, -15, 0, 15),
 
     any_clears = min_clear_delta3 is not None
 
+    # Does MORE delta-3 stay safe? `min_abs_delta3_that_clears_deg` only says where the
+    # margin is first reached. Everything downstream of it -- "build -20 instead of -15
+    # for margin" -- silently assumes V_whirl keeps rising, and this model is NOT monotone
+    # in delta-3: measured on the baseline there is a local maximum near -17 deg and a
+    # shallow trough bottoming near -21 deg (36.49 -> 36.07 m/s) before the rise resumes.
+    # The dip survives a 10x finer airspeed grid unchanged to 3 significant figures, so it
+    # is a governing-branch switch, not discretisation. Here the trough sits well above
+    # V_required so the advice does not change -- but that is a MEASUREMENT, not a
+    # guarantee, so measure it rather than assume it. 5 deg steps: fine enough to catch a
+    # re-crossing of any width a builder could hit, ~7 extra eigen-solves.
+    clear_contiguous = None
+    dip_delta3_deg = None
+    if any_clears:
+        clear_contiguous = True
+        d = math.floor(min_clear_delta3 / 5.0) * 5.0
+        while d >= -45.0 - 1e-9:
+            vd = v_of(d)
+            if math.isfinite(vd) and vd < v_req:
+                clear_contiguous = False
+                if dip_delta3_deg is None:
+                    dip_delta3_deg = d
+            d -= 5.0
+
+    # Monotonicity of the swept points, measured -- the note used to CLAIM it.
+    fin = [(p_["delta3_deg"], p_["V_whirl_ms"]) for p_ in points
+           if math.isfinite(p_["V_whirl_ms"])]
+    fin.sort(key=lambda t: -t[0])          # 0, -15, -30, ... (increasingly negative)
+    non_monotone_at = [d for (d, v), (_, pv) in zip(fin[1:], fin[:-1]) if v < pv - 1e-9]
+
     return {
         "points": points,
         "best_delta3_deg": best["delta3_deg"],
@@ -428,6 +458,10 @@ def delta3_sweep(dv, inp, res, deltas_deg=(-45, -30, -15, 0, 15),
                                            if min_clear_delta3 is not None else None),
         "min_clear_delta3_deg": min_clear_delta3,
         "min_clear_V_whirl_ms": min_clear_V,
+        "clear_region_contiguous": clear_contiguous,
+        "first_dip_below_required_deg": dip_delta3_deg,
+        "monotone_over_swept_points": (len(non_monotone_at) == 0),
+        "non_monotone_at_deg": non_monotone_at,
         # flight envelope / bookkeeping
         "V_cruise_ms": v_cruise,
         "V_dive_ms": v_dive,
@@ -440,7 +474,13 @@ def delta3_sweep(dv, inp, res, deltas_deg=(-45, -30, -15, 0, 15),
                    "model; per-delta3 airspeed sweep + eigen-solve, best (max "
                    "V_whirl) and bisected minimum |delta3| that clears V_required"),
         "note": ("Negative delta-3 stiffens the flap and raises V_whirl "
-                 "monotonically (tiltrotor/Gaffey sign). Whether a REALISTIC "
+                 "(tiltrotor/Gaffey sign) -- but NOT monotonically: this note used "
+                 "to claim monotonicity and measurement refuted it. On the baseline "
+                 "there is a local maximum near -15..-17 deg and a shallow trough "
+                 "(~0.6%) bottoming near -21 deg where the governing branch switches, "
+                 "unchanged under a 10x finer airspeed grid. Use "
+                 "clear_region_contiguous, not the sign of delta-3, to decide whether "
+                 "adding coupling beyond the threshold is still safe. Whether a REALISTIC "
                  "delta-3 (~-15 deg, as on XV-15/V-22) is enough by ITSELF, or "
                  "whether this design also needs reduced tip speed / stiffer pylon, "
                  "is answered by min_abs_delta3_that_clears_deg."),

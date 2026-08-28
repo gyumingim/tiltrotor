@@ -104,3 +104,53 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_delta3_is_not_monotone_and_the_code_no_longer_claims_it_is():
+    """`delta3_sweep`'s note used to read "raises V_whirl monotonically". It does not.
+
+    Measured on the optimised baseline: V_whirl rises to a local maximum near -17 deg
+    (36.49 m/s), falls through a shallow trough bottoming near -21 deg (36.07 m/s), and
+    only then resumes rising to 43.7 m/s at -45 deg. The drop is 0.2 m/s -- smaller than
+    the 0.5 m/s airspeed step, so the first question was whether it was discretisation.
+    It is not: at v_step=0.05 the whole curve is unchanged to three significant figures.
+    It is a switch in which branch governs.
+
+    Why it matters even though the trough is only 0.6% deep: everything downstream of
+    `min_abs_delta3_that_clears_deg` -- "the threshold is 13.9 deg, so build 20 for
+    margin" -- assumes more coupling is more speed. On a non-monotone curve that has to
+    be CHECKED, which is what `clear_region_contiguous` now does. Here it is True, so
+    the advice survives; it survives as a measurement rather than as an assumption.
+    """
+    import math
+    from tiltrotor.whirl_delta3 import delta3_sweep
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs()
+    res = evaluate(dv, inp)
+    sw = delta3_sweep(dv, inp, res, deltas_deg=(-15, -17, -19, -21, -23))
+
+    vs = [(p["delta3_deg"], p["V_whirl_ms"]) for p in sw["points"]]
+    assert not sw["monotone_over_swept_points"], (
+        f"the -17..-21 deg trough has disappeared: {vs}. Either the flap/pylon model "
+        "changed or the governing branch no longer switches -- re-measure before "
+        "restoring any monotonicity claim, and update the note if it is now true")
+    assert sw["non_monotone_at_deg"], "the flag and the list must agree"
+
+    # the claim a builder actually leans on, measured rather than assumed
+    assert sw["clear_region_contiguous"] is True, (
+        f"V_whirl now dips back below V_required at {sw['first_dip_below_required_deg']} "
+        "deg, so 'more delta-3 is safer' is false for this design and the dossier "
+        "recommendation must say where to stop")
+    assert sw["first_dip_below_required_deg"] is None
+
+    # the refuted claim must not come back
+    assert "raises V_whirl monotonically" not in sw["note"], (
+        "the note asserts monotonicity again; measurement refutes it")
+    assert "NOT monotonically" in sw["note"]
+
+    # and the realistic XV-15/V-22 angle clears only just: worth keeping visible
+    assert 12.0 < sw["min_abs_delta3_that_clears_deg"] < 15.0, (
+        f"threshold moved to {sw['min_abs_delta3_that_clears_deg']:.1f} deg; the -15 deg "
+        "flown on the XV-15 and V-22 no longer brackets it, so the 'a standard delta-3 "
+        "is enough' verdict in the dossier needs re-stating")
