@@ -53,7 +53,7 @@ CARBON_NU = 0.30
 CARBON_RHO_T_MM3 = 1.60e-9    # 1600 kg/m^3
 
 # --- shell / spar geometry ---
-SPAR_CHORD_FRAC = 0.30        # spar-cap chord station (matches solar._spar_channel_geom)
+SPAR_CHORD_FRAC = 0.30        # spar-cap chord station (matches solid._spar_channel_geom)
 SPAR_HALF_BAND_MM = 6.0       # cap half-width in x about the 30%-chord line
 CARBON_PLY_MM = 0.20          # carbon ply thickness inside the composite spar cap
 

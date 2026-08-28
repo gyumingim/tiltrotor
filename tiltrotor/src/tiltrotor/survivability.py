@@ -42,7 +42,7 @@ import numpy as np
 from .flight import G, transition_corridor
 
 # --- energy / survivability constants (all stated, none hand-tuned to a result) ---
-OSWALD_E = 0.8                    # Oswald efficiency (matches mission/flight modules)
+from .config import OSWALD_E      # single source in config.py
 PROP_MASS_FRACTION = 0.20         # rotating prop share of the motor+ESC+prop group mass
 # Fraction of stored rotor kinetic energy that can be traded into a flare cushion during
 # an autorotative touchdown. This used to be a flat PICKED 0.10 with the note that "with

@@ -100,7 +100,7 @@ from .flight import TRANSITION_E, TW_CONTROL_TARGET
 G = 9.81
 
 # --- documented model constants (easy to audit) --------------------------------
-DIVE_FACTOR = 1.4              # V_D / V_cruise (FAR/CS-23.629; matches aeroelasticity.py)
+from .config import DIVE_FACTOR       # single source in config.py
 CLMAX_IMMERSED_LOSS = 0.5      # CLmax degradation of a wing section FULLY in the rotor
 #                                downwash (downwash cuts effective AoA + promotes separation);
 #                                anchored to tiltrotor wing-in-download data (~10-15% thrust

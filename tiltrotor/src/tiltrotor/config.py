@@ -14,6 +14,17 @@ from enum import Enum
 
 # --- single source of truth for cross-module geometry constants ---
 X_AC_MAC_FRAC = 0.25              # wing aerodynamic centre, fraction of MAC (thin-airfoil)
+# Oswald span efficiency, used wherever induced drag is written CL^2/(pi*e*AR).
+# It lived in FOUR places: `performance.OSWALD_E`, `sizing.OSWALD_E`,
+# `survivability.OSWALD_E` and -- the one the other three said they matched -- a bare
+# local `e_osw = 0.8` inside `mission.evaluate`. Three modules pointing at a "single
+# source" that was an unnamed literal buried in a function body. All 0.80 today; single
+# source so they stay that way.
+OSWALD_E = 0.80
+# V_dive / V_cruise (FAR/CS-23.629). Was defined three times: conversion_corridor,
+# flight_envelope and optimize, two of them commented "matches aeroelasticity.py",
+# which does not define it.
+DIVE_FACTOR = 1.4
 CARBON_SPAR_DIAMETER_MM = 8.0     # spanwise carbon spar rod (geometry AND structures)
 
 

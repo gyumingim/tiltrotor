@@ -50,7 +50,7 @@ G = 9.81
 CLMAX_NEG_FRACTION = 0.60      # inverted CLmax ~ 0.6 * upright CLmax (cambered section)
 
 # --- Dive-speed rule: V_D = DIVE_FACTOR * V_C  (matches aeroelasticity.py). -----
-DIVE_FACTOR = 1.4             # V_dive / V_cruise (aeroelasticity.aeroelastic_summary)
+from .config import DIVE_FACTOR       # single source in config.py
 
 # --- FAR/CS-23.333(c) discrete design gust velocities U_de, sea level..20 kft. --
 FT_S = 0.3048                 # ft/s -> m/s

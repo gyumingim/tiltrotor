@@ -25,7 +25,7 @@ from .geometry import build_airplane
 from .mission import Result, _cruise_extra_CDA
 
 G = 9.81
-OSWALD_E = 0.80          # span efficiency (conceptual)
+from .config import OSWALD_E          # single source in config.py
 STALL_MARGIN = 1.2       # approach/stall speed = cruise / this (rough)
 
 

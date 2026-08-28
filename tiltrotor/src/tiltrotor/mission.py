@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 
 from . import aero, propulsion, weights
 from .config import DesignInputs, DesignVars, TiltConfig
+from .config import OSWALD_E as _OSWALD_E
 from .geometry import build_airplane
 
 G = 9.81
@@ -435,7 +436,8 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
           # the segment power. No hand-tuned factors -- clmax is the wing's, the drag
           # polar CD0 is backed out of the converged cruise point, e is the Oswald value.
           v_stall = math.sqrt(2 * weight_N / (rho * s_ref * clmax))
-          e_osw = 0.8
+          e_osw = _OSWALD_E   # config.OSWALD_E; this was the bare literal the other
+                              # three modules said they were matching
           cd0 = max(cruise_CD - cruise_CL ** 2 / (math.pi * e_osw * dv.aspect_ratio), 0.01)
           trans_P = 0.0
           for k in range(1, 13):

@@ -40,7 +40,7 @@ from . import aero, propulsion
 from .weights import BATTERY_SPECIFIC_ENERGY_WH_KG, BATTERY_USABLE_FRACTION
 
 G = 9.81
-OSWALD_E = 0.8   # same Oswald efficiency mission.py / flight.py use to back out CD0
+from .config import OSWALD_E          # single source in config.py
 
 # --- assumed mission time split (stated up front; the honest part of the profile) ---
 # The battery was sized for: hover_time_min (takeoff+landing), transition_time_min
