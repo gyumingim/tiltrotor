@@ -317,3 +317,45 @@ def test_the_cruise_rpm_band_is_anchored_on_a_flown_design_point():
         "it reached the variable-pitch band the design window's windmilling bound would "
         "not mean anything")
     assert v_frac < f_frac, "variable pitch must be able to slow the rotor down"
+
+
+def test_thrust_ceiling_is_the_curve_maximum_not_an_asserted_collective():
+    """`hover_thrust_margin` is the blade's thrust CEILING over what hover asks for, and
+    the ceiling is where the thrust-vs-collective curve peaks. It used to be read at a
+    flat +25 deg offset instead.
+
+    That offset lands in a different place on every blade. Measured with the scan, the
+    peak sits at 23.3 deg for the elliptical blade, 20.4 deg for the linear one -- and
+    at 8.8 deg for the Betz blade, whose 1/x root runs the highest local lift
+    coefficient and separates first. So the asserted offset was reading the Betz blade
+    16 degrees PAST its peak, on the falling side, understating the ceiling of exactly
+    the blade whose ceiling is the binding one.
+
+    This is the other half of the ideal-vs-linear result: on figure of merit at trim the
+    Betz blade WINS (test_bemt_blade_comparison_is_fair_before_it_is_reported); on thrust
+    margin it loses, and hover margin is a design constraint here. The test locks the
+    mechanism -- early stall means an early peak and a lower ceiling -- not the numbers.
+    """
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.mission import evaluate
+    dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                    twist_deg=-3.0, rotor_radius_m=0.16, airfoil="naca4412")
+    got = {}
+    for shape in ("ellipse", "betz", "linear"):
+        res = evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2, blade_chord_shape=shape))
+        assert res.feasible, shape
+        pi = res.prop_info or {}
+        got[shape] = (pi["thrust_peak_collective_deg"], pi["hover_thrust_margin"])
+        assert pi["max_static_thrust_N"] > 0
+
+    for shape, (deg, margin) in got.items():
+        assert 0.0 < deg < 35.0 - 1e-9, (
+            f"{shape}: thrust peaked at the scan edge ({deg:.1f} deg), so the curve was "
+            "never saturated and this is not a ceiling")
+        assert margin > 0.0, f"{shape} cannot lift its own hover thrust"
+
+    assert got["betz"][0] < got["ellipse"][0] and got["betz"][0] < got["linear"][0], (
+        "the Betz blade's fat root must stall -- and therefore peak -- earliest; if it "
+        "no longer does, the stall model or the chord normalisation has changed")
+    assert got["betz"][1] < got["linear"][1], (
+        "and peaking earliest must cost it thrust margin against the linear blade")

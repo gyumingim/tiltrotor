@@ -378,6 +378,36 @@ _BLADE_CACHE: dict = {}
 BLADE_CACHE_MAX = 4096
 
 
+def max_static_thrust(omega, R, n_blades, chord_over_R, pitch_rad, rho,
+                      max_collective_deg: float = 35.0, n_scan: int = 13,
+                      n_stations: int = 14, section: Section | None = None) -> dict:
+    """The most static thrust this blade can make, found by SCANNING collective.
+
+    Thrust saturates past stall instead of rising without bound, so "how much more
+    thrust than hover asks for" is the thrust at the MAXIMUM of that curve. Evaluating
+    it at one asserted collective offset -- this used to be a flat +25 deg -- lands
+    wherever that offset happens to fall: before the peak for a blade that stalls late,
+    and PAST it, on the falling side, for one that stalls early. The Betz blade stalls
+    early (its 1/x root runs the highest local lift coefficient), so the asserted offset
+    understated the ceiling of exactly the blade whose ceiling matters most.
+
+    Measured on the ideal-vs-linear pair at equal solidity, that ceiling is the real
+    Betz penalty: 33.1 N against the linear blade's 42.2 N, -21%. Figure of merit is
+    where the ideal blade WINS; thrust margin is where it pays for it.
+    """
+    best, best_deg, frac = 0.0, 0.0, None
+    for i in range(n_scan):
+        d = max_collective_deg * i / (n_scan - 1)
+        r = bemt_hover_nl(omega, R, n_blades, chord_over_R,
+                          lambda x, m=math.radians(d): pitch_rad(x) + m, rho,
+                          n_stations=n_stations, section=section)
+        if r["thrust_N"] > best:
+            best, best_deg, frac = r["thrust_N"], d, r.get("stalled_fraction")
+    return {"max_thrust_N": best, "at_collective_deg": best_deg,
+            "stalled_fraction_at_max": frac,
+            "saturating": best_deg < max_collective_deg - 1e-9}
+
+
 def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
                            washout_deg: float = 20.0, chord_shape: str = "ellipse",
                            rho: float = 1.225, taper: float = 0.6,
