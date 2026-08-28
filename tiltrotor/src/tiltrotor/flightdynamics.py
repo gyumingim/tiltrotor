@@ -61,12 +61,33 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
            + m_batt * x_batt ** 2 + m_wing * x_wing ** 2)
     # Izz (yaw): fore/aft AND lateral spread (roughly Ixx + Iyy for a flat vehicle)
     Izz = Iyy + m_rotor * y_rotor ** 2 + m_wing * b ** 2 / 12
-    # floors so a light lumped estimate never gives absurdly small inertia
+    # Floors so a light lumped estimate never gives absurdly small inertia. They are
+    # PICKED, and on this aircraft two of the three are what the answer actually is:
+    # measured 2026-08-28, Ixx computes to 0.363 against a floor of 0.503 and Izz to
+    # 0.458 against 0.550, so both come back as their floors while only Iyy is a model
+    # output. That is worth saying out loud rather than returning three numbers that
+    # look equally derived -- roll subsidence, dutch roll and spiral all read Ixx/Izz,
+    # so those modes are floor-driven, not mass-driven. It is also why tripling the
+    # rotor-group mass (a real correction, same day) moved Iyy by 55% and Ixx not at all.
+    #
+    # The honest repair is not a different floor but a fuller mass distribution --
+    # fuselage, booms, payload and avionics are all missing from the lumped sums above.
     m = res.mtow_kg
-    Ixx = max(Ixx, 0.02 * m * b ** 2)
-    Iyy = max(Iyy, 0.01 * m * dv.mean_chord_m ** 2 + 0.02 * m * (x_tail or 0.3) ** 2)
-    Izz = max(Izz, Ixx + Iyy * 0.5)
-    return {"Ixx": Ixx, "Iyy": Iyy, "Izz": Izz}
+    ixx_raw, iyy_raw, izz_raw = Ixx, Iyy, Izz
+    ixx_floor = 0.02 * m * b ** 2
+    iyy_floor = 0.01 * m * dv.mean_chord_m ** 2 + 0.02 * m * (x_tail or 0.3) ** 2
+    Ixx = max(Ixx, ixx_floor)
+    Iyy = max(Iyy, iyy_floor)
+    izz_floor = Ixx + Iyy * 0.5
+    Izz = max(Izz, izz_floor)
+    return {"Ixx": Ixx, "Iyy": Iyy, "Izz": Izz,
+            "Ixx_computed": ixx_raw, "Iyy_computed": iyy_raw, "Izz_computed": izz_raw,
+            "Ixx_floor": ixx_floor, "Iyy_floor": iyy_floor, "Izz_floor": izz_floor,
+            "floor_binding": {"Ixx": Ixx > ixx_raw + 1e-12,
+                              "Iyy": Iyy > iyy_raw + 1e-12,
+                              "Izz": Izz > izz_raw + 1e-12},
+            "note": ("a floor-bound inertia is a PICKED value, not a model output; the "
+                     "lumped sums omit fuselage, booms, payload and avionics")}
 
 
 def _mode(omega: float, zeta: float) -> dict:

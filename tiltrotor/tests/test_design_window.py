@@ -572,3 +572,45 @@ def test_rotor_group_mass_has_exactly_one_source():
     assert not offenders, (
         "these call rotor_mass_kg with neither a sized group nor a torque, so they get "
         "the disk-area fallback its own docstring calls 2-3x light: " + " | ".join(offenders))
+
+
+def test_inertia_says_which_of_its_numbers_are_floors():
+    """Two of the three moments of inertia are PICKED floors, not model outputs, and
+    the tool has to say which.
+
+    `inertia_tensor` ends with three `max(..., floor)` guards described as protection
+    against "a light lumped estimate". On this aircraft the guards are the answer:
+    Ixx computes to 0.363 against a floor of 0.503, and Izz to 0.458 against 0.550, so
+    both come back as their floors while only Iyy is computed. Roll subsidence, dutch
+    roll and spiral all read Ixx and Izz, so those modes are floor-driven.
+
+    This is how it was found: correcting the rotor-group mass (it had been taking the
+    fallback path `rotor_mass_kg`'s own docstring calls "2-3x light") tripled that mass
+    and moved Iyy by 55% while leaving Ixx bit-identical. An input tripling and an
+    output not moving at all is the signature of a bound, and this repo treats a
+    bound-driven optimum as "nothing designed it" everywhere else.
+    """
+    from tiltrotor import flightdynamics as fdm, layout
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.mission import evaluate
+
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
+    dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                    twist_deg=-3.0, rotor_radius_m=0.15, airfoil="naca4412")
+    res = evaluate(dv, inp)
+    assert res.feasible
+    I = fdm.inertia_tensor(dv, inp, res, layout.compute_layout(dv, inp, res))
+
+    for k in ("Ixx", "Iyy", "Izz"):
+        assert I[k] >= I[f"{k}_computed"] - 1e-12
+        assert I[k] >= I[f"{k}_floor"] - 1e-12
+        # the flag must agree with the numbers it describes
+        assert I["floor_binding"][k] == (I[k] > I[f"{k}_computed"] + 1e-12)
+    assert I["note"]
+
+    # if NOTHING is floor-bound any more the lumped mass model has grown up and this
+    # test's warning is stale -- that is a result worth failing on so it gets read
+    assert any(I["floor_binding"].values()), (
+        "no inertia is floor-bound any more; the lumped mass sums must have gained the "
+        "fuselage/booms/payload terms they were missing -- update this test and the "
+        "STATUS entry rather than deleting the guard")
