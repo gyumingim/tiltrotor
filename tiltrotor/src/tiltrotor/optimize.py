@@ -264,11 +264,31 @@ def robust_shortfall(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
         if res.mtow_kg > inp.mtow_limit_kg:
             out["mtow_limit_kg"] = res.mtow_kg - inp.mtow_limit_kg
 
+    hm = info.get("cruise_rpm_headroom")
+    if hm is not None and hm < ROBUST_CRUISE_RPM_HEADROOM:
+        out["cruise_rpm_headroom"] = ROBUST_CRUISE_RPM_HEADROOM - hm
+
     th = thermal_analysis(dv, inp, res)
     req = ROBUST_THERMAL_HOVER_FACTOR * inp.mission.hover_time_min
     lim = th["hover_thermal_limit_min"]
     if math.isfinite(lim) and lim < req:
         out["hover_thermal_min"] = req - lim
+
+    # Whirl flutter, both floors. Leaving these out would have made this report the very
+    # thing it exists to prevent -- a summary of what was missed that itself misses some.
+    from .whirl_flutter_flap import whirl_flutter_flap
+    wff = whirl_flutter_flap(dv, inp, res)
+    m_flap = wff["margin_vs_required"]
+    m_rigid = wff["rigid_baseline"]["margin_vs_required"]
+    if math.isfinite(m_rigid) and m_rigid < WHIRL_MARGIN_TARGET:
+        out["whirl_rigid_margin"] = WHIRL_MARGIN_TARGET - m_rigid
+    if math.isfinite(m_flap) and m_flap < FLAP_WHIRL_MARGIN_TARGET:
+        out["whirl_flap_margin"] = FLAP_WHIRL_MARGIN_TARGET - m_flap
+
+    from .prop_forward import fixed_pitch_fallback
+    fb = fixed_pitch_fallback(dv, inp, res)
+    if fb["applicable"] and not fb["ok"]:
+        out["fixed_pitch_fallback"] = 1.0        # binary: there is no fallback at all
 
     return {
         "unmet": out,

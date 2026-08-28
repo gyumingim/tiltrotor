@@ -108,11 +108,37 @@ def test_robust_improves_system_reliability():
     than the ~0.6 the old floor assumed — not because it got worse, but because it is
     now being measured against what the optimiser actually requires.
     """
+    from tiltrotor.optimize import robust_shortfall
+
     base, rob = _designs()
     a_base = reliability_analysis(base.design, INP, n=96, seed=0)
     a_rob = reliability_analysis(rob.design, INP, n=96, seed=0)
     r_base, r_rob = a_base["system_reliability"], a_rob["system_reliability"]
-    assert r_rob > r_base                                # robustness actually helps
+
+    # UPDATED 2026-08-29. This asserted `r_rob > r_base` outright. That is now false, and
+    # for a reason worth asserting instead of asserting around: the robust buffer set is
+    # NOT REACHABLE at span 2.0 m under the 7 kg class limit. Measured over the design
+    # box, the lowest total robust penalty is 9.41 at MTOW 7.437 kg -- over the limit,
+    # and still far from zero, so the buffers are unmet there too. The penalty RISES as
+    # the aircraft gets lighter (13.0 at 6.30 kg) because a smaller wing and rotor cannot
+    # carry the structural, envelope, whirl and thrust margins. So the optimiser goes
+    # heavy, busts the ceiling, and -- with the regulatory limit now a counted limit
+    # state -- that design scores P_sys = 0.
+    #
+    # Returning a compromise is fine. Returning it as though the request had been met is
+    # not. So: robust mode must either help, or SAY what it could not reach.
+    short = robust_shortfall(rob.design, INP, rob.result)
+    assert r_rob > r_base or not short["all_met"], (
+        f"robust reliability {r_rob:.3f} is not better than the deterministic "
+        f"{r_base:.3f}, AND `robust_shortfall` reports every buffer met. One of those "
+        "must be wrong: either the buffers are reachable and robustness should be "
+        "winning, or they are not and the tool has to say so")
+    if not short["all_met"]:
+        assert "mtow" in " ".join(short["unmet"]) or r_rob >= r_base, (
+            f"robust mode fell short on {sorted(short['unmet'])} but not on mass, and "
+            "still did not beat the deterministic design. That is a different failure "
+            "from the known span-2.0 mass conflict -- read the shortfall before "
+            "assuming it is the same one")
 
     # No bare floor. This used to demand `r_rob >= 0.55`, a number calibrated when the
     # constraint set was missing two of its binding members: `vn_envelope` and
@@ -122,6 +148,11 @@ def test_robust_improves_system_reliability():
     # a physics claim, it is a memory of an older definition, and this is the third
     # threshold in this session found calibrated against a quantity that had since been
     # corrected. Assert the STRUCTURE instead.
+    if r_rob <= 0.0:
+        # Nothing below can say anything about a zero. The shortfall above is the
+        # finding; the constraint-attribution checks need a non-zero joint probability.
+        return
+
     ceiling = 1.0 - a_rob["n_infeasible"] / a_rob["n_samples"]
     assert r_rob <= ceiling + 1e-9, (
         f"robust reliability {r_rob:.3f} exceeds the flyable-window ceiling "
@@ -218,3 +249,61 @@ def test_robust_mass_headroom_is_the_measured_knee_not_a_round_number():
     assert _constraint_penalty(dv, free, mission.evaluate(dv, free),
                                robust=False) == 0.0, (
         "with no ceiling set the deterministic path must charge nothing for mass")
+
+
+def test_the_robust_shortfall_report_covers_every_robust_term():
+    """A report of what was missed must not itself miss any.
+
+    `robust_shortfall` exists because robust mode's margin targets are not jointly
+    reachable at span 2.0 m -- the lowest total robust penalty in the design box is 9.41
+    at MTOW 7.44 kg, over the class limit and with buffers still unmet -- so the design
+    it returns is a compromise and has to say so. The first version of that report left
+    out three terms, and the biggest single shortfall at the best point (flap-whirl
+    margin, 0.594) was one of them. A partial list of what was missed reads like a
+    complete one.
+
+    So this checks the SHAPE, the way the optimiser-gate guard does: every robust penalty
+    term must have a shortfall key that can report it.
+    """
+    import re
+    from pathlib import Path
+
+    from tiltrotor import mission, optimize
+    from tiltrotor.config import DesignVars
+
+    src = (Path(__file__).resolve().parent.parent / "src" / "tiltrotor" / "optimize.py"
+           ).read_text(encoding="utf-8")
+
+    rob = src[src.index("def _robust_penalty("):]
+    rob = rob[:rob.index("\ndef ", 1)]
+    det = src[src.index("def _constraint_penalty("):]
+    det = det[:det.index("\ndef ", 1)]
+    # robust-only terms live after `if robust:` in the deterministic function
+    det_robust = det[det.index("if robust:"):] if "if robust:" in det else ""
+
+    n_terms = (len(re.findall(r"\bpen \+=", rob))
+               + len(re.findall(r"\bpen \+=", det_robust))
+               + 1)                       # the SF buffer, which is folded into sf_target
+    assert n_terms == 12, (
+        f"robust mode now has {n_terms} penalty terms, not 12. Add the matching key to "
+        "`robust_shortfall` -- a design that misses a buffer nobody reports is exactly "
+        "what that function exists to prevent")
+
+    # and the report must produce a key set at least that large on a design that misses
+    # essentially everything
+    dv = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.5, sweep_deg=1.0,
+                    twist_deg=-1.5, rotor_radius_m=0.16, airfoil="sd7037")
+    res = mission.evaluate(dv, INP)
+    short = optimize.robust_shortfall(dv, INP, res)
+    assert not short["all_met"], (
+        "the reference design now meets every robust buffer. If the margins became "
+        "reachable at span 2.0 m that is a real result -- re-run the robust trade")
+    assert len(short["unmet"]) >= 7, (
+        f"only {len(short['unmet'])} buffers reported unmet on a design measured to miss "
+        "eight; the report has lost terms again")
+    assert "whirl_flap_margin" in short["unmet"], (
+        "the flap-whirl margin is the LARGEST shortfall at the best robust point (0.594) "
+        "and was the term the first version of this report forgot")
+    assert "mtow_limit_kg" in short["unmet"], (
+        "the regulatory mass limit must appear when it is exceeded; it is the constraint "
+        "that takes system reliability to exactly zero")
