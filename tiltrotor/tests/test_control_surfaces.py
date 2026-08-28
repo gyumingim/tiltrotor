@@ -110,3 +110,42 @@ def test_avl_control_verdicts_reach_the_dossier():
         assert key in src, f"the dossier stopped reading {key}"
     assert "binaries_available" in src, (
         "the AVL call must stay gated; without the binaries it has to skip, not fail")
+
+
+def test_a_tandem_says_which_control_surfaces_it_did_not_size():
+    """An absent key is honest, and easy to walk past. Say it out loud instead.
+
+    `control_surfaces` sizes the elevator and rudder inside `if lay.tail is not None`,
+    so a tandem gets neither -- correctly, because its pitch surfaces belong on the rear
+    wing and its yaw surface on a fin, and neither is modelled. `bom` guards with
+    `if "elevator" in cs`, so nothing crashes; it just quietly omits the pitch and yaw
+    servos from the parts list, and a builder finds out late.
+
+    Seventh instance of `lay.tail is None` meaning something the reader was never told.
+    """
+    from tiltrotor import layout, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.flight import control_surfaces
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    def surfaces(n_wings):
+        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings)
+        res = mission.evaluate(dv, inp)
+        return control_surfaces(dv, inp, res, layout.compute_layout(dv, inp, res))
+
+    mono, tandem = surfaces(1), surfaces(2)
+
+    assert {"aileron", "elevator", "rudder"} <= set(mono), (
+        "the monoplane must still get all three surfaces sized")
+    assert "not_sized" not in mono, "a monoplane sizes everything; nothing to declare"
+
+    assert "aileron" in tandem, "roll control is on the wing and is sized either way"
+    assert set(tandem.get("not_sized", [])) == {"elevator", "rudder"}, (
+        f"the tandem declares {tandem.get('not_sized')} unsized. If pitch and yaw "
+        "surfaces are now sized for it, assert them instead; if the declaration was "
+        "dropped, the omission is invisible again and the BOM ships without those servos")
+    assert "rear wing" in tandem.get("not_sized_reason", ""), (
+        "the reason must say WHERE those surfaces belong, or the note is just a hole "
+        "with a label on it")

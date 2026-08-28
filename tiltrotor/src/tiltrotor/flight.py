@@ -165,6 +165,16 @@ def control_surfaces(dv, inp, res, lay) -> dict:
                        "cut_width_mm": ail_cfc * mac * 1000,
                        "servo_kgcm": _servo_torque_kgcm(q, ail_span * ail_chord, ail_chord),
                        **aileron_roll_check(dv, ail_cfc)}}
+    if lay.tail is None:
+        # A TANDEM has no tail, so this block sizes nothing: its pitch control lives on
+        # the rear wing and its yaw control on a fin, and neither is modelled. The keys
+        # are simply absent, which is honest as far as it goes -- `bom` guards with
+        # `if "elevator" in cs` -- but an absent key is easy to walk past, and a builder
+        # who does gets an aircraft with no pitch or yaw servos in the parts list. Say it.
+        out["not_sized"] = ["elevator", "rudder"]
+        out["not_sized_reason"] = (
+            "no tail on this configuration; a tandem's pitch surfaces belong on the "
+            "rear wing and its yaw surface on a fin, neither of which is sized here")
     if lay.tail is not None:
         t = lay.tail
         ele_cfc = _grow_to_meet(0.35, lambda c: elevator_trim_check(dv, res, lay, c)["margin"] >= 1.0)

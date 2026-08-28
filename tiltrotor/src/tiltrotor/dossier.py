@@ -1629,6 +1629,9 @@ def _page_vv(dv, inp, res, D, overall):
             caveats.append("- TANDEM: sized on an EVEN front/rear lift split and a "
                            "rear-wing efficiency of 0.95; a real tandem carries more on "
                            "the front wing, so the rear panel's true CL is lower")
+            caveats.append("  and NO pitch or yaw control surface is sized for it "
+                           "(they belong on the rear wing and a fin); the BOM has no "
+                           "elevator or rudder servo as a result")
 
         # Variable pitch carries four collective mechanisms the mass model does not
         # charge for. Said at the point where the architecture is being judged.
