@@ -543,3 +543,81 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_the_post_stall_model_is_the_one_the_data_picks():
+    """`Section.post_stall` was an unsourced choice that turned out to be the right one.
+
+    "flat" (hold Cl at cl_max, add 0.10 to Cd) had no citation, and next to
+    Viterna-Corrigan -- the standard wind-turbine/rotorcraft extrapolation -- it looked
+    like the weak branch. Measured on the six UIUC static sweeps that anchor the rest of
+    this module, it is three times more accurate on thrust:
+
+        post-stall      CT mean err    CT MAE    CP MAE
+        flat             -4.4%          6.5%     14.9%
+        viterna         -19.5%         19.5%     32.0%
+
+    Regime, not implementation: those propellers run 47-100% of their span stalled in
+    the static condition, so the post-stall branch IS the answer, and Viterna is a DEEP
+    stall extrapolation built to reach 90 deg. Just past cl_max a low-Re section with a
+    laminar separation bubble stalls softly and holds lift near cl_max; Viterna sheds it
+    by 15 deg and under-predicts thrust.
+
+    This test locks the empirical verdict, the default, and the continuity that makes
+    the comparison fair in the first place.
+    """
+    import dataclasses as dc
+    import math as _m
+    from pathlib import Path
+
+    assert pf.SECTION.post_stall == "flat", "the branch the data picked must stay default"
+
+    # both branches must meet the linear part exactly at stall, or a comparison of the
+    # two is really a comparison of two different sections
+    vit = dc.replace(pf.SECTION, post_stall="viterna")
+    a_s = pf.SECTION.cl_max / pf.SECTION.cl_alpha + _m.radians(pf.SECTION.alpha0_deg)
+    for sec in (pf.SECTION, vit):
+        cl, cd = sec.coeffs(a_s)
+        assert abs(cl - pf.SECTION.cl_max) < 1e-9
+        assert abs(cd - (pf.SECTION.cd0 + pf.SECTION.cd_k * pf.SECTION.cl_max ** 2)) < 1e-9
+    # and past stall they must actually differ, or the switch does nothing
+    assert vit.coeffs(_m.radians(25.0))[0] < pf.SECTION.coeffs(_m.radians(25.0))[0] - 0.2
+
+    data = Path(__file__).resolve().parent.parent / "validation" / "data" / "uiuc"
+    statics = sorted(data.glob("*static*")) if data.exists() else []
+    if not statics:
+        return                      # data not vendored here; continuity above still holds
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "validation"))
+    from validate_bemt_static import read_geom, CT_CONV      # noqa: E402
+
+    def mae(section):
+        errs = []
+        for st in statics:
+            base = "_".join(st.stem.split("_")[:2])
+            geom = data / f"{base}_geom.txt"
+            if not geom.exists():
+                continue
+            chord, pitch, root = read_geom(geom)
+            R = float(base.split("_")[1].split("x")[0]) * 0.0254 / 2
+            rows = []
+            for line in st.read_text().splitlines()[1:]:
+                p = line.split()
+                if len(p) >= 3:
+                    try:
+                        rows.append((float(p[0]), float(p[1]), float(p[2])))
+                    except ValueError:
+                        pass
+            if not rows:
+                continue
+            rpm, ct_m, _ = rows[len(rows) // 2]
+            out = pf.bemt_hover_nl(rpm * 2 * math.pi / 60, R, 2, chord, pitch, 1.225,
+                                n_stations=40, section=section, root=root)
+            errs.append(abs(out["CT"] * CT_CONV / ct_m - 1.0))
+        return sum(errs) / len(errs) if errs else float("nan")
+
+    m_flat, m_vit = mae(pf.SECTION), mae(vit)
+    assert m_flat < m_vit, (
+        f"the default post-stall branch must be the one the measured static sweeps "
+        f"prefer: flat CT MAE {m_flat:.1%} vs viterna {m_vit:.1%}")
+    assert m_flat < 0.12, f"flat CT MAE drifted to {m_flat:.1%} (was 6.5%)"

@@ -56,6 +56,7 @@ than absorbed into a fudge factor.
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
 
@@ -73,6 +74,43 @@ class Section:
     re_exp: float = 0.25        # cd0 ~ Re^-0.25; see cd0_at() for the bracket
     re_floor: float = 3.0e4     # below this the correlation is not extrapolated
     re_cap: float = 1.0e6       # and above this the benefit is capped
+    # POST-STALL model. "flat" is what this section has always done: hold Cl at cl_max
+    # and add a fixed 0.10 to Cd. Neither half has a source, and the design leans on
+    # them -- the blade this tool builds runs 45% of its span stalled in hover, so the
+    # hover thrust and the design window's lower bound sit on top of this branch.
+    #
+    # "viterna" is the standard post-stall extrapolation used by wind-turbine and
+    # rotorcraft BEM codes (L.A. Viterna & Janetzke 1982; L. Viterna & Corrigan 1982),
+    # which continues the polar to 90 deg on flat-plate theory:
+    #     Cl = A1*sin(2a) + A2*cos^2(a)/sin(a),   A1 = Cd_max/2
+    #     Cd = B1*sin^2(a) + B2*cos(a),           B1 = Cd_max
+    #     Cd_max = 1.11 + 0.018*AR  (AR 9-10 covers most blades -> Cd_max ~ 1.28)
+    # A2 and B2 are defined so the branch meets (Cl_s, Cd_s) exactly at the stall angle,
+    # so no blending is needed -- verified to 1e-16 here.
+    #
+    # WHICH ONE IS RIGHT WAS SETTLED BY MEASUREMENT, and it is not the textbook one.
+    # Run on the same six UIUC static (wind-off) sweeps that anchor the rest of this
+    # module, at the mid-rpm point of each, with 40 stations and each prop on its own
+    # measured chord and twist:
+    #
+    #     post-stall     CT mean err    CT MAE    CP MAE
+    #     flat            -4.4%          6.5%     14.9%
+    #     viterna        -19.5%         19.5%     32.0%
+    #
+    # Viterna is three times worse on thrust. The reason is regime, not implementation:
+    # those propellers run 47-100% of their span stalled in the static condition, so the
+    # post-stall branch IS the answer, and Viterna is a DEEP-stall flat-plate
+    # extrapolation built to reach 90 deg. Just past cl_max a low-Reynolds section with
+    # a laminar separation bubble stalls SOFTLY and holds lift near cl_max far longer
+    # than flat-plate theory allows; Viterna drops it to 0.87 by 15 deg and 0.78 by
+    # 25 deg and under-predicts thrust accordingly.
+    #
+    # So "flat" is the default not for lack of a source but because it wins on the data,
+    # and this comment is that source. "viterna" stays available: it is the right shape
+    # at genuinely high incidence, and it is a useful pessimistic bracket.
+    # (validation/validate_post_stall.py reproduces the table.)
+    post_stall: str = "flat"    # "flat" | "viterna"
+    viterna_AR: float = 9.5     # blade aspect ratio in Cd_max; 9-10 fits most blades
 
     def cd0_at(self, re: float) -> float:
         """Profile drag scaled to the LOCAL Reynolds number.
@@ -100,18 +138,37 @@ class Section:
         r = min(max(re, self.re_floor), self.re_cap)
         return self.cd0 * (self.re_ref / r) ** self.re_exp
 
+    def _viterna(self, delta: float, cd0: float) -> tuple[float, float]:
+        """Viterna-Corrigan branch, entered at the stall point and mirrored for
+        negative incidence about the zero-lift angle so both sides stay continuous."""
+        a0 = math.radians(self.alpha0_deg)
+        delta_s = self.cl_max / self.cl_alpha          # incidence past zero lift at stall
+        a_s = delta_s + a0                             # geometric stall angle
+        cl_s = self.cl_max
+        cd_s = cd0 + self.cd_k * cl_s * cl_s
+        cd_max = 1.11 + 0.018 * self.viterna_AR
+        sa, ca = math.sin(a_s), math.cos(a_s)
+        a1, b1 = 0.5 * cd_max, cd_max
+        a2 = (cl_s - cd_max * sa * ca) * sa / (ca * ca)
+        b2 = (cd_s - cd_max * sa * sa) / ca
+        # evaluate on the positive side, then carry the sign back
+        sgn = 1.0 if delta > 0.0 else -1.0
+        a = min(abs(delta) + a0, 0.5 * math.pi)        # flat plate beyond 90 deg
+        sn = max(math.sin(a), 1e-6)
+        cl = a1 * math.sin(2.0 * a) + a2 * math.cos(a) ** 2 / sn
+        cd = b1 * math.sin(a) ** 2 + b2 * math.cos(a)
+        return sgn * cl, cd
+
     def coeffs(self, alpha_rad: float, re: float | None = None) -> tuple[float, float]:
-        cl = self.cl_alpha * (alpha_rad - math.radians(self.alpha0_deg))
-        if cl > self.cl_max:            # post-stall: hold Cl, pay drag
-            cl, stalled = self.cl_max, True
-        elif cl < -self.cl_max:
-            cl, stalled = -self.cl_max, True
-        else:
-            stalled = False
-        cd = (self.cd0 if re is None else self.cd0_at(re)) + self.cd_k * cl * cl
-        if stalled:
-            cd += 0.10                  # separated-flow penalty
-        return cl, cd
+        delta = alpha_rad - math.radians(self.alpha0_deg)
+        cl = self.cl_alpha * delta
+        cd0 = self.cd0 if re is None else self.cd0_at(re)
+        if abs(cl) <= self.cl_max:
+            return cl, cd0 + self.cd_k * cl * cl
+        if self.post_stall == "viterna":
+            return self._viterna(delta, cd0)
+        cl = math.copysign(self.cl_max, cl)     # post-stall: hold Cl, pay drag
+        return cl, cd0 + self.cd_k * cl * cl + 0.10
 
 
 # The section model. Functions take `section=None` and resolve to THIS at call time --
@@ -828,9 +885,11 @@ def section_for_finish(finish: str, chord_m: float = 0.026, reynolds: float = 1.
     """The section model corrected for a given printed surface finish."""
     b = base or SECTION
     f = roughness_cd0_factor(finish, chord_m, reynolds)
-    return Section(cl_alpha=b.cl_alpha, alpha0_deg=b.alpha0_deg, cl_max=b.cl_max,
-                   cd0=b.cd0 * f["cd0_factor"], cd_k=b.cd_k, re_ref=b.re_ref,
-                   re_exp=b.re_exp, re_floor=b.re_floor, re_cap=b.re_cap)
+    # dataclasses.replace, NOT a field-by-field rebuild. The rebuild listed every field
+    # by name, so a field added to Section later was silently dropped here and reverted
+    # to its default -- which would have quietly defeated the `post_stall` switch on the
+    # one path that matters (mission -> design_blade_for_hover).
+    return dataclasses.replace(b, cd0=b.cd0 * f["cd0_factor"])
 
 
 def tip_loss_headroom(inp, radius_m: float, thrust_per_rotor_N: float,
