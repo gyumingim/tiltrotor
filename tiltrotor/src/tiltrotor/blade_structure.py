@@ -51,11 +51,28 @@ A small-UAV proprotor blade is a carbon-skin / foam-core (or reinforced-polymer)
 section, not a solid billet. Rather than model skins and core separately we use
 a single smeared structural section: the load-bearing material fills a fraction
 ``SECTION_FILL`` of the chord x thickness bounding box, with an EFFECTIVE
-spanwise modulus ``E_BLADE`` and an effective allowable stress. This keeps the
-stiffness, area and stress models mutually consistent. Both frequencies and
-stresses are quite sensitive to ``E_BLADE`` / ``SECTION_FILL`` (documented in
-the returned ``idealizations``); the value of the model is the physics and the
-trends, not three-significant-figure precision.
+spanwise modulus and an effective allowable stress. This keeps the stiffness,
+area and stress models mutually consistent.
+
+Modulus, allowable and density all come from ``blade_material`` (see
+``BLADE_MATERIALS``), not from three independent constants -- they describe one
+material and used not to. ``E_BLADE`` below is only the default for callers with
+no ``DesignInputs``. That coupling is not cosmetic: modulus sets the flap
+frequency ratio, which sets the gimbal whirl-flutter speed, which is the binding
+aeroelastic screen on this aircraft (49.4 m/s at 20 GPa against 33.6 at 9 GPa,
+requirement 32.2).
+
+``SECTION_FILL`` and ``BLADE_TC_RATIO`` are NOT yet material-driven, and they
+should be: a moulded propeller is a solid section, a carbon-skin/foam blade is
+not. They are left as single constants deliberately -- the values for a specific
+catalogue propeller are not known here, and inventing per-material numbers would
+manufacture precision rather than add it. Root bending goes as 1/t^2, so this is
+the largest open uncertainty in the blade stress (see
+``validation/compare_catalogue_props.py``, which prints the spread).
+
+Both frequencies and stresses are quite sensitive to modulus / ``SECTION_FILL``
+(documented in the returned ``idealizations``); the value of the model is the
+physics and the trends, not three-significant-figure precision.
 
 Blade planform: chord from the rotor solidity ``c = sigma*pi*R/Nb`` (the same
 representative chord ``whirl_flutter`` and ``bemt`` use), thickness
@@ -89,9 +106,10 @@ import math
 from .whirl_flutter import BLADE_MASS_FRACTION, ROOT_CUTOUT
 
 # --- section / material assumptions (documented, easy to audit) --------------
-E_BLADE = 20.0e9        # effective spanwise modulus of a carbon-skin/foam-core
-                        # (reinforced-composite) blade [Pa]. Between solid carbon
-                        # (~70-130 GPa) and plastic (~3.5 GPa): a smeared value.
+E_BLADE = 20.0e9        # DEFAULT effective spanwise modulus, for callers with no
+                        # DesignInputs. The live value comes from `blade_material`
+                        # (BLADE_MATERIALS[...]["E_Pa"]). Carbon-skin/foam-core sits
+                        # between solid carbon (~70-130 GPa) and plastic (~3.5 GPa).
 POISSON = 0.3           # -> shear modulus G = E / (2*(1+nu))
 BLADE_TC_RATIO = 0.12   # blade section thickness / chord (proprotor airfoil)
 SECTION_FILL = 0.5      # structural material fraction of the chord x thickness box
