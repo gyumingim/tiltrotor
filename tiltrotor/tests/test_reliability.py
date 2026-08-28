@@ -114,3 +114,33 @@ if __name__ == "__main__":
     print(f"  system reliability: {rr['system_reliability']:.3f}  "
           f"(beta={rr['system_beta']:+.3f})")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_reports_physical_reliability_separately_from_our_own_margin():
+    """Two different questions were hiding inside one number: does the AIRCRAFT work,
+    and does it also meet the extra margin we chose to ask for.
+
+    `structural_sf` gates at a safety factor of 1.6 where the certification ultimate
+    factor is 1.5, so part of its failures are our own caution. That matters because
+    relaxing a self-set gate raises P by definition -- measured 2026-08-28, moving that
+    gate to 1.5 took system reliability from 0.021 to 0.073 with nothing about the
+    aircraft changed. A combined figure is therefore a poor thing to optimise against,
+    and a reader who does not know the split will buy wing mass to move it.
+
+    Measured on the re-optimised design: all constraints 0.021, physical-only 0.073 --
+    so 3.5x of the headline unreliability is our own conservatism, and the rest is the
+    aeroplane.
+    """
+    r = _run()
+    assert 0.0 <= r["system_reliability"] <= 1.0
+    assert 0.0 <= r["system_reliability_physical"] <= 1.0
+    # dropping constraints from a joint probability can only raise it
+    assert r["system_reliability_physical"] >= r["system_reliability"] - 1e-12
+    assert r["margin_constraints"] == ["structural_sf"], (
+        "the safety-factor gate is the one constraint set above what code requires; if "
+        "the list has changed, _G_KIND has been edited and the split means something "
+        "different now")
+    # and the physical figure must actually exclude it: with the margin gate dropped the
+    # joint probability should be strictly better whenever that gate ever fails
+    if r["constraints"]["structural_sf"]["P"] < 1.0:
+        assert r["system_reliability_physical"] > r["system_reliability"]

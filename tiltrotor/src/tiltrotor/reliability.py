@@ -334,6 +334,20 @@ def reliability_analysis(dv: DesignVars, inp: DesignInputs, n: int = 512,
     P_sys = n_all / N if N else 0.0
     beta_sys, sys_bound = _beta_from_P(P_sys)
 
+    # The same joint probability over the PHYSICAL constraints only. Two different
+    # questions hide inside one number: "does the aircraft work" and "does it also meet
+    # the extra margin we chose to ask for". `structural_sf` gates at a safety factor of
+    # 1.6 where the certification ultimate factor is 1.5, so part of its failures are our
+    # own caution -- and relaxing a self-set gate raises P by definition, which makes the
+    # combined figure a poor thing to optimise against. Reporting both stops a reader
+    # buying wing mass to move a number that is partly our conservatism.
+    phys_pass = np.ones(N, dtype=bool)
+    for c in cons:
+        if _G_KIND.get(c, "physical") == "physical":
+            phys_pass &= pass_mask[c]
+    P_phys = int(phys_pass.sum()) / N if N else 0.0
+    beta_phys, phys_bound = _beta_from_P(P_phys)
+
     return {
         "n_samples": N,
         "n_infeasible": n_infeasible,
@@ -347,6 +361,11 @@ def reliability_analysis(dv: DesignVars, inp: DesignInputs, n: int = 512,
         "system_reliability": P_sys,
         "system_beta": beta_sys,
         "system_beta_is_bound": sys_bound,
+        # physical-only: excludes gates we set above what physics or code requires
+        "system_reliability_physical": P_phys,
+        "system_beta_physical": beta_phys,
+        "system_beta_physical_is_bound": phys_bound,
+        "margin_constraints": [c for c in cons if _G_KIND.get(c, "physical") == "margin"],
         "beta_clamp": BETA_CLAMP,
         "method": ("Monte-Carlo (Latin-hypercube, SALib) over the uq.UNCERTAIN input "
                    "ranges; per-constraint P(g>0) and reliability index beta=Phi^-1(P); "
