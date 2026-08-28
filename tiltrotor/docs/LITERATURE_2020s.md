@@ -841,3 +841,51 @@ Clean Sky 2 **FURADO**가 RACER용 풀페어링 로터헤드를 CFD 최적화 �
 **아직 얇게라도 나오는 영역**: 전환 공력(중국 주도), 소음(위상동기화·광대역 저충실도), 저Re 익형(화성),
 중충실도 공탄성(DUST/MBDyn), 인증(EASA MOC 개정 진행 중).
 **사실상 고갈된 영역**: 고전 정식(교체 불필요), 풍동 벽보정, 기본 구조해석, 기본 최적화 알고리즘.
+
+## 61. 소형 UAS BLDC 모터 사이징 — 우리 모터 질량 법칙의 검증·교정 (2026-08-28 추가)
+
+| 문헌 | 연도 | URL |
+|---|---|---|
+| **Brushless DC Motor Sizing Algorithm for Small UAS Conceptual Designers** (Aerospace 11(8) 649, 오픈액세스) | 2024 | https://www.mdpi.com/2226-4310/11/8/649 |
+| Heat Transfer Models and Measurements of Brushless DC Motors for Small UASs (Aerospace 11(5) 401) | 2024 | https://doi.org/10.3390/aerospace11050401 |
+| Analytical Design and Performance Estimation Methods for Aircraft PM Synchronous Machines (NASA/TM-20230010737) | 2023 | https://ntrs.nasa.gov/api/citations/20230010737/downloads/TM-20230010737.pdf |
+| Performance Testing and Modeling of a BLDC Motor, ESC and Propeller for a Small UAV (AIAA 2018-4584) | 2018 | https://arc.aiaa.org/doi/10.2514/6.2018-4584 |
+
+`[전문확인]` **우리가 유도한 토크식이 논문 식과 정확히 일치한다.**
+논문 식(4)(5): `M = 2·tau·U_id`, `U_id ≈ U_SFP = (pi/4)·Ds²·Ls`.
+Ls = 0.6·Ds를 넣으면 `M = 0.942·tau·Ds³` — `propulsion.py`에서 독립 유도한 `0.94·tau·d³`와 같다.
+NASA/TM도 `B̄Ā`를 "magnetic shear stress"라 부르며 같은 뼈대를 쓴다. **토크 쪽은 검증됨.**
+
+`[전문확인]` **실제 운전 전단응력은 tau = 4.0~10.3 kPa**(논문 Table 3, 실측 모터 2대:
+195g@0.167N·m, 120g@0.199N·m). 우리가 가정한 10 kPa은 그 범위의 **가장 공격적인 끝**이다.
+배터리 질량까지 포함한 **순질량 변곡점은 tau ≈ 15 kPa** — 그 위로는 모터를 더 줄여도
+효율 저하로 늘어나는 배터리가 이득을 먹는다.
+
+`[전문확인]` **질량 회귀(식 14): `m_tot = 10.30 g/cm³ × U_SFP`** — 카탈로그 30개 대비 10% 이내,
+전체 알고리즘은 실측 대비 질량 20%·효율 5%·온도 10% 이내. 이를 식(4)와 합치면
+**비토크 = 2·tau / 10300**, 즉 tau=10.3 kPa에서 **2.0 N·m/kg**이다(우리 5.7이 아니라).
+검산: 모터 2(0.199 N·m @ 10.3 kPa) → 99.5 g 예측 vs 실측 120 g, 20% 이내로 맞는다.
+
+`[판단]` **우리 값 5.7 N·m/kg과의 차이는 두 가지에서 온다.**
+(a) 우리는 `rho_eff=3500`을 모터 전체 부피에 적용했는데, 논문 회귀는 **스테이터 풋프린트**(벨·자석·
+축·베어링을 제외한 훨씬 작은 부피)에 10,300을 적용한다. 물리적으로 논문 쪽이 옳다.
+(b) 더 큰 오류는 **우리가 피크 토크를 연속운전 관계식에 넣고 있다**는 것. 호버(연속) 토크
+0.382 N·m로 제대로 넣으면 모터 191 g / 로터군 347 g로, 현재 300 g 대비 **+16%**에 그친다.
+피크 0.741 N·m를 그대로 넣으면 370 g가 되어 과대 사이징이다.
+
+`[전문확인]` **논문이 우리 모델의 결함을 이름으로 지목한다**: "specific torque approaches are
+unreliable because a motor's specific torque is a variable function of available cooling".
+우리 모델은 정확히 그 **상수 비토크** 부류다. 논문 실측: 문헌 회귀가 60g짜리를 31g로,
+**93% 과소예측**했고 그 이유는 열을 안 봐서다. 또 "lowering mass increases losses and
+temperature, which the literature models ignore" — 우리가 이번 세션에 열 실패를 추적해
+모터 질량에 도달한 그 결합을 논문이 이미 정식화해 두었다.
+
+`[미적용]` **다음 작업 명세**:
+1. `propulsion.rotor_mass_kg`의 상수 비토크를 논문 식(4)+(14)로 교체:
+   `m_motor = 10300 * Q_cont / (2*tau)`, tau는 입력(기본 8~10 kPa, 측정범위 4.0~10.3).
+2. **연속(호버) 토크로 사이징하고 피크는 버스트 여유로 검사** — 지금은 피크로 사이징해 과대.
+3. `ETA_MOTOR = 0.85` 상수를 tau에 대한 함수로: 논문이 **전단응력↑ → 효율 거의 선형 저하**를
+   보고한다. 지금 도구는 모터를 가볍게 고르면서 그 대가를 안 낸다.
+4. `thermal.py`의 `R_MOTOR_OHM = 0.10` 가정을 논문의 권선저항 예측(카탈로그 20% 이내)으로.
+   Aerospace 11(5) 401이 소형 UAS BLDC 열전달 모델·실측을 따로 다룬다.
+
