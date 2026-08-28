@@ -338,7 +338,10 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     mat, cal = inp.material, inp.structure_calibration
     m_wing = weights.wing_mass_kg(dv, mat) * cal
     m_tail = (weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2) * cal) if tail else 0.0
-    m_rotor = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors)
+    # The SIZED motor+prop group -- CG and balance_ok ride on this: a rotor group 3x light moves the
+    # centre of gravity and can call an unbalanceable aircraft balanced.
+    m_rotor = (propulsion.rotor_group_mass_per_rotor(inp, res, dv.rotor_radius_m)
+               * inp.n_rotors)
     m_fus = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * cal
     m_av = weights.AVIONICS_MASS_KG
     m_batt = max(res.battery_kg, 1e-3)

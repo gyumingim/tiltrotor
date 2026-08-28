@@ -508,3 +508,67 @@ def test_variable_pitch_keeps_a_fixed_pitch_fallback():
                     twist_deg=-3.0, rotor_radius_m=0.15, airfoil="naca4412")
     fb = pf.fixed_pitch_fallback(dv, fixed, evaluate(dv, fixed))
     assert not fb["applicable"] and fb["ok"]
+
+
+def test_rotor_group_mass_has_exactly_one_source():
+    """Everything that hangs a mass on the nacelle must read the SAME number.
+
+    docs/HANDOFF_AI.md warned that motor mass is read in "three places"
+    (mission / thermal / bom) and that leaving one on the old law makes the BOM miss
+    MTOW silently. It was five: `whirl_flutter`, `whirl_flutter_flap` and
+    `blade_structure` were reading it too, and the first two were taking the
+    no-argument path of `propulsion.rotor_mass_kg` -- the one its own docstring calls
+    "2-3x light" and says is kept only so nothing crashes. Measured, that was 67.5 g
+    against the sized 199.5 g, and it moved the flap-whirl speed from 50.0 to 41.0 m/s.
+
+    Two guards, because a value check alone would not have caught it: any module can
+    call the fallback and still look perfectly fine in isolation. So the SHAPE of every
+    call site is checked too.
+    """
+    import re
+    from pathlib import Path
+    from tiltrotor import propulsion
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.mission import evaluate
+
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
+    dv = DesignVars(span_m=2.0, aspect_ratio=13.0, taper=0.5, sweep_deg=1.0,
+                    twist_deg=-3.0, rotor_radius_m=0.15, airfoil="naca4412")
+    res = evaluate(dv, inp)
+    assert res.feasible
+    sized = ((res.prop_info or {}).get("motor") or {})["group_mass_kg"]
+    assert sized > 0
+
+    # (1) the entry point the whirl models use resolves to the sized value
+    got = propulsion.rotor_group_mass_per_rotor(inp, res, dv.rotor_radius_m)
+    assert abs(got - sized) < 1e-12, (
+        f"whirl models resolve {got * 1000:.1f} g against the sized "
+        f"{sized * 1000:.1f} g")
+
+    # the fallback must stay clearly distinguishable or this guard proves nothing
+    fallback = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors) / inp.n_rotors
+    assert fallback < 0.7 * sized, (
+        "the no-argument fallback is supposed to be the 2-3x light one; if it now "
+        "matches the sized mass this guard cannot catch a regression")
+
+    # (2) no module may call rotor_mass_kg without saying WHICH mass it wants. This is
+    # the check that would have caught the whirl bug: the call was valid Python and
+    # returned a plausible number, it was simply the wrong one of three paths.
+    src = Path(__file__).resolve().parent.parent / "src" / "tiltrotor"
+    pattern = re.compile(r"\brotor_mass_kg\s*\(")
+    offenders = []
+    for f in sorted(src.glob("*.py")):
+        if f.name == "propulsion.py":          # where the three paths are defined
+            continue
+        lines = f.read_text(encoding="utf-8").splitlines()
+        for n, line in enumerate(lines, 1):
+            if not pattern.search(line) or "import" in line:
+                continue
+            if "rotor-seed" in line:            # explicitly-marked pre-loop seed
+                continue
+            call = " ".join(lines[n - 1:n + 3])      # the call may wrap over lines
+            if "group_mass_kg" not in call and "peak_torque" not in call:
+                offenders.append(f"{f.name}:{n}: {line.strip()}")
+    assert not offenders, (
+        "these call rotor_mass_kg with neither a sized group nor a torque, so they get "
+        "the disk-area fallback its own docstring calls 2-3x light: " + " | ".join(offenders))

@@ -38,7 +38,10 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
 
     m_wing = weights.wing_mass_kg(dv, mat) * cal
     m_tail = (weights.tail_mass_kg(lay.tail.S_h_m2 + lay.tail.S_v_m2) * cal) if lay.tail else 0.0
-    m_rotor = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors)
+    # The SIZED motor+prop group -- this feeds Ixx/Iyy/Izz, so a rotor group 3x light mis-sizes the
+    # ENTIRE inertia tensor and with it roll, dutch-roll and spiral behaviour.
+    m_rotor = (propulsion.rotor_group_mass_per_rotor(inp, res, dv.rotor_radius_m)
+               * inp.n_rotors)
     m_fus = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * cal
     m_batt = res.battery_kg
     m_pay = inp.mission.payload_kg

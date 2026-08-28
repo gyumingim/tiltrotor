@@ -108,8 +108,13 @@ def _rotor_energy(dv, inp, res, rho: float) -> dict:
     INDEPENDENTLY removes the collective needed to exploit even that energy."""
     from . import propulsion
     R = dv.rotor_radius_m
-    group_kg = propulsion.rotor_mass_kg(R, inp.n_rotors) / inp.n_rotors
-    m_prop = PROP_MASS_FRACTION * group_kg
+    # The rotating mass is the BLADES, and they are now computed from their own
+    # geometry and material rather than taken as a share of the motor group. Two errors
+    # used to cancel here: PROP_MASS_FRACTION (0.20) multiplied a group mass that was
+    # itself 2-3x light, landing near the right blade mass by coincidence (13.5 g
+    # against a true 12.7 g). Coincidences do not survive their inputs being fixed.
+    from .blade_structure import rotor_blades_mass_kg
+    m_prop = rotor_blades_mass_kg(dv, inp)
     I_rotor = m_prop * R ** 2 / 3.0                       # thin-rod blades about the hub
     omega = inp.rotor_tip_speed_ms / R                    # rad/s
     ke_per_rotor = 0.5 * I_rotor * omega ** 2

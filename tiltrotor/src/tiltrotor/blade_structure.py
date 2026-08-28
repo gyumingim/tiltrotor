@@ -202,7 +202,6 @@ def blade_dynamics(dv, inp, res) -> dict:
     tip deflection, ``gimbal_freq_ratio_computed`` (= flap ``nu``, for comparison
     to ``whirl_flutter_flap`` 's assumed 1.1) and a ``blade_safe`` flag.
     """
-    from .propulsion import rotor_mass_kg
 
     # --- operating point ----------------------------------------------------
     R = float(dv.rotor_radius_m)
@@ -216,7 +215,6 @@ def blade_dynamics(dv, inp, res) -> dict:
     # --- blade geometry & mass ---------------------------------------------
     c = sigma * math.pi * R / Nb           # representative blade chord (solidity)
     t = BLADE_TC_RATIO * c                 # section thickness
-    m_rotor = rotor_mass_kg(R, n_rotors) / n_rotors        # motor+ESC+prop, per rotor
     m_blade = blade_mass_kg(dv, inp)       # from the blade's own geometry + material
     mu = m_blade / R                       # running mass, uniform blade 0->R [kg/m]
 

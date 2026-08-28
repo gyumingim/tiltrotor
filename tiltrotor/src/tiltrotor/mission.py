@@ -312,7 +312,11 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     atmo = aero._atmosphere(m.altitude_m)
     rho = atmo.density()
     extra_CDA = _cruise_extra_CDA(dv, inp)
-    rotor_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors)
+    # SEED ONLY -- the disk-area fallback, used for the first pass before any torque
+    # exists to size a motor with. The loop below replaces it with the sized group
+    # the moment `motor.size_motor` returns one; it survives only on the path where
+    # no blade could be designed, which is reported infeasible anyway.
+    rotor_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors)  # noqa: rotor-seed
     download = propulsion.hover_download_factor(dv, inp)   # rotor wake on wing
 
     # Tail (lazy import avoids the layout<->mission import cycle). Adds mass,
