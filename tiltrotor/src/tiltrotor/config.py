@@ -130,6 +130,12 @@ class DesignInputs:
     #   65 puts 26.8 deg there, mid-band, and is where mission energy minimises with a
     #   genuine interior optimum (it turns back up past 80) rather than at a sweep edge.
     blade_chord_shape: str = "ellipse"    # "ellipse" | "betz" | "linear"
+    # Blade SURFACE FINISH. The section model is anchored on injection-moulded UIUC
+    # propellers; FDM-printed blades are hydraulically rough at the blade's own Reynolds
+    # number (k_s ~ 5 Ra runs 1.4-3.3x the admissible 26 um). This is not cosmetic:
+    # measured here, a 0.2 mm-layer PLA blade straight off the bed cannot hover this
+    # aircraft. "smoothed" means sanded/filled to commercial-equivalent.
+    blade_surface_finish: str = "pla_0.1mm"   # smoothed | petg_0.1mm | pla_0.1mm | pla_0.2mm
     model_cruise_prop: bool = True        # False falls back to the flat ETA_PROP_CRUISE
     # --- Component parasite drag (parasite_drag.py) -------------------------------
     # The booms were charged for MASS and not for DRAG; nacelles, hubs and junction

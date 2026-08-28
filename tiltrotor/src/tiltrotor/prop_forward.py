@@ -114,6 +114,10 @@ class Section:
         return cl, cd
 
 
+# The section model. Functions take `section=None` and resolve to THIS at call time --
+# binding it as a default argument (`section: Section = SECTION`) froze it at import, so
+# reassigning `prop_forward.SECTION` for a sensitivity sweep silently did nothing. That
+# is the classic default-evaluated-once trap and it hid a whole class of study.
 SECTION = Section()
 ROOT_CUTOUT = 0.15
 NU_AIR = 1.46e-5          # kinematic viscosity, m^2/s (sea level, 15 C)
@@ -140,13 +144,14 @@ def _prandtl_F(x: float, phi: float, n_blades: int) -> float:
 
 def bemt_forward(V_ms: float, omega_rad_s: float, radius_m: float, n_blades: int,
                  chord_over_R, pitch_rad, rho: float = 1.225,
-                 section: Section = SECTION, n_stations: int = 40,
+                 section: Section | None = None, n_stations: int = 40,
                  root: float = ROOT_CUTOUT) -> dict:
     """Axial-flow propeller BEMT. Returns thrust, power, eta, J, CT, CP.
 
     ``chord_over_R(x)`` and ``pitch_rad(x)`` are callables of x = r/R; ``pitch_rad``
     is the blade angle from the plane of rotation to the chord line (UIUC ``beta``).
     """
+    section = section or SECTION      # resolved at CALL time, not definition time
     R, Nb = radius_m, n_blades
     if omega_rad_s <= 1e-6 or R <= 0:
         return {"thrust_N": 0.0, "power_W": 0.0, "eta": 0.0, "J": float("inf"),
@@ -217,7 +222,7 @@ def bemt_forward(V_ms: float, omega_rad_s: float, radius_m: float, n_blades: int
 
 def bemt_hover_nl(omega_rad_s: float, radius_m: float, n_blades: int,
                   chord_over_R, pitch_rad, rho: float = 1.225,
-                  section: Section = SECTION, n_stations: int = 40,
+                  section: Section | None = None, n_stations: int = 40,
                   root: float = ROOT_CUTOUT) -> dict:
     """Hover BEMT with a NONLINEAR section — i.e. one that can stall.
 
@@ -239,6 +244,7 @@ def bemt_hover_nl(omega_rad_s: float, radius_m: float, n_blades: int,
     which is bisected on phi. Cn comes from the SAME `Section` the cruise BEMT uses,
     so one blade is described by one physics in both regimes.
     """
+    section = section or SECTION      # resolved at CALL time, not definition time
     R, Nb = radius_m, n_blades
     if omega_rad_s <= 1e-6 or R <= 0:
         return {"CT": 0.0, "CP": 0.0, "FM": 0.0, "thrust_N": 0.0, "power_W": 0.0}
@@ -347,7 +353,8 @@ BLADE_CACHE_MAX = 4096
 
 def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
                            washout_deg: float = 20.0, chord_shape: str = "ellipse",
-                           rho: float = 1.225, taper: float = 0.6):
+                           rho: float = 1.225, taper: float = 0.6,
+                           section: Section | None = None):
     """The blade a fixed-pitch proprotor actually gets, in the order a designer works.
 
     Hover tip speed is NOT an outcome — it is chosen first, from noise and tip Mach
@@ -369,7 +376,7 @@ def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
     key = (round(radius_m, 6), float(f"{thrust_per_rotor_N:.4g}"), round(washout_deg, 3),
            chord_shape, round(taper, 4), inp.rotor_blades,
            round(inp.rotor_solidity, 5), round(inp.rotor_tip_speed_ms, 4),
-           round(rho, 5))
+           round(rho, 5), (section.cd0 if section else None))
     hit = _BLADE_CACHE.get(key)
     if hit is not None:
         return hit
@@ -392,7 +399,8 @@ def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
     # FIRST (unstalled) crossing, then refine inside that bracket.
     def thrust_at(tip_deg: float, n_st: int = SCAN_STATIONS) -> float:
         return bemt_hover_nl(omega, radius_m, inp.rotor_blades, chord,
-                             shaped_pitch(tip_deg), rho, n_stations=n_st)["thrust_N"]
+                             shaped_pitch(tip_deg), rho, section=section,
+                             n_stations=n_st)["thrust_N"]
 
     # The scan only has to BRACKET the crossing, so it runs coarse in both pitch and
     # blade stations; the refine below runs at full resolution inside that bracket.
@@ -408,7 +416,7 @@ def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
     peak = max(prev_t, thrust_per_rotor_N) if lo is None else None
     if lo is None:                                     # never reaches it: stall-limited
         out = bemt_hover_nl(omega, radius_m, inp.rotor_blades, chord,
-                            shaped_pitch(scan[-1]), rho)
+                            shaped_pitch(scan[-1]), rho, section=section)
         res = (chord, shaped_pitch(scan[-1]), {
             "tip_pitch_deg": scan[-1], "root_pitch_deg": scan[-1] + washout_deg,
             "hover_FM": out["FM"], "hover_power_W": out["power_W"],
@@ -422,7 +430,7 @@ def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
     for _ in range(40):
         mid = 0.5 * (lo + hi)
         out = bemt_hover_nl(omega, radius_m, inp.rotor_blades, chord,
-                            shaped_pitch(mid), rho)
+                            shaped_pitch(mid), rho, section=section)
         if abs(out["thrust_N"] - thrust_per_rotor_N) <= TRIM_TOL * thrust_per_rotor_N:
             lo = hi = mid
             break
@@ -498,7 +506,8 @@ def fixed_pitch_hover(inp, radius_m: float, thrust_per_rotor_N: float,
 
 def fixed_pitch_cruise(inp, radius_m: float, thrust_per_rotor_N: float, V_ms: float,
                        chord_over_R, pitch_rad, rho: float = 1.225,
-                       max_rpm_fraction: float = 1.30, n_stations: int = 40) -> dict:
+                       max_rpm_fraction: float = 1.30, n_stations: int = 40,
+                       section: Section | None = None) -> dict:
     """Cruise point of a FIXED-pitch blade: rotor SPEED is the only control, so the
     rpm is not chosen for efficiency — it is whatever meets the thrust. Returns
     feasible=False when no rotor speed within the limit makes the required thrust,
@@ -506,7 +515,8 @@ def fixed_pitch_cruise(inp, radius_m: float, thrust_per_rotor_N: float, V_ms: fl
     omega_h = inp.rotor_tip_speed_ms / radius_m
     lo, hi = 0.05 * omega_h, max_rpm_fraction * omega_h
     t_hi = bemt_forward(V_ms, hi, radius_m, inp.rotor_blades, chord_over_R,
-                        pitch_rad, rho, n_stations=n_stations)["thrust_N"]
+                        pitch_rad, rho, section=section,
+                        n_stations=n_stations)["thrust_N"]
     if t_hi < thrust_per_rotor_N:
         return {"feasible": False, "eta": 0.0, "rpm_fraction": max_rpm_fraction,
                 "thrust_N": t_hi,
@@ -517,7 +527,7 @@ def fixed_pitch_cruise(inp, radius_m: float, thrust_per_rotor_N: float, V_ms: fl
     for _ in range(50):
         mid = 0.5 * (lo + hi)
         out = bemt_forward(V_ms, mid, radius_m, inp.rotor_blades, chord_over_R,
-                           pitch_rad, rho, n_stations=n_stations)
+                           pitch_rad, rho, section=section, n_stations=n_stations)
         if abs(out["thrust_N"] - thrust_per_rotor_N) <= TRIM_TOL * thrust_per_rotor_N:
             lo = hi = mid
             break
@@ -629,3 +639,59 @@ def cruise_rpm_schedule(dv, inp, thrust_required_N: float, V_ms: float,
             "flat_width": flat_width,
             "in_literature_band": 0.40 - 1e-9 <= best["rpm_fraction"] <= 0.70 + 1e-9,
             "reason": ""}
+
+
+# --- Blade surface finish -----------------------------------------------------------
+# The section model above is anchored on the UIUC propellers, which are INJECTION
+# MOULDED and aerodynamically smooth. This aircraft's blades are FDM-printed, and at the
+# blade's own Reynolds number that is not the same surface.
+#
+# Schlichting's admissible roughness for a plate of length c at Reynolds number Re is
+# k_adm ~ 100 c / Re; below it the surface is hydraulically smooth and roughness costs
+# nothing. At the 75%-radius station (c ~ 26 mm, Re ~ 1e5) that is only ~26 um of
+# equivalent sand-grain roughness k_s, and printed surfaces are rougher than they look:
+# k_s runs several times the quoted Ra. Measured Ra for printed UAV propellers
+# (Polymers 2025, 17(8), 1015): PLA at 0.2 mm layers 16-18 um, PLA at 0.1 mm 8.8-9.5 um,
+# PETG at 0.1 mm 5.8-8.7 um. With k_s ~ 5 Ra that is 85, 46 and 37 um — 3.3x, 1.8x and
+# 1.4x the admissible value. Printed blades are rough even at best quality.
+#
+# The consequence is not cosmetic. Fully-rough skin friction
+#     cf = (1.89 + 1.62 log10(c/k_s))^-2.5
+# runs 25-60% above smooth-turbulent here, and pushing the section cd0 up by that much
+# makes an as-printed 0.2 mm PLA blade unable to hover this aircraft at all.
+KS_OVER_RA = 5.0          # equivalent sand-grain roughness vs quoted arithmetic Ra
+SURFACE_FINISH_RA_M = {   # measured Ra, Polymers 2025 17(8) 1015
+    "smoothed": 1.0e-6,       # sanded / filled / commercial-equivalent
+    "petg_0.1mm": 7.3e-6,
+    "pla_0.1mm": 9.1e-6,
+    "pla_0.2mm": 17.0e-6,     # standard-quality FDM, straight off the bed
+}
+
+
+def roughness_cd0_factor(finish: str, chord_m: float, reynolds: float,
+                         friction_share: float = 0.6) -> dict:
+    """How much a printed surface raises section profile drag at this Reynolds number.
+
+    `friction_share` is the fraction of section cd0 that is skin friction (the rest is
+    pressure/form drag, which roughness barely moves). Only that share is scaled.
+    """
+    ra = SURFACE_FINISH_RA_M.get(finish, SURFACE_FINISH_RA_M["pla_0.1mm"])
+    ks = KS_OVER_RA * ra
+    k_adm = 100.0 * chord_m / max(reynolds, 1.0)
+    cf_smooth = 0.074 / max(reynolds, 1.0) ** 0.2
+    cf_rough = (1.89 + 1.62 * math.log10(max(chord_m / ks, 1.001))) ** -2.5
+    ratio = max(1.0, cf_rough / cf_smooth)
+    return {"finish": finish, "Ra_m": ra, "ks_m": ks,
+            "admissible_ks_m": k_adm, "hydraulically_smooth": ks <= k_adm,
+            "cf_rough": cf_rough, "cf_smooth": cf_smooth, "cf_ratio": ratio,
+            "cd0_factor": 1.0 + friction_share * (ratio - 1.0)}
+
+
+def section_for_finish(finish: str, chord_m: float = 0.026, reynolds: float = 1.0e5,
+                       base: Section | None = None) -> Section:
+    """The section model corrected for a given printed surface finish."""
+    b = base or SECTION
+    f = roughness_cd0_factor(finish, chord_m, reynolds)
+    return Section(cl_alpha=b.cl_alpha, alpha0_deg=b.alpha0_deg, cl_max=b.cl_max,
+                   cd0=b.cd0 * f["cd0_factor"], cd_k=b.cd_k, re_ref=b.re_ref,
+                   re_exp=b.re_exp, re_floor=b.re_floor, re_cap=b.re_cap)

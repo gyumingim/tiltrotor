@@ -192,13 +192,22 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
     key = (round(R, 6), n_powered, float(f"{t_hover:.4g}"), float(f"{t_cruise:.4g}"),
            round(inp.mission.cruise_speed_ms, 4), round(inp.blade_washout_deg, 3),
            inp.blade_chord_shape, inp.rotor_blades, round(inp.rotor_solidity, 5),
-           round(inp.rotor_tip_speed_ms, 4), round(rho, 5), bool(inp.variable_pitch))
+           round(inp.rotor_tip_speed_ms, 4), round(rho, 5), bool(inp.variable_pitch),
+           getattr(inp, "blade_surface_finish", "pla_0.1mm"))
     hit = _PROP_CACHE.get(key)
     if hit is not None:
         return hit
     try:
+        # Section corrected for the blade's actual printed surface finish.
+        _sec = pf.section_for_finish(getattr(inp, "blade_surface_finish", "pla_0.1mm"),
+                                     chord_m=0.75 * 2.0 * R * inp.rotor_solidity
+                                     * math.pi / max(1, inp.rotor_blades),
+                                     reynolds=1.0e5)
         chord, pitch, info = pf.design_blade_for_hover(
-            inp, R, t_hover, inp.blade_washout_deg, inp.blade_chord_shape, rho)
+            inp, R, t_hover, inp.blade_washout_deg, inp.blade_chord_shape, rho,
+            section=_sec)
+        info["surface_finish"] = getattr(inp, "blade_surface_finish", "pla_0.1mm")
+        info["section_cd0"] = _sec.cd0
         if not info["pitch_solved"]:
             return _prop_cache_put(key, None, {
                 "physically_infeasible": True,
@@ -240,7 +249,8 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         except Exception:
             info["peak_torque_Nm"] = None
         cr = pf.fixed_pitch_cruise(inp, R, t_cruise, inp.mission.cruise_speed_ms,
-                                   chord, pitch, rho, n_stations=CRUISE_BEMT_STATIONS)
+                                   chord, pitch, rho, n_stations=CRUISE_BEMT_STATIONS,
+                                   section=_sec)
         info["blade_FM"] = info["hover_FM"]
         if not cr["feasible"]:
             return _prop_cache_put(key, None, {
