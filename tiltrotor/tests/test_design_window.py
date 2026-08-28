@@ -1389,3 +1389,68 @@ def test_tip_speed_is_the_other_lever_the_optimiser_could_not_reach():
     assert DesignInputs().rotor_tip_speed_candidates is None, (
         "the sweep is meant to be opt-in: turning it on multiplies the runtime by the "
         "number of candidates, so it should be a decision and not a surprise")
+
+
+def test_the_solidity_and_tip_speed_outer_loops_actually_sweep():
+    """Covers a path that otherwise only runs inside a 20-minute optimisation.
+
+    Blade solidity and tip speed set the hover-stall margin, which is the entire
+    reliability ceiling, and neither is a `DesignVar` -- so they were given the same
+    outer loop the airfoil sweep uses. That loop is exercised only by real optimiser
+    runs, which no test can afford, so the expensive part is stubbed and the PLUMBING is
+    checked: the combinations, the winner's provenance, and backward compatibility.
+
+    The stub matters as much as the assertions. Substituting `differential_evolution`
+    lets the loop run in milliseconds while still calling the real objective, so a
+    mistake in how the per-combination `DesignInputs` is rebuilt would still show up.
+    """
+    import numpy as np
+
+    import tiltrotor.optimize as opt
+    from tiltrotor.config import Bounds, DesignInputs, TiltConfig
+
+    class _Out:
+        def __init__(self, x, fun):
+            self.x, self.fun = x, fun
+
+    calls = []
+    real_de = opt.differential_evolution
+
+    def _fake_de(objective, bounds, **kw):
+        x = np.array([lo for lo, _ in bounds], dtype=float)
+        x[1], x[2], x[3], x[4], x[5] = 10.43, 0.47, 0.9, -1.0, 0.1507
+        val = objective(x)
+        calls.append(val)
+        return _Out(x, val)
+
+    base = dict(tilt=TiltConfig.FRONT2, bounds=Bounds(span_m=(2.0, 2.0)),
+                airfoils=["clarky", "naca4412"])
+    try:
+        opt.differential_evolution = _fake_de
+
+        swept = opt.optimize(DesignInputs(**base,
+                                          rotor_solidity_candidates=(0.10, 0.12),
+                                          rotor_tip_speed_candidates=(110.0, 120.0)),
+                             budget="fast", seed=0)
+        assert len(calls) == 8, (
+            f"the outer loop ran {len(calls)} combinations, not 2 airfoils x 2 "
+            "solidities x 2 tip speeds")
+        assert len(swept.history) == 8
+        assert len(swept.history[0]) == 4, (
+            f"a swept history entry is {swept.history[0]!r}; it must carry the airfoil, "
+            "the solidity and the tip speed, or the winner cannot be reproduced")
+        assert swept.rotor_solidity in (0.10, 0.12)
+        assert swept.rotor_tip_speed_ms in (110.0, 120.0)
+
+        calls.clear()
+        plain = opt.optimize(DesignInputs(**base), budget="fast", seed=0)
+        assert len(calls) == 2, (
+            "with no candidates the loop must run once per airfoil; anything else "
+            "changes the runtime of every existing caller")
+        assert len(plain.history[0]) == 2, (
+            "the un-swept history shape changed; it is (airfoil, score) and callers "
+            "outside this repo may unpack it")
+        assert plain.rotor_solidity == DesignInputs().rotor_solidity
+        assert plain.rotor_tip_speed_ms == DesignInputs().rotor_tip_speed_ms
+    finally:
+        opt.differential_evolution = real_de
