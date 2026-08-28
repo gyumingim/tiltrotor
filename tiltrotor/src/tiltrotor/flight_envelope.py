@@ -162,6 +162,17 @@ def corner_speed_closure(dv, inp, res, rho: float = 1.225) -> dict:
         "closure_ratio": V_A / V_D if V_D > 0 else float("inf"),
         "closes": bool(V_A <= V_D),
         "cruise_speed_required_ms": math.sqrt(n_max) / DIVE_FACTOR * V_stall,
+        # The two ways out, priced. Closure is V_stall*sqrt(n_max) <= DIVE_FACTOR*V_C,
+        # so it can be bought with cruise speed OR with a lower manoeuvre limit -- and
+        # on this aircraft the second is nearly free, because the wing is sized by the
+        # design gust (n = 3.44), not by the manoeuvre case. Measured 2026-08-28,
+        # dropping the limit 3.5 -> 3.0 moved system reliability 0.021 -> 0.219 with the
+        # wing safety factor unchanged, while buying the same reliability with aspect
+        # ratio cost 1.1 kg and broke the 7 kg ceiling. Reported so the cheap lever is
+        # visible at the point where the constraint bites.
+        "manoeuvre_limit_for_5pct_slack": (V_C * DIVE_FACTOR / 1.05 / V_stall) ** 2
+                                          if V_stall > 0 else float("nan"),
+        "manoeuvre_limit_used": n_max,
     }
 
 

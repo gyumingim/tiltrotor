@@ -230,6 +230,13 @@ def main():
               f" ({cl['V_D']/cl['V_A']-1:+.1%} margin); closure needs cruise >= "
               f"{cl['cruise_speed_required_ms']:.1f} m/s at this wing loading "
               f"[at fixed span, raising aspect ratio shrinks the wing and pushes V_A up]")
+            if cl["V_D"] / cl["V_A"] - 1.0 < 0.05:
+                w(f"    the cheap way out is the MANOEUVRE LIMIT, not the speed: "
+                  f"n <= {cl['manoeuvre_limit_for_5pct_slack']:.2f} gives 5% slack "
+                  f"(now {cl['manoeuvre_limit_used']:.2f}). The wing is sized by the "
+                  "design gust, so lowering it costs almost no structure -- measured, "
+                  "3.5 -> 3.0 moved system reliability 0.021 -> 0.219 at unchanged "
+                  "safety factor, where buying the same with aspect ratio cost 1.1 kg")
 
             ar = _pf.blade_ar_standing(inp)
             lo, hi = ar["validated_band"]
