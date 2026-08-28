@@ -116,8 +116,18 @@ def main():
         w("FLIGHT-WORTHINESS (all folded into the optimizer):")
         w(f"  feasible={r.feasible}  hover_ok={fc['hover_ok']}  controllable={fc['controllable']}")
         w(f"  battery: {bp['pack_voltage_V']:.0f}V {bp['capacity_Ah']:.1f}Ah, need >={bp['req_C_peak']:.0f}C  ok={bp['ok']}")
-        w(f"  transition: v_stall {tc['v_stall_ms']:.1f}m/s, thrust margin {tc['min_thrust_margin']:.1f}, "
-          f"corridor={tc['corridor_exists']}")
+        # Say WHERE the available thrust came from. Until 2026-08-28 this margin was
+        # T_max/T_req with T_max defined as TW_CONTROL_TARGET*W, and the corridor's worst
+        # point is hover, so it printed exactly 2.0 for every aircraft ever designed. It
+        # is now the thrust the actual blade makes at its rotor-speed limit — which still
+        # lands near 2 (a fixed-pitch blade's thrust goes as Omega^2, so 140% rotor speed
+        # gives ~1.96x hover) but for a reason, and it can now fail. Printing the same
+        # bare "2.0" would leave a reader unable to tell the two apart.
+        _src = (f"blade at {tc['blade_rotor_speed_fraction']*100:.0f}% rotor speed, "
+                f"M_tip {tc['blade_helical_tip_mach']:.2f}"
+                if tc.get("thrust_from_blade") else "ASSUMED T/W (blade model unavailable)")
+        w(f"  transition: v_stall {tc['v_stall_ms']:.1f}m/s, thrust margin "
+          f"{tc['min_thrust_margin']:.2f} [{_src}], corridor={tc['corridor_exists']}")
         sim = flight.simulate_transition(dv, inp, r)
         w(f"  transition sim (nonlinear): {sim['transition_time_s']:.1f}s to wing-borne, "
           f"tilt {sim['tilt_deg'][0]:.0f}->{sim['tilt_deg'][-1]:.0f}deg, peak {sim['peak_power_W']:.0f}W, "
