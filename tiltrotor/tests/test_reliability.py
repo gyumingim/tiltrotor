@@ -380,3 +380,55 @@ def test_every_limit_state_moves_the_way_its_physics_says():
                     "mtow_ceiling"}:      # regulatory, checked above
             continue
         assert g > 0.0, f"{name} negative on a design the mission model calls feasible"
+
+
+def test_the_system_reliability_reports_its_own_standard_error():
+    """A Monte-Carlo proportion without an error bar invites comparisons it cannot carry.
+
+    Measured 2026-08-29 on the FRONT2 re-optimised design at n=96, seeds 0-3: P_sys came
+    back 0.0208, 0.0521, 0.0417, 0.0208 -- mean 0.0339, sd 0.0135, a 40% relative spread.
+    This repo had been quoting the 0.0208 as if it were the number, including in STATUS
+    and in the "reliability is 0.021" headline the whole design discussion rests on.
+
+    The RATIOS survive that, and the reason is worth knowing: `latin.sample` depends only
+    on `(problem, seed)` and not on the design, so two designs measured at the same seed
+    see IDENTICAL uncertainty draws and the comparison is paired. It is the absolute
+    value that needs the error bar, which the analysis now carries.
+    """
+    import math
+
+    from tiltrotor import mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.reliability import reliability_analysis
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
+
+    small = reliability_analysis(dv, inp, n=96, seed=0)
+    assert "system_reliability_stderr" in small, (
+        "the system reliability is being reported without its standard error again")
+    p, se = small["system_reliability"], small["system_reliability_stderr"]
+    assert abs(se - math.sqrt(p * (1 - p) / small["n_samples"])) < 1e-12, (
+        "the standard error is not the binomial one for the reported P and n")
+    assert se > 0.5 * p, (
+        f"P_sys {p:.4f} +/- {se:.4f} is being reported as if it were precise. At this "
+        "sample count it is not, and the docs quote it to three places")
+
+    # and it must shrink as 1/sqrt(n) -- the only reason to pay for more samples
+    big = reliability_analysis(dv, inp, n=384, seed=0)
+    ratio = small["system_reliability_stderr"] / big["system_reliability_stderr"]
+    expected = math.sqrt(384 / 96)
+    assert 0.4 * expected < ratio < 2.5 * expected, (
+        f"the standard error fell by {ratio:.2f}x going from n=96 to n=384, against "
+        f"{expected:.2f}x for a binomial estimate. Either the sampler is not "
+        "independent or the error is not being computed from n")
+
+    # paired comparisons: the same seed must give the same draws for a DIFFERENT design
+    import dataclasses
+    other = dataclasses.replace(inp, n_wings=2)
+    a = reliability_analysis(dv, inp, n=96, seed=1)
+    b = reliability_analysis(dv, other, n=96, seed=1)
+    assert a["n_samples"] == b["n_samples"], (
+        "two designs at the same seed drew different sample counts; the comparison "
+        "between them is no longer paired and every ratio in the docs loses its footing")

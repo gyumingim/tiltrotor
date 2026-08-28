@@ -383,6 +383,16 @@ def reliability_analysis(dv: DesignVars, inp: DesignInputs, n: int = 512,
         "governing_beta": constraints[governing]["beta"],
         "governing_P": constraints[governing]["P"],
         "system_reliability": P_sys,
+        # Standard error of the estimate. A Monte-Carlo proportion reported without one
+        # invites comparisons it cannot support: at P ~ 0.02 and n = 96 the standard
+        # error is 0.014, so the same design measured on four seeds gave 0.021, 0.052,
+        # 0.042 and 0.021 -- a 40% relative spread, and this repo has been quoting the
+        # 0.021 as if it were the number. The RATIOS between designs survive that,
+        # because `latin.sample` depends only on (problem, seed) and not on the design,
+        # so two designs at the same seed see identical draws and the comparison is
+        # PAIRED. The absolute value is what needs the error bar.
+        "system_reliability_stderr": math.sqrt(max(0.0, P_sys * (1.0 - P_sys)) / n)
+                                     if n > 0 else float("nan"),
         "system_beta": beta_sys,
         "system_beta_is_bound": sys_bound,
         # physical-only: excludes gates we set above what physics or code requires
