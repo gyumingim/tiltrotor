@@ -238,7 +238,7 @@ def whirl_flutter(dv, inp, res, v_max: float = 160.0, v_step: float = 1.0,
     """
     from . import aeroelasticity as ae
     from . import bemt
-    from .propulsion import rotor_mass_kg
+    from .propulsion import rotor_group_mass_per_rotor, rotor_mass_kg
 
     wp = ae._wing_props(dv, inp, res)         # EI, GJ, c, L (semi-span), rho, ...
     EI, GJ, L, rho = wp["EI"], wp["GJ"], wp["L"], wp["rho"]
@@ -253,7 +253,10 @@ def whirl_flutter(dv, inp, res, v_max: float = 160.0, v_step: float = 1.0,
     a = _pylon_overhang_m(dv)                 # pivot->disk lever arm
 
     # --- masses & inertias -------------------------------------------------------
-    m_rotor = rotor_mass_kg(R, inp.n_rotors) / inp.n_rotors    # motor+ESC+prop, per rotor
+    # The SIZED group, not the disk-area fallback that rotor_mass_kg's own
+    # docstring calls "2-3x light" -- this module was taking that path, so the
+    # nacelle on the wingtip was a third of the real one (67.5 g vs 199.5 g).
+    m_rotor = rotor_group_mass_per_rotor(inp, res, R)    # motor+ESC+prop, per rotor
     m_nac = m_rotor + NACELLE_STRUCT_FRACTION * m_rotor        # + nacelle/tilt structure
     # Nacelle pitch/yaw inertia about the wingtip pivot: point mass at overhang a
     # plus the proprotor's own transverse inertia (~1/4 m R^2, disk about a diameter).

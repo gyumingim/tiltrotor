@@ -129,7 +129,7 @@ def _flap_pylon_params(dv, inp, res, gimbal_freq_ratio):
     """
     from . import aeroelasticity as ae
     from . import bemt
-    from .propulsion import rotor_mass_kg
+    from .propulsion import rotor_group_mass_per_rotor, rotor_mass_kg
 
     wp = ae._wing_props(dv, inp, res)
     EI, GJ, L, rho = wp["EI"], wp["GJ"], wp["L"], wp["rho"]
@@ -143,7 +143,10 @@ def _flap_pylon_params(dv, inp, res, gimbal_freq_ratio):
     a = _pylon_overhang_m(dv)
 
     # masses & inertias (identical to the rigid model) -----------------------
-    m_rotor = rotor_mass_kg(R, inp.n_rotors) / inp.n_rotors
+    # The SIZED group, not the disk-area fallback that rotor_mass_kg's own
+    # docstring calls "2-3x light" -- this module was taking that path, so the
+    # nacelle on the wingtip was a third of the real one (67.5 g vs 199.5 g).
+    m_rotor = rotor_group_mass_per_rotor(inp, res, R)
     m_nac = m_rotor + NACELLE_STRUCT_FRACTION * m_rotor
     I_transverse = 0.25 * m_rotor * R ** 2
     I_theta = I_psi = m_nac * a ** 2 + I_transverse

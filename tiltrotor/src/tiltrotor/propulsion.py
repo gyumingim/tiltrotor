@@ -224,6 +224,26 @@ MOTOR_MASS_FRACTION = 0.55       # mirrors thermal.MOTOR_MASS_FRAC (motor share 
 MIN_GROUP_MASS_KG = 0.03         # a rotor group is never lighter than this in practice
 
 
+def rotor_group_mass_per_rotor(inp, res, rotor_radius_m: float) -> float:
+    """The SIZED motor+ESC+prop mass of one rotor group, for callers that hold a Result.
+
+    `rotor_mass_kg` has three paths and its own docstring says the no-argument one --
+    the 0.12*(R/0.20)^2 disk-area law -- is "2-3x light" and kept only so nothing
+    crashes. `whirl_flutter` and `whirl_flutter_flap` were taking exactly that path,
+    so the nacelle they hung on the wingtip was a third of the real one. Measured on
+    the R=0.15 design: 67.5 g against the sized 199.5 g, a factor of 2.96, and it moved
+    the flap-whirl speed from 41.0 to 50.0 m/s (a heavier pylon is MORE stable, because
+    the rotor's polar inertia -- and so the gyroscopic coupling that drives whirl --
+    comes from the blades and does not grow with it).
+
+    Anything holding a mission Result can read the sized value, so this is the entry
+    point for those callers and the fallback stays for the ones that cannot.
+    """
+    grp = ((getattr(res, "prop_info", None) or {}).get("motor") or {}).get("group_mass_kg")
+    n = int(getattr(inp, "n_rotors", 4))
+    return rotor_mass_kg(rotor_radius_m, n, group_mass_kg=grp) / n
+
+
 def rotor_mass_kg(rotor_radius_m: float, n_rotors: int,
                   peak_torque_Nm: float | None = None,
                   group_mass_kg: float | None = None) -> float:
