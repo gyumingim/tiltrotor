@@ -213,6 +213,54 @@ def main():
               f"{pi_.get('tip_pitch_deg', 0):.1f}deg / FM {pi_.get('hover_FM', 0):.2f}, "
               f"cruise eta {r.cruise_prop_eta:.2f} at {pi_.get('rpm_fraction', 0)*100:.0f}% rpm "
               f"[fixed-pitch: too small stalls in hover, too large windmills in cruise]")
+        # --- WHERE THIS MODEL IS STANDING ------------------------------------------
+        # Every line below is a place the tool can be outside its own evidence, or two
+        # of its models can be describing different parts. None of it reached the
+        # report before 2026-08-28: it lived in STATUS.md, where the person reading
+        # SUMMARY.txt would never see it.
+        try:
+            from tiltrotor.flight_envelope import corner_speed_closure
+            from tiltrotor import blade_structure as _bs, flightdynamics as _fd
+            from tiltrotor import prop_forward as _pf
+            w("  --- model standing (where this is inside its evidence, and where not) ---")
+
+            cl = corner_speed_closure(dv, inp, r)
+            w(f"  V-n envelope: manoeuvre corner V_A {cl['V_A']:.1f} vs dive V_D "
+              f"{cl['V_D']:.1f} m/s -> {'CLOSES' if cl['closes'] else 'DOES NOT CLOSE'}"
+              f" ({cl['V_D']/cl['V_A']-1:+.1%} margin); closure needs cruise >= "
+              f"{cl['cruise_speed_required_ms']:.1f} m/s at this wing loading "
+              f"[at fixed span, raising aspect ratio shrinks the wing and pushes V_A up]")
+
+            ar = _pf.blade_ar_standing(inp)
+            lo, hi = ar["validated_band"]
+            w(f"  blade aspect ratio {ar['blade_aspect_ratio']:.2f} vs the {lo:.2f}-{hi:.2f} "
+              f"band this model was validated on -> {ar['standing'].upper()}"
+              + (f". {ar['note']}" if ar["note"] else ""))
+
+            mc = _bs.blade_material_consistent(inp)
+            w(f"  blade material: {mc['blade_material']} (allowable {mc['allowable_MPa']:.0f} "
+              f"MPa), surface {mc['surface_finish']} -> "
+              f"{'consistent' if mc['ok'] else 'INCONSISTENT'}"
+              + (f". {mc['reason']}" if not mc["ok"] else ""))
+
+            fb = _pf.fixed_pitch_fallback(dv, inp, r)
+            if fb["applicable"]:
+                w(f"  variable pitch fallback: a jammed collective leaves a fixed-pitch "
+                  f"rotor -> {'still flies' if fb['ok'] else 'DOES NOT FLY'}"
+                  + (f". {fb['reason']}" if not fb["ok"] else
+                     f" at {fb['fixed_pitch_mtow_kg']:.2f} kg"))
+
+            I = _fd.inertia_tensor(dv, inp, r, lay)
+            bound = [k for k, v in I["floor_binding"].items() if v]
+            if bound:
+                w("  inertia: " + ", ".join(
+                    f"{k} {I[k]:.4f} is its FLOOR (model gives {I[k+'_computed']:.4f})"
+                    for k in bound)
+                  + " -- roll/dutch-roll/spiral read these, so those modes are "
+                    "floor-driven, not mass-driven")
+        except Exception as e:
+            w(f"  model standing: skipped ({type(e).__name__}: {e})")
+
         try:                                   # tonal-noise reduction by blade phasing
             from tiltrotor.rotor_phasing import phasing_report
             ph = phasing_report(dv, inp, r)
