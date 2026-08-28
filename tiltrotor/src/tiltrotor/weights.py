@@ -28,6 +28,17 @@ FUSELAGE_MASS_FRACTION = 0.12  # LEGACY statistical fuselage fraction (Raymer/Ro
 AVIONICS_MASS_KG = 0.30      # FC, GPS, radio, wiring
 BATTERY_SPECIFIC_ENERGY_WH_KG = 180.0  # LiPo pack, usable (~150-200 typical)
 BATTERY_USABLE_FRACTION = 0.85          # don't drain below ~15%
+# Pack density, single source. `layout` divides mass by it to size the bay; `thermal`
+# uses it to get the pack's exposed area (6*(m/rho)^(2/3)), where a LOWER density means
+# a bigger, better-cooled pack -- so the two must not disagree.
+#
+# They did: layout carried 1900 and thermal 1800, and the comments disagreed about more
+# than density. thermal's was derived from "~250 Wh/kg & ~450 Wh/L", but this tool sizes
+# every pack at BATTERY_SPECIFIC_ENERGY_WH_KG = 180. Keeping the value consistent with
+# the specific energy the tool actually uses: 180 Wh/kg over ~350 Wh/L gives ~1.9 kg/L.
+# (Measured 2026-08-28: the battery is not the governing thermal component on this
+# design, so the 3.5% area difference moved no verdict -- it was wrong, not yet harmful.)
+BATTERY_PACK_DENSITY_KG_M3 = 1900.0
 
 # --- physical printed-pod / boom build-up (supersedes the MTOW fraction) --------
 FUS_VOLUME_FULLNESS = 0.75   # streamlined Haack pod holds ~0.75 of its bounding ellipsoid

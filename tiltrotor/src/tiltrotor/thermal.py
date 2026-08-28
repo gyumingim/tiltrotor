@@ -63,7 +63,10 @@ ESC_LIMIT_C = 100.0         # FET junction-derated case limit
 # --- Battery assumptions --------------------------------------------------------------
 R_CELL_OHM = 0.005          # ASSUMPTION: per-cell internal resistance, a few mOhm LiPo
 CELL_CAPACITY_AH = 3.0      # nominal single-cell capacity, to infer parallel count from pack Ah
-BATTERY_DENSITY = 1800.0    # LiPo pack ~250 Wh/kg & ~450 Wh/L => ~1.8 kg/L      [kg/m^3]
+from .weights import BATTERY_PACK_DENSITY_KG_M3
+BATTERY_DENSITY = BATTERY_PACK_DENSITY_KG_M3   # single source in weights.py; was 1800
+#                           here and 1900 in layout, and this one was derived from a
+#                           250 Wh/kg pack the tool never sizes.
 CP_BATTERY = 1000.0         # LiPo cell specific heat                            [J/kg.K]
 BATTERY_LIMIT_C = 60.0      # safe upper cell temperature (LiPo)
 

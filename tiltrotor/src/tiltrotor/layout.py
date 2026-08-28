@@ -17,12 +17,13 @@ from dataclasses import dataclass
 
 from .config import X_AC_MAC_FRAC, DesignInputs, DesignVars
 from .mission import Result
-from .weights import BATTERY_SPECIFIC_ENERGY_WH_KG, BATTERY_USABLE_FRACTION
+from .weights import (BATTERY_PACK_DENSITY_KG_M3, BATTERY_SPECIFIC_ENERGY_WH_KG,
+                      BATTERY_USABLE_FRACTION)
 
 MM = 1000.0
 # Packaging assumptions (conceptual; first thing to tune against real hardware).
 PAYLOAD_DENSITY = 700.0        # kg/m^3, mixed payload/electronics packing
-BATTERY_DENSITY = 1900.0       # kg/m^3, LiPo pack (~180 Wh/kg, ~350 Wh/L)
+BATTERY_DENSITY = BATTERY_PACK_DENSITY_KG_M3   # single source in weights.py
 AVIONICS_VOLUME_M3 = 5.0e-4    # 0.5 L for FC/GPS/radio/wiring
 PACKING_MARGIN = 1.4           # empty space inside the fuselage
 CLEARANCE_MM = 25.0            # prop-tip to structure clearance

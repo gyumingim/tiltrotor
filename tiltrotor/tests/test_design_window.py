@@ -913,3 +913,75 @@ def test_blade_material_verdicts_are_thickness_thresholds_not_yes_no():
 
     assert thr["composite"] < thr["catalogue_prop"] < thr["printed_pla"], (
         f"the material ordering by required section has changed: {thr}")
+
+
+def test_a_constant_defined_in_two_modules_must_agree_in_both():
+    """One quantity, two definitions, and the copy does not follow. Again.
+
+    This is the defect that produced most of this session's corrections -- the rotor
+    group mass in six places, the blade material's E hardcoded away from its allowable,
+    a reliability threshold calibrated against a constraint set that had since grown.
+    Constants defined at module level in two files are the same trap with a shorter fuse,
+    so this checks them all at once.
+
+    Found by it on 2026-08-28: `BATTERY_DENSITY` was 1900 in `layout` and 1800 in
+    `thermal`. `layout` divides mass by it to size the bay; `thermal` uses it for the
+    pack's exposed area, where a LOWER density means a bigger, better-cooled pack -- so
+    the two disagreed in the non-conservative direction. Worse, thermal's comment derived
+    it from "~250 Wh/kg", while the tool sizes every pack at
+    `BATTERY_SPECIFIC_ENERGY_WH_KG = 180`. Now single-sourced in `weights`.
+
+    Seven more names are duplicated at equal values today (BOOM_CARBON_OD_MM,
+    BOOM_WALL_MM, DIVE_FACTOR, MOTOR_MASS_FRACTION, NU_AIR, OSWALD_E, ROOT_CUTOUT,
+    SOUTHWELL_K_LAG). Those are fine until someone edits one of them.
+    """
+    import ast
+    from pathlib import Path
+
+    # Deliberately different values under a shared name, with the reason.
+    ALLOWED_TO_DIFFER = {
+        "POISSON": "0.30 carbon-skin/foam blade vs 0.35 PLA wing — different materials",
+        "SEED": "independent RNG streams; equal seeds would correlate them",
+    }
+
+    src_dir = Path(__file__).resolve().parent.parent / "src" / "tiltrotor"
+    seen: dict[str, dict[str, float]] = {}
+    for path in sorted(src_dir.glob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        for node in tree.body:                       # module level only
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            tgt = node.targets[0]
+            if not isinstance(tgt, ast.Name) or not tgt.id.isupper():
+                continue
+            try:
+                val = ast.literal_eval(node.value)
+            except Exception:
+                continue
+            if not isinstance(val, (int, float)) or isinstance(val, bool):
+                continue
+            seen.setdefault(tgt.id, {})[path.name] = float(val)
+
+    duplicated = {n: d for n, d in seen.items() if len(d) > 1}
+    assert len(duplicated) >= 5, (
+        "the module-level constant scan found almost no duplicates; the AST walk has "
+        "probably stopped matching and this guard is no longer guarding anything")
+
+    disagree = {n: d for n, d in duplicated.items()
+                if n not in ALLOWED_TO_DIFFER and len(set(d.values())) > 1}
+    assert not disagree, (
+        "the same constant name holds different values in different modules:\n  "
+        + "\n  ".join(f"{n}: {d}" for n, d in sorted(disagree.items()))
+        + "\nPick the module that owns the quantity, define it there once, and import "
+          "it everywhere else. If the two really are different quantities, give them "
+          "different names or add them to ALLOWED_TO_DIFFER with the reason.")
+
+    for name in ALLOWED_TO_DIFFER:
+        if name in duplicated:
+            assert len(set(duplicated[name].values())) > 1, (
+                f"{name} is on the allowed-to-differ list but its values now agree "
+                f"({duplicated[name]}); if they are the same quantity after all, "
+                "single-source it and drop the exemption")
