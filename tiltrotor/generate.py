@@ -11,7 +11,9 @@ Runs the optimizer and writes every deliverable to ./outputs/ :
   analysis_report.pdf   flight-dynamics charts (transition trajectory + gust response)
   substantiation.pdf    requirements-compliance + margins + verification-status (V&V)
 
-Usage:  python generate.py [fast|normal|thorough]   (default: fast)
+Usage:  python generate.py [fast|normal|thorough] [front2] [robust] [span=<m>]
+        default: fast.  pins the span (this project fixes it at 2.0 m);
+        MTOW is held under DesignInputs.mtow_limit_kg (7 kg, Korean class-3).
 """
 import sys
 import datetime
@@ -37,15 +39,26 @@ ROBUST = "robust" in _ARGS          # `python generate.py thorough robust` -> RB
 # (folding props, or an ESC that parks the stopped blades streamwise) because a
 # fixed-pitch prop cannot feather -- see STATUS.md.
 FRONT2 = "front2" in _ARGS
+# `python generate.py fast span=2.0` pins the span instead of letting the optimiser pick
+# it. This project fixes span at 2.0 m (airframe/transport requirement), and the default
+# run had been returning 2.04 m simply because span is a free variable over (0.8, 3.0) --
+# the tool could express the constraint, the deliverable just never used it.
+SPAN_M = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("span=")), None)
 OUT = Path(__file__).resolve().parent / "outputs"
 OUT.mkdir(exist_ok=True)
 DATE = datetime.date.today().isoformat()
 
 
 def main():
-    from tiltrotor.config import TiltConfig
-    inp = DesignInputs(tilt=TiltConfig.FRONT2) if FRONT2 else DesignInputs()
-    print(f"[1/6] optimizing ({BUDGET}{', robust' if ROBUST else ''}) ...", flush=True)
+    from tiltrotor.config import Bounds, TiltConfig
+    kw = {"tilt": TiltConfig.FRONT2} if FRONT2 else {}
+    if SPAN_M is not None:
+        kw["bounds"] = Bounds(span_m=(SPAN_M, SPAN_M))
+    inp = DesignInputs(**kw)
+    print(f"[1/6] optimizing ({BUDGET}{', robust' if ROBUST else ''}"
+          f"{f', span pinned {SPAN_M:.2f}m' if SPAN_M else ''}"
+          f"{f', MTOW <= {inp.mtow_limit_kg}kg' if inp.mtow_limit_kg else ''}) ...",
+          flush=True)
     try:
         best = optimize(inp, budget=BUDGET, robust=ROBUST) if ROBUST else optimize(inp, budget=BUDGET)
     except TypeError:               # older optimize() without the robust kwarg
