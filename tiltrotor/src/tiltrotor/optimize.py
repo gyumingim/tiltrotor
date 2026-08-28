@@ -150,6 +150,16 @@ ROBUST_CRUISE_RPM_HEADROOM = 0.15     # cruise rpm kept this far below its own l
 ROBUST_GUST_DESIGN_MS = 11.0       # size the wing to an 11 m/s design gust (vs 9 m/s deterministic)
 ROBUST_GUST_HEADROOM = 0.15        # require max_survivable_gust >= (1+this) * 9 m/s design gust
 ROBUST_THERMAL_HOVER_FACTOR = 1.5  # stay hover-thermally safe for 1.5x the hover-time budget
+# Mass headroom against the regulatory ceiling, MEASURED rather than picked. Sampling
+# `uq.UNCERTAIN` (payload 1.8-2.2 kg, structure_calibration 0.9-1.2, drag_margin
+# 1.20-1.50, cruise 18-22 m/s) 400 times on the FRONT2 re-optimised design gives
+# MTOW mean 6.855 kg, sd 0.307 (4.5%), p95 7.320 -- so a design sitting 2.9% under the
+# 7 kg line clears it on only 64% of feasible samples. Holding that distribution shape
+# and moving the design mass:
+#     2.9% headroom -> P 0.689     5.7% -> P 0.889     8.6% -> P 1.000
+# 0.08 sits at the knee. Deterministic mode keeps the bare ceiling; only robust mode
+# buys the margin, because the margin costs payload or endurance.
+ROBUST_MTOW_HEADROOM = 0.08        # robust: MTOW <= (1 - this) * mtow_limit_kg
 WHIRL_MARGIN_TARGET = 1.25         # robust: RIGID V_whirl >= this * V_required (FAR-23.629 x buffer)
 WHIRL_PENALTY_WEIGHT = 6.0         # penalty weight on the rigid-whirl-margin shortfall
 # FLAP (gimballed-proprotor) whirl flutter is the BINDING tiltrotor driver — the
@@ -297,6 +307,14 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
         fb = fixed_pitch_fallback(dv, inp, res)
         if fb["applicable"] and not fb["ok"]:
             pen += 3.0
+        # Regulatory mass with real headroom, not just compliance: the deterministic
+        # gate stops at the line, and at the line the aircraft busts it on a third of
+        # the uncertainty samples (see ROBUST_MTOW_HEADROOM for the measurement).
+        if inp.mtow_limit_kg:
+            _cap = (1.0 - ROBUST_MTOW_HEADROOM) * inp.mtow_limit_kg
+            if res.mtow_kg > _cap:
+                pen += 5.0 * (res.mtow_kg / _cap - 1.0)
+
         # V-n closure with real slack, not just closure (see ROBUST_ENVELOPE_HEADROOM)
         _slack = _cl["V_D"] / _cl["V_A"] - 1.0 if _cl["V_A"] > 0 else -1.0
         if _slack < ROBUST_ENVELOPE_HEADROOM:

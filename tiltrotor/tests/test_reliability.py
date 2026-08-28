@@ -187,8 +187,8 @@ def test_every_optimiser_gate_is_either_counted_or_explicitly_exempt():
     # separate limit states -- they tighten the gates already listed.
     counted = set(reliability._G_DEFS)
 
-    assert len(gates) == 14, (
-        f"`_constraint_penalty` now has {len(gates)} penalty terms, not 14. A gate has "
+    assert len(gates) == 15, (
+        f"`_constraint_penalty` now has {len(gates)} penalty terms, not 15. A gate has "
         "been added or removed: decide whether `reliability._constraint_margins` should "
         "count it, then update this number. Two gates were once missing from that set "
         "and one of them was governing.")
