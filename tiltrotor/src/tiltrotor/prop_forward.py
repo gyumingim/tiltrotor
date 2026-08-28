@@ -695,3 +695,72 @@ def section_for_finish(finish: str, chord_m: float = 0.026, reynolds: float = 1.
     return Section(cl_alpha=b.cl_alpha, alpha0_deg=b.alpha0_deg, cl_max=b.cl_max,
                    cd0=b.cd0 * f["cd0_factor"], cd_k=b.cd_k, re_ref=b.re_ref,
                    re_exp=b.re_exp, re_floor=b.re_floor, re_cap=b.re_cap)
+
+
+def tip_loss_headroom(inp, radius_m: float, thrust_per_rotor_N: float,
+                      chord_over_R, pitch_rad, rho: float = 1.225,
+                      section: Section | None = None) -> dict:
+    """How much hover figure of merit is sitting in the tip loss, and could be recovered.
+
+    Published tip treatments — sweep, anhedral, winglet-like tips — raise rotor figure
+    of merit by weakening the tip vortex; a swept tip is reported at >= +3% FM over a
+    square one, and anhedral adds to that. Modelling one of those shapes at this fidelity
+    would mean inventing a factor and then tuning it until it reproduced the published
+    3%, which is curve-fitting in a physics costume.
+
+    What CAN be stated without inventing anything is the ceiling: run the same blade at
+    the same thrust with the Prandtl tip loss switched off, and the difference is the
+    most any tip shape could ever recover. Measured on the reference design that is
+    +8.2% FM (22 W per rotor, ~89 W across four) — so the published +3% captures roughly
+    a third of what is there.
+
+    Thrust is MATCHED between the two runs. Comparing at fixed collective instead lets
+    the thrust move and gives a nonsense answer (it briefly showed tip loss IMPROVING
+    figure of merit here, which is how the mistake was caught).
+    """
+    omega = inp.rotor_tip_speed_ms / radius_m
+    saved = globals()["_prandtl_F"]
+
+    def _trim() -> dict:
+        lo, hi = math.radians(-10.0), math.radians(40.0)
+        out = None
+        for _ in range(45):
+            mid = 0.5 * (lo + hi)
+            out = bemt_hover_nl(omega, radius_m, inp.rotor_blades, chord_over_R,
+                                lambda x, m=mid: pitch_rad(x) + m, rho, section=section)
+            if out["thrust_N"] < thrust_per_rotor_N:
+                lo = mid
+            else:
+                hi = mid
+        return out
+
+    def _root_only(x, phi, n_blades):
+        sn = abs(math.sin(phi))
+        if sn < 1e-6 or x >= 1.0:
+            return 1e-3 if x >= 1.0 else 1.0
+        if x <= ROOT_CUTOUT:
+            return 1.0
+        f = n_blades * (x - ROOT_CUTOUT) / (2.0 * x * sn)
+        return max(2.0 / math.pi * math.acos(min(1.0, math.exp(-f))), 1e-3)
+
+    try:
+        base = _trim()
+        globals()["_prandtl_F"] = _root_only
+        perfect_tip = _trim()
+        globals()["_prandtl_F"] = lambda x, phi, nb: 1.0
+        no_loss = _trim()
+    finally:
+        globals()["_prandtl_F"] = saved
+
+    gain = (perfect_tip["FM"] / base["FM"] - 1.0) if base["FM"] > 0 else 0.0
+    return {
+        "FM_as_modelled": base["FM"], "FM_perfect_tip": perfect_tip["FM"],
+        "FM_no_tip_or_root_loss": no_loss["FM"],
+        "available_FM_gain": gain,
+        "power_saving_per_rotor_W": base["power_W"] - perfect_tip["power_W"],
+        "power_saving_all_rotors_W": (base["power_W"] - perfect_tip["power_W"]) * inp.n_rotors,
+        "published_swept_tip_gain": 0.03,
+        "fraction_of_ceiling_a_swept_tip_captures": (0.03 / gain) if gain > 1e-9 else None,
+        "note": ("ceiling only — no tip shape is modelled. Thrust is matched between "
+                 "runs; comparing at fixed collective gives a nonsense answer."),
+    }

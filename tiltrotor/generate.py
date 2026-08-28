@@ -241,6 +241,21 @@ def main():
                 w(f"    - {L['severity']} ({L['sigma_w_ms']:.1f}m/s): {L['verdict']}")
         except Exception as e:
             w(f"  continuous turbulence: skipped ({type(e).__name__})")
+        try:                                   # what a better blade TIP could still buy
+            from tiltrotor.prop_forward import design_blade_for_hover, tip_loss_headroom
+            from tiltrotor.propulsion import hover_download_factor as _dl
+            _R = dv.rotor_radius_m
+            _T = _dl(dv, inp) * r.mtow_kg * 9.81 / inp.n_rotors
+            _c, _p, _i = design_blade_for_hover(inp, _R, _T, inp.blade_washout_deg,
+                                                inp.blade_chord_shape)
+            th = tip_loss_headroom(inp, _R, _T, _c, _p)
+            w(f"  blade tip headroom: FM {th['FM_as_modelled']:.3f} -> "
+              f"{th['FM_perfect_tip']:.3f} with a lossless tip ({th['available_FM_gain']*100:+.1f}%, "
+              f"{th['power_saving_all_rotors_W']:.0f}W of hover power). Published swept/anhedral "
+              f"tips capture ~{th['fraction_of_ceiling_a_swept_tip_captures']*100:.0f}% of that; "
+              f"no tip shape is modelled here, this is the ceiling")
+        except Exception as e:
+            w(f"  blade tip headroom: skipped ({type(e).__name__})")
         bem = bemt.ideal_vs_linear_blade(dv, inp, r)
         w(f"  rotor BEMT: FM ideal-Betz {bem['ideal_FM']:.2f} vs linear {bem['linear_FM']:.2f} "
           f"(+{bem['FM_gain_pct']:.0f}% FM, -{bem['power_saved_W']:.0f}W with the optimal blade)")
