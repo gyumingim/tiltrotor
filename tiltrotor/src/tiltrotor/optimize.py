@@ -28,7 +28,7 @@ design). They actively carve only if the design moves into flutter-prone territo
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.optimize import differential_evolution
@@ -52,7 +52,11 @@ class OptResult:
     design: DesignVars
     result: Result
     score: float
-    history: list  # per-airfoil best (airfoil, score)
+    history: list  # per-combination best: (airfoil, score), or (airfoil, sigma, score)
+                   # when the solidity outer loop is on
+    # The winning blade solidity. It is an INPUT, not a DesignVar, so a caller holding
+    # only `design` cannot reconstruct the aircraft without it.
+    rotor_solidity: float = 0.10
 
 
 PIN_EPS = 1e-9      # width given to a PINNED (lo == hi) bound so DE stays well-posed
@@ -373,12 +377,21 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
     bounds = _bounds_vector(inp.bounds)
     best: OptResult | None = None
     history = []
-    n_af = len(inp.airfoils)
+    # Blade solidity rides the same OUTER loop as the airfoil. It is not in `DesignVars`
+    # -- it changes the blade, not the planform -- but it is the lever that sets the
+    # reliability ceiling (see `DesignInputs.rotor_solidity_candidates`), and a tool that
+    # cannot vary it cannot find that. `None` keeps the single value and the old runtime.
+    solidities = tuple(inp.rotor_solidity_candidates or (inp.rotor_solidity,))
+    combos = [(af, sol) for af in inp.airfoils for sol in solidities]
+    n_combo = len(combos)
 
-    for i, airfoil in enumerate(inp.airfoils):
-        def objective(x, airfoil=airfoil):
+    for i, (airfoil, solidity) in enumerate(combos):
+        inp_i = (inp if solidity == inp.rotor_solidity
+                 else replace(inp, rotor_solidity=solidity))
+
+        def objective(x, airfoil=airfoil, inp_i=inp_i):
             dv = _vector_to_dv(x, airfoil)
-            return _score(dv, evaluate(dv, inp), inp, robust=robust)
+            return _score(dv, evaluate(dv, inp_i), inp_i, robust=robust)
 
         out = differential_evolution(
             objective, bounds, popsize=popsize, maxiter=maxiter,
@@ -386,12 +399,15 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
             polish=True, init="sobol",
         )
         dv = _vector_to_dv(out.x, airfoil)
-        res = evaluate(dv, inp)
-        history.append((airfoil, out.fun))
+        res = evaluate(dv, inp_i)
+        history.append((airfoil, out.fun) if len(solidities) == 1
+                       else (airfoil, solidity, out.fun))
         if best is None or out.fun < best.score:
-            best = OptResult(design=dv, result=res, score=out.fun, history=history)
+            best = OptResult(design=dv, result=res, score=out.fun, history=history,
+                             rotor_solidity=solidity)
         if progress:
-            progress((i + 1) / n_af, f"airfoil {airfoil}: score={out.fun:.4f}")
+            progress((i + 1) / n_combo,
+                     f"airfoil {airfoil} sigma {solidity:.3f}: score={out.fun:.4f}")
 
     best.history = history
     return best

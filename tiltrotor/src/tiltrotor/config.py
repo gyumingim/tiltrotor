@@ -122,6 +122,19 @@ class DesignInputs:
     drag_margin: float = 1.35             # VLM/AeroBuildup under-predicts drag ~1.3-1.5x vs CFD
     rotor_tip_speed_ms: float = 110.0     # hover blade tip speed (BEMT figure-of-merit)
     rotor_solidity: float = 0.10          # blade area / disk area (BEMT)
+    # Solidity candidates for the optimiser's OUTER loop, alongside the airfoil sweep.
+    # `None` keeps the single `rotor_solidity` above and the original runtime.
+    #
+    # Why this exists: solidity is not in `DesignVars`, so the optimiser has never been
+    # able to choose it -- and measured 2026-08-29 it is the single lever that sets the
+    # reliability ceiling. 100% of the infeasible uncertainty samples on the re-optimised
+    # design are hover blade stall ("no blade pitch hovers this thrust before the blade
+    # stalls"), and a grid over FRONT2 at span 2.0 finds a design with 0.251 hover-stall
+    # margin at 6.568 kg against 0.043 at 6.559 kg -- SIX TIMES the margin for NINE
+    # GRAMS, bought by going from 0.10 to 0.12 solidity. More blade area means lower
+    # blade loading means later stall, and blades weigh 6.5 g each, so the mass barely
+    # moves. The tool could not find it because it could not vary it.
+    rotor_solidity_candidates: tuple[float, ...] | None = None
     blade_cd0: float = 0.02               # blade profile drag coefficient (BEMT)
     rotor_blades: int = 2                 # blades per rotor (acoustics / prop spec)
     # Regulatory take-off mass ceiling. This project targets the Korean class-3 band
