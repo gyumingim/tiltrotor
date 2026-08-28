@@ -1533,8 +1533,21 @@ def _reliability_plot(fig, rl):
     names = list(cons.keys())
     betas = [cons[n]["beta"] for n in names]
     colors = [GREEN if b >= 3.0 else (AMBER if b >= 1.0 else RED) for b in betas]
-    labels = [n.replace("_", "\n") for n in names]
-    ax.bar(labels, betas, color=colors)
+    colors = [GREEN if b >= 3.0 else (AMBER if b >= 1.0 else RED) for b in betas]
+    # Mark which bars are PHYSICS and which are our own margin. A constraint gated above
+    # what code requires (structural_sf demands SF 1.6 against a 1.5 certification
+    # ultimate factor) fails partly because we asked for more, and relaxing it raises
+    # its beta by definition. Hatching those bars stops the reader treating "we were
+    # cautious" and "the aircraft does not close its V-n diagram" as the same news.
+    # See reliability._G_KIND.
+    kinds = [cons[n].get("kind", "physical") for n in names]
+    labels = [n.replace("_", "\n") + ("\n(our margin)" if k == "margin" else "")
+              for n, k in zip(names, kinds)]
+    bars = ax.bar(labels, betas, color=colors)
+    for _bar, _kind in zip(bars, kinds):
+        if _kind == "margin":
+            _bar.set_hatch("//")
+            _bar.set_edgecolor(GREY)
     ax.axhline(3.0, color=GREY, ls="--", lw=1.0)
     ax.axhline(rl["system_beta"], color=BLUE, ls=":", lw=1.2)
     # annotate target + system beta in the plot corners (clear of the x-axis labels)
