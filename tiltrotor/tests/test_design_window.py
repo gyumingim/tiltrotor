@@ -438,18 +438,33 @@ def test_the_tool_says_when_the_blade_leaves_its_validation_band():
                / (inp.rotor_solidity * math.pi)) < 1e-9
 
     base = pf.blade_ar_standing(inp)
-    assert base["standing"] in ("validated", "near"), (
-        f"the DEFAULT blade must not be an extrapolation: AR {base['blade_aspect_ratio']:.2f} "
-        f"against a validated band of {lo:.2f}-{hi:.2f}")
+    assert base["trustworthy"], (
+        f"the DEFAULT blade must not be an extrapolation: AR "
+        f"{base['blade_aspect_ratio']:.2f} against an anchor band of {lo:.2f}-{hi:.2f}")
 
+    # The standing is ASYMMETRIC and that is the physics, not a convenience. Going UP in
+    # aspect ratio the blade is more slender and therefore MORE two-dimensional, so the
+    # section model is not strained; going DOWN, three-dimensional relief grows and the
+    # Prandtl factor does not carry it. A symmetric tolerance (the first version of this
+    # guard) waved through AR 3.87, which is exactly the case it exists to catch.
     fat = pf.blade_ar_standing(dc.replace(inp, rotor_solidity=0.22))
-    assert fat["standing"] == "extrapolated" and fat["note"], (
-        "the printable-solidity blade is half the validated aspect ratio and the tool "
-        "must say so rather than quietly reporting its numbers")
+    assert fat["standing"] == "extrapolated" and not fat["trustworthy"], (
+        "the printable-solidity blade is half the anchor aspect ratio and the tool must "
+        "say so rather than quietly reporting its numbers")
     assert fat["blade_aspect_ratio"] < base["blade_aspect_ratio"]
 
+    # the mission-energy sweep's favourite (solidity 0.14, AR 3.87) must be flagged
+    energy_pick = pf.blade_ar_standing(dc.replace(inp, rotor_solidity=0.14))
+    assert energy_pick["standing"] == "extrapolated", (
+        "solidity 0.14 gives AR 3.87 and looked like the mission-energy optimum; it is "
+        "below the stubby limit and must not be quoted as a result")
+
     three = pf.blade_ar_standing(dc.replace(inp, rotor_blades=3))
-    assert three["standing"] == "extrapolated"      # 8.12, off the other end
+    assert three["blade_aspect_ratio"] > base["blade_aspect_ratio"]
+    assert three["trustworthy"], (
+        "three blades at the same solidity are MORE slender, which is the safe "
+        "direction for a 2-D section model -- flagging that as extrapolation would be "
+        "backwards")
 
     # and the standing must travel with the blade the mission actually designs
     from tiltrotor.config import DesignVars, TiltConfig
@@ -458,7 +473,9 @@ def test_the_tool_says_when_the_blade_leaves_its_validation_band():
                     twist_deg=-3.0, rotor_radius_m=0.15, airfoil="naca4412")
     res = evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2))
     assert res.feasible
-    assert (res.prop_info or {}).get("blade_ar_standing") in ("validated", "near")
+    assert (res.prop_info or {}).get("blade_ar_standing") in (
+        "validated", "above_band", "near"), (
+        "the blade the mission actually designs must carry a trustworthy standing")
 
 
 def test_variable_pitch_keeps_a_fixed_pitch_fallback():

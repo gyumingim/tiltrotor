@@ -551,7 +551,20 @@ def max_static_thrust(omega, R, n_blades, chord_over_R, pitch_rad, rho,
 # This is reported rather than clamped: the tool's job is to say when it is outside its
 # evidence, not to refuse to compute.
 BLADE_AR_VALIDATED = (4.86, 5.00)     # the six UIUC anchor propellers
-BLADE_AR_TOLERANCE = 0.30             # how far outside the band still counts as "near"
+# The standing is ASYMMETRIC, because the physics is. This model is 2-D sections plus a
+# Prandtl tip/root loss. A MORE slender blade (higher AR) is MORE two-dimensional, so
+# going up from the anchor band the model gets better, not worse -- it is the same
+# assumption a wing analysis makes at high aspect ratio. Going DOWN is the dangerous
+# direction: a stubby blade has strong three-dimensional relief that Prandtl's factor
+# does not carry, and its 2-D section data over-predicts lift. Below about 4 that is no
+# longer a correction, it is a different problem.
+#
+# The first version of this guard used one symmetric tolerance of 30% of the bound,
+# which made "near" span AR 3.4-6.5 -- a factor of 1.9, wide enough to wave through the
+# solidity 0.14 blade (AR 3.87) that the mission-energy sweep liked. That is exactly the
+# case the guard exists to flag.
+BLADE_AR_STUBBY_LIMIT = 4.0           # below this the 3-D relief is not a correction
+BLADE_AR_SLENDER_NOTE = 10.0          # above this, note that few real proprotors go there
 
 
 def blade_aspect_ratio(inp, root: float = ROOT_CUTOUT) -> float:
@@ -597,27 +610,35 @@ def fixed_pitch_fallback(dv, inp, res) -> dict:
 
 
 def blade_ar_standing(inp, root: float = ROOT_CUTOUT) -> dict:
-    """Is this blade inside the aspect-ratio band the model was validated on?"""
+    """Is this blade inside the aspect-ratio evidence the model was validated on?"""
     ar = blade_aspect_ratio(inp, root)
     lo, hi = BLADE_AR_VALIDATED
-    span = hi - lo
-    inside = lo <= ar <= hi
-    near = (lo - BLADE_AR_TOLERANCE * max(span, lo)) <= ar <= (hi + BLADE_AR_TOLERANCE * max(span, hi))
-    if inside:
+    if lo <= ar <= hi:
         standing, note = "validated", ""
-    elif near:
-        standing, note = "near", (
-            f"blade AR {ar:.2f} is outside the validated {lo:.2f}-{hi:.2f} band but "
-            "close to it; treat differences of a few percent as model form")
+    elif ar > hi:
+        # slender side: the 2-D assumption improves, so this stays trustworthy
+        standing = "above_band"
+        note = (f"blade AR {ar:.2f} is above the {lo:.2f}-{hi:.2f} anchor band. A more "
+                "slender blade is MORE two-dimensional, so the section model is not "
+                "strained by this direction"
+                + (f"; note {ar:.2f} is beyond {BLADE_AR_SLENDER_NOTE:.0f}, which few "
+                   "real proprotors reach" if ar > BLADE_AR_SLENDER_NOTE else ""))
+    elif ar >= BLADE_AR_STUBBY_LIMIT:
+        standing = "near"
+        note = (f"blade AR {ar:.2f} is below the {lo:.2f}-{hi:.2f} anchor band but above "
+                f"{BLADE_AR_STUBBY_LIMIT:.1f}; three-dimensional relief is growing, so "
+                "treat a few percent as model form")
     else:
-        standing, note = "extrapolated", (
-            f"blade AR {ar:.2f} is {ar / hi:.2f}x the top of the validated "
-            f"{lo:.2f}-{hi:.2f} band" if ar > hi else
-            f"blade AR {ar:.2f} is {ar / lo:.2f}x the bottom of the validated "
-            f"{lo:.2f}-{hi:.2f} band -- a blade this stubby loses more to tip and root "
-            "than this model's Prandtl factor captures, so its numbers are optimistic")
+        standing = "extrapolated"
+        note = (f"blade AR {ar:.2f} is {ar / lo:.2f}x the anchor band and below "
+                f"{BLADE_AR_STUBBY_LIMIT:.1f} -- a blade this stubby loses more to tip "
+                "and root than this model's Prandtl factor captures and its 2-D section "
+                "data over-predicts lift, so its numbers are optimistic extrapolation")
     return {"blade_aspect_ratio": ar, "validated_band": BLADE_AR_VALIDATED,
-            "standing": standing, "inside_validated_band": inside, "note": note}
+            "standing": standing,
+            "inside_validated_band": bool(lo <= ar <= hi),
+            "trustworthy": standing in ("validated", "above_band", "near"),
+            "note": note}
 
 
 def design_blade_for_hover(inp, radius_m: float, thrust_per_rotor_N: float,
