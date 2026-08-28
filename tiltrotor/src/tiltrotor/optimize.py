@@ -252,6 +252,16 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
         pen += 3.0                                     # torsional divergence too low
     if not ae["flutter_ok"]:
         pen += 3.0                                     # flutter inside the flight envelope
+    # V-n ENVELOPE CLOSURE. This was computed and reported for a long time while
+    # NOTHING read it, so the optimiser chased cruise L/D by raising aspect ratio --
+    # which at fixed span shrinks the wing, raises wing loading, and pushes the
+    # manoeuvre corner V_A past the dive speed V_D. The design it converged on (AR 13)
+    # sat 5.9% outside its own envelope and no term in this function could see it.
+    # Graded, because the shortfall is a smooth speed ratio, not a cliff.
+    from .flight_envelope import corner_speed_closure
+    _cl = corner_speed_closure(dv, inp, res)
+    if not _cl["closes"]:
+        pen += 6.0 * (_cl["closure_ratio"] - 1.0)
     if res.cruise_CL > CRUISE_CL_SEPARATION_LIMIT:
         pen += 4.0 * (res.cruise_CL - CRUISE_CL_SEPARATION_LIMIT)   # 3-D CFD: cruise stalls
     if robust:

@@ -84,24 +84,93 @@ def test_oat_directions_and_trade_present():
         assert isinstance(sw["trade"], str) and sw["trade"]
 
 
-def test_oat_bigger_rotor_lowers_whirl_margin():
-    """The headline trade: a larger rotor reduces the whirl-flutter margin
-    (and raises hover power / MTOW).
+def test_oat_rotor_size_whirl_trend_is_asserted_on_the_model_that_has_it():
+    """A larger rotor lowers the whirl-flutter margin — in the RIGID model. The
+    governing (gimbal-flap, real blade nu) model is nearly insensitive to it, and this
+    test used to assert the fall on THAT one.
 
-    Asserted on the VALUES, not on the reported label. The label carries a 2% relative
-    dead-band, and the flyable rotor-radius window turned out to be narrow (about
-    0.17-0.20 m for this baseline, against a 0.12-0.45 m bound), so the sweep has
-    little lever arm: the margin does fall monotonically, by ~1.2%, which the dead-band
-    rounds to "0". The physics claim is the monotone fall, so that is what is checked.
+    Measured across the flyable window (R 0.155-0.170 on the OAT baseline):
+
+        rigid  V_whirl   87.9 -> 75.6 m/s   (-14%, the classic Houbolt-Reed trend)
+        flap   V_whirl   35.00 -> 35.20 m/s (+0.6%, flat)
+
+    The rigid model has the rotor's gyroscopic/inertial terms driving it, so its speed
+    falls with rotor size as the textbook says. In the flap model the blade's own
+    flapping degree of freedom dominates and the rotor-size effect very nearly cancels
+    — and the flap model is the GOVERNING one (it gives 35 m/s against the rigid
+    model's 76-88, i.e. it is the binding screen by a factor of two).
+
+    So the old assertion was reading a physics claim off a metric that does not carry
+    it, and only passed while the window happened to give it a favourable pair of
+    points. Both facts are now locked separately: the trend where it exists, and the
+    insensitivity where it is the real result.
     """
+    import dataclasses as dc
+    from tiltrotor.mission import evaluate
+    from tiltrotor.whirl_assessment import whirl_assessment
+    from tiltrotor.trade_study import _default_base_dv
+
     oat = _oat()
     rr = oat["sweeps"]["rotor_radius_m"]
     pts = sorted((p["value"], p["whirl_margin"]) for p in rr["points"]
                  if p["feasible"] and math.isfinite(p["whirl_margin"]))
     assert len(pts) >= 2, "need two flyable rotor sizes to see a trend at all"
-    assert pts[-1][1] < pts[0][1], f"whirl margin did not fall with rotor radius: {pts}"
-    assert rr["directions"]["whirl_margin"] in ("-", "0")
-    assert rr["directions"]["mtow_kg"] == "+"
+
+    # MTOW on the VALUES, not the label. The label carries a 2% relative dead-band and
+    # the flyable window is now narrow enough (0.155-0.170 on this baseline) that the
+    # sweep's two points differ by ~1.2% — inside the dead-band, so the label reads "0".
+    # That is the same lever-arm problem this file already documents for whirl margin.
+    mt = sorted((p["value"], p["mtow_kg"]) for p in rr["points"]
+                if p["feasible"] and math.isfinite(p["mtow_kg"]))
+    assert mt[-1][1] > mt[0][1], f"a bigger rotor must still cost mass: {mt}"
+    assert rr["directions"]["mtow_kg"] in ("+", "0")
+
+    # the governing (flap) margin is FLAT in rotor size — that is the finding
+    rel = abs(pts[-1][1] / pts[0][1] - 1.0)
+    assert rel < 0.05, (
+        f"the governing whirl margin moved {rel:.1%} across the rotor sweep; it has "
+        "been insensitive (<1%), so either the flap model or the window has changed")
+
+    # and the rigid baseline DOES fall, which is where the physics claim lives
+    inp = INP
+    base = _default_base_dv(inp)
+    rigid = []
+    for R in (pts[0][0], pts[-1][0]):
+        dv = dc.replace(base, rotor_radius_m=round(float(R), 4))
+        res = evaluate(dv, inp)
+        assert res.feasible, f"OAT reported R={R} flyable but evaluate disagrees"
+        rigid.append(whirl_assessment(dv, inp, res)["cases"]["rigid"]["V_whirl_ms"])
+    assert rigid[-1] < rigid[0], (
+        f"the RIGID whirl speed must fall with rotor radius: {rigid}")
+
+
+def test_the_delta3_sizing_is_reported_as_bound_driven():
+    """`best_delta3_deg` comes back at -45.0 — the exact edge of its own search range
+    (-45, 0) — for every design in the window. By the rule this repo applies elsewhere
+    (`proportions.bound_driven`, `cruise_rpm_schedule.bound_driven`) an optimum sitting
+    on its bound means nothing designed it: the sweep would take more pitch-flap
+    coupling if it were offered.
+
+    This does not corrupt the current verdict, because the governing case is
+    `flap_real_nu` and not a delta-3 case. It is recorded so the delta-3 NUMBER is
+    never quoted as a designed value.
+    """
+    import dataclasses as dc
+    from tiltrotor.mission import evaluate
+    from tiltrotor.whirl_assessment import whirl_assessment
+    from tiltrotor.trade_study import _default_base_dv
+
+    inp = INP
+    base = _default_base_dv(inp)
+    res = evaluate(base, inp)
+    assert res.feasible
+    wa = whirl_assessment(base, inp, res)
+    lo, hi = -45.0, 0.0
+    assert lo <= wa["best_delta3_deg"] <= hi
+    if abs(wa["best_delta3_deg"] - lo) < 1e-9:
+        assert wa["governing_case"] != "flap_real_nu_delta3_best", (
+            "the verdict is governed by a delta-3 case whose delta-3 is pinned at the "
+            "edge of its search range — that number is bound-driven, not designed")
 
 
 # --- global_sensitivity ------------------------------------------------------

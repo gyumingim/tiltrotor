@@ -16,8 +16,14 @@ from tiltrotor.mission import evaluate
 from tiltrotor import loadcases
 from tiltrotor.flight_envelope import flight_envelope
 
+# R = 0.16, not 0.18. The flyable window for this configuration is about 0.16-0.18 and
+# 0.18 is its TOP edge: on 2026-08-28 the blade-solidity fix made the design 3.9%
+# heavier, which walked the manoeuvre corner V_A past the dive speed V_D and turned
+# this whole file red. A fixture pinned to the edge of a moving window is the trap
+# docs/HANDOFF_AI.md warns about; `test_fixture_radius_is_inside_the_window` below now
+# says so in one clear message instead of letting six tests fail obscurely.
 DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
-                twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
+                twist_deg=-2.0, rotor_radius_m=0.16, airfoil="naca4412")
 
 
 def _env():
@@ -101,3 +107,54 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_fixture_radius_is_inside_the_window():
+    """Fail LOUDLY and once if the flyable rotor window moves off this fixture.
+
+    The window shifts with anything that changes MTOW, and every test in this file
+    reads the same DV. Without this check, a window shift shows up as several
+    unrelated-looking envelope failures.
+    """
+    _, dv, inp = _env()
+    r = evaluate(dv, inp)
+    assert r.feasible, (
+        f"fixture R={dv.rotor_radius_m:.3f} is outside the flyable window "
+        f"({r.reason}); rescan and move the fixture, do not relax the tests")
+
+
+def test_the_vn_envelope_closes_and_that_is_a_constraint():
+    """V_A = V_stall*sqrt(n_max) must stay inside V_D = 1.4*V_C, and the OPTIMISER
+    must be the thing that enforces it.
+
+    For a long time `envelope_ok` was computed, printed in the dossier, and read by
+    nothing: `optimize` had no term for it. So the optimiser chased cruise L/D by
+    raising aspect ratio, which at fixed SPAN shrinks the wing (S = b^2/AR), raises
+    wing loading and walks V_A through V_D. Measured at 20 m/s cruise the envelope
+    closed only to AR 10, while the converged design sat at AR 13 -- 5.9% outside its
+    own envelope, with no term able to see it.
+    """
+    from tiltrotor.flight_envelope import corner_speed_closure
+    from tiltrotor.optimize import _constraint_penalty
+
+    env, dv, inp = _env()
+    res = evaluate(dv, inp)
+    cl = corner_speed_closure(dv, inp, res)
+
+    # single source: the report and the constraint must read the same speeds
+    assert abs(cl["V_A"] / env["speeds"]["V_A"] - 1.0) < 1e-3
+    assert abs(cl["V_D"] - env["speeds"]["V_D"]) < 1e-9
+    assert cl["closes"] and env["envelope_ok"]
+
+    # and the closure must actually cost something in the objective when it fails
+    thin = DesignVars(span_m=2.0, aspect_ratio=16.0, taper=0.7, sweep_deg=3.0,
+                      twist_deg=-2.0, rotor_radius_m=0.16, airfoil="naca4412")
+    r_thin = evaluate(thin, inp)
+    if r_thin.feasible:
+        c_thin = corner_speed_closure(thin, inp, r_thin)
+        assert not c_thin["closes"], (
+            "a much higher aspect ratio at fixed span must eventually break closure; "
+            "if it no longer does, the wing-loading coupling has changed")
+        assert _constraint_penalty(thin, inp, r_thin) > _constraint_penalty(dv, inp, res)
+        assert c_thin["cruise_speed_required_ms"] > inp.mission.cruise_speed_ms, (
+            "the tool must say HOW MUCH faster it would have to cruise to close")

@@ -105,6 +105,42 @@ def _gust_slope(dv, inp, res, rho: float, WS: float) -> dict:
     return {"slope": slope, "Kg": Kg, "mu": pr["mass_ratio_mu"], "a": a}
 
 
+def corner_speed_closure(dv, inp, res, rho: float = 1.225) -> dict:
+    """Does the V-n envelope CLOSE — is the manoeuvre corner inside the dive speed?
+
+    V_A = V_stall*sqrt(n_max) is where the stall boundary meets the limit load factor;
+    V_D = DIVE_FACTOR*V_C is where the envelope ends. If V_A > V_D the aircraft would
+    have to fly PAST its dive speed to reach its own limit load, and the V-n diagram
+    does not close. Rearranged, closure is a floor on cruise speed:
+
+        V_C  >=  sqrt(n_max) / DIVE_FACTOR  *  V_stall
+
+    This lives in its own cheap function because `optimize` needs it as a CONSTRAINT
+    and `flight_envelope` needs it in the report, and the two must not be able to
+    disagree. It was not a constraint for a long time: `envelope_ok` was computed and
+    printed in the dossier while nothing read it, so the optimiser was free to chase
+    cruise L/D by raising aspect ratio -- which at fixed SPAN shrinks the wing
+    (S = b^2/AR), raises wing loading, and walks V_A straight through V_D. Measured on
+    this aircraft at 20 m/s cruise, the envelope closes only up to AR 10; the design
+    the optimiser had converged on (AR 13) missed by 5.9%.
+    """
+    W = float(res.mtow_kg) * G
+    S = float(dv.span_m) ** 2 / float(dv.aspect_ratio)
+    CLmax, _ = _clmax(dv, inp)
+    n_max, _ = _structural_limits(dv, inp, res)
+    V_stall = math.sqrt(2.0 * W / (rho * S * CLmax))
+    V_A = V_stall * math.sqrt(n_max)
+    V_C = float(inp.mission.cruise_speed_ms)
+    V_D = DIVE_FACTOR * V_C
+    return {
+        "V_stall": V_stall, "V_A": V_A, "V_C": V_C, "V_D": V_D,
+        "n_max": n_max, "CLmax": CLmax, "wing_loading_Nm2": W / S,
+        "closure_ratio": V_A / V_D if V_D > 0 else float("inf"),
+        "closes": bool(V_A <= V_D),
+        "cruise_speed_required_ms": math.sqrt(n_max) / DIVE_FACTOR * V_stall,
+    }
+
+
 def flight_envelope(dv, inp, res) -> dict:
     """Assemble the V-n flight envelope (maneuver + gust) with the aeroelastic
     speed limits overlaid.  See module docstring for scope and references.
@@ -131,12 +167,12 @@ def flight_envelope(dv, inp, res) -> dict:
 
     # --- key speeds ----------------------------------------------------------
     # Stall speed at n=1 (upright and inverted), corner speeds, cruise, dive.
-    V_stall = math.sqrt(2.0 * W / (rho * S * CLmax))
+    # Single source with the OPTIMISER's constraint: the corner speeds and the closure
+    # test come from `corner_speed_closure` so a design cannot pass one and fail the other.
+    _cl = corner_speed_closure(dv, inp, res, rho)
+    V_stall, V_A, V_C, V_D = _cl["V_stall"], _cl["V_A"], _cl["V_C"], _cl["V_D"]
     V_stall_neg = math.sqrt(2.0 * W / (rho * S * CLmax_neg))
-    V_A = V_stall * math.sqrt(n_max)                   # +manoeuvre corner (geometric)
     V_A_neg = V_stall_neg * math.sqrt(abs(n_min))      # -manoeuvre corner (geometric)
-    V_C = float(inp.mission.cruise_speed_ms)
-    V_D = DIVE_FACTOR * V_C                             # design dive speed
 
     # --- gust envelope (Pratt lines at V_B, V_C, V_D) ------------------------
     g = _gust_slope(dv, inp, res, rho, WS)

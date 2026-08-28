@@ -82,8 +82,17 @@ def test_layout_hover_balanced():
 
 def test_tail_gives_target_static_margin():
     """Sized tail should hit the requested static margin; tail costs weight+drag."""
-    with_tail = evaluate(DV, DesignInputs(add_tail=True, target_static_margin=0.15))
-    no_tail = evaluate(DV, DesignInputs(add_tail=False))
+    # R = 0.16, not the module DV's 0.18: 0.18 is the TOP edge of this configuration's
+    # flyable window, and the tail-less variant does not converge there (it returned
+    # 12.6 kg with "weight loop did not converge" and this test compared against that
+    # number as if it were a design). Feasibility is now asserted before any comparison.
+    dv = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
+                    twist_deg=-2.0, rotor_radius_m=0.16, airfoil="naca4412")
+    with_tail = evaluate(dv, DesignInputs(add_tail=True, target_static_margin=0.15))
+    no_tail = evaluate(dv, DesignInputs(add_tail=False))
+    assert with_tail.feasible and no_tail.feasible, (
+        f"non-converged result is not a design to compare against: "
+        f"with_tail={with_tail.reason!r} no_tail={no_tail.reason!r}")
     assert abs(with_tail.static_margin - 0.15) < 0.02
     assert no_tail.static_margin == 0.0
     assert with_tail.mtow_kg > no_tail.mtow_kg      # tail adds mass
