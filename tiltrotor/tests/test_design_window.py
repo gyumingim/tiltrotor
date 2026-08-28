@@ -1105,3 +1105,95 @@ def test_every_keep_in_sync_comment_names_something_that_exists():
         + "\n  ".join(broken)
         + "\nEither fix the pointer or, better, single-source the value so no pointer "
           "is needed.")
+
+
+def test_both_pitch_architectures_get_a_sized_motor():
+    """A variable-pitch design used to skip motor sizing entirely, and the architecture
+    trade was read off the resulting mass gap.
+
+    `mission`'s prop block returned early on `if inp.variable_pitch:`, above the motor
+    sizing. With no `info["motor"]`, `propulsion.rotor_group_mass_per_rotor` fell through
+    to the `0.12*(R/0.20)^2` disk-area law that its own docstring calls "2-3x light".
+    Measured 2026-08-29 on one planform:
+
+        fixed    group 279.3 g/rotor   MTOW 7.187 kg   (sized)
+        variable group  68.1 g/rotor   MTOW 6.391 kg   (fallback)
+
+    Four rotors times 211 g is 845 g of motor that was not in the model, and fixed-vs-
+    variable pitch is an OPEN USER DECISION whose break-even was being read off that
+    difference. An unmodelled mass is not a saving.
+
+    Sized on both sides the variable-pitch rotor is still lighter -- it hovers more
+    efficiently, so its hover torque is lower (0.367 vs 0.447 N.m) and its motor really
+    is smaller -- but by 18%, not by the 76% the fallback implied.
+
+    This asserts the SHAPE: every architecture must reach the motor sizer, and no
+    architecture may be evaluated on the fallback path. A value check would not catch it
+    -- each half was internally consistent, and the lighter aircraft simply looked better.
+    """
+    from tiltrotor import mission, propulsion
+    from tiltrotor.config import DesignInputs, DesignVars
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    groups = {}
+    for variable in (False, True):
+        inp = DesignInputs(variable_pitch=variable)
+        res = mission.evaluate(dv, inp)
+        assert res.feasible, f"variable_pitch={variable} baseline stopped closing"
+        info = getattr(res, "prop_info", None) or {}
+
+        assert info.get("motor"), (
+            f"variable_pitch={variable} produced no sized motor, so "
+            "`rotor_group_mass_per_rotor` will fall back to the disk-area law its own "
+            "docstring calls 2-3x light. That is exactly how the architecture trade came "
+            "to compare a sized motor against an unmodelled one")
+        assert info.get("hover_torque_Nm", 0) > 0, (
+            f"variable_pitch={variable} has no hover torque; the motor sizer needs the "
+            "CONTINUOUS torque, and without it nothing sizes the machine")
+        groups[variable] = propulsion.rotor_group_mass_per_rotor(inp, res,
+                                                                dv.rotor_radius_m)
+
+    # the fallback is 0.12*(R/0.20)^2 per rotor -- neither architecture may land on it
+    fallback = propulsion.rotor_mass_kg(dv.rotor_radius_m, 4) / 4
+    for variable, g in groups.items():
+        assert g > 1.5 * fallback, (
+            f"variable_pitch={variable} group mass {g * 1000:.1f} g is within 50% of the "
+            f"{fallback * 1000:.1f} g disk-area fallback; it is probably ON it")
+
+    # and they must stay comparable: a 4x gap was the signature of the bug
+    ratio = max(groups.values()) / min(groups.values())
+    assert ratio < 1.6, (
+        f"the two architectures' rotor groups differ by {ratio:.2f}x ({groups}). They "
+        "hover to the same thrust at the same rotor speed, so their motors cannot be "
+        "that far apart -- a gap this size means one of them is not being sized")
+
+    # variable pitch should be the lighter one, for a stated reason
+    assert groups[True] < groups[False], (
+        "the variable-pitch rotor group is no longer lighter. It hovers at lower torque "
+        "because collective trims the blade instead of rotor speed; if that has "
+        "reversed, find out which torque changed before trusting the trade")
+
+
+def test_variable_pitch_does_not_borrow_the_fixed_pitch_burst_check():
+    """Fixed pitch gets control authority from rotor OVERSPEED; variable pitch gets it
+    from collective. The overspeed peak torque does not describe a variable-pitch rotor,
+    so it is reported as absent rather than quietly reused."""
+    from tiltrotor import mission
+    from tiltrotor.config import DesignInputs, DesignVars
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    fixed = getattr(mission.evaluate(dv, DesignInputs(variable_pitch=False)),
+                    "prop_info", None) or {}
+    var = getattr(mission.evaluate(dv, DesignInputs(variable_pitch=True)),
+                  "prop_info", None) or {}
+
+    assert (fixed.get("peak_torque_Nm") or 0) > 0, "fixed pitch lost its overspeed peak"
+    assert fixed.get("burst"), "fixed pitch lost its burst-margin check"
+    assert var.get("peak_torque_Nm") is None, (
+        "a variable-pitch design now reports an overspeed peak torque. If the "
+        "collective-authority peak has actually been modelled, say so and drop the "
+        "burst_note; do not let the fixed-pitch number stand in for it")
+    assert "burst_note" in var
