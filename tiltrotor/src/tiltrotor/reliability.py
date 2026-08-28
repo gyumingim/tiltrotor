@@ -92,10 +92,13 @@ _DESIGN_GUST_MS = 9.0                     # design discrete gust (gust.pratt_gus
 class ConstraintReliability:
     name: str
     g_definition: str        # human-readable limit-state definition (g > 0 = pass)
-    kind: str                # "physical" (the aircraft stops working) vs "margin"
-                             # (a gate WE set above what physics or code requires) --
-                             # see _G_KIND: relaxing a self-set gate raises P by
-                             # definition, so the two must not be read the same way
+    kind: str                # "physical" (the aircraft stops working), "margin" (a gate
+                             # WE set above what physics or code requires) or
+                             # "regulatory" (an external requirement: the class-3 7 kg
+                             # take-off mass ceiling). See _G_KIND. Relaxing a self-set
+                             # gate raises P by definition, so the three must not be
+                             # read the same way; only "physical" enters
+                             # system_reliability_physical.
     P: float                 # probability of satisfaction, P(g > 0)
     beta: float              # reliability index beta = Phi^-1(P), clamped
     beta_is_bound: bool      # True if beta hit the clamp (0 failures or 0 successes)
