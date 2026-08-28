@@ -16,7 +16,21 @@ from tiltrotor.reliability import reliability_analysis, BETA_CLAMP
 DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
                 twist_deg=-2.0, rotor_radius_m=0.18, airfoil="naca4412")
 
-_EXPECTED_CONSTRAINTS = {"structural_sf", "gust_load", "flutter", "thermal", "hover_thrust"}
+# The constraint set is pinned ON PURPOSE, and this is the test that earned it.
+#
+# `vn_envelope` and `cruise_cl_separation` were both enforced by `optimize` and both
+# absent here, so the reported system reliability was computed with two of its binding
+# constraints missing -- the V-n envelope turned out to be the GOVERNING one (satisfied
+# in 32% of perturbed samples) and cruise separation the third worst (41%). They were
+# found by listing every gate `optimize._constraint_penalty` applies and checking it
+# against this set, one at a time. Four others (CG balance, battery current, transition
+# corridor, torsional divergence) were checked the same way and never fail, so they are
+# deliberately NOT carried.
+#
+# So: changing this set is a real decision about what "reliable" means, and it should
+# fail here first rather than silently move a headline number.
+_EXPECTED_CONSTRAINTS = {"structural_sf", "gust_load", "flutter", "thermal",
+                         "hover_thrust", "vn_envelope", "cruise_cl_separation"}
 
 
 def _run(n=64):
@@ -32,7 +46,7 @@ def test_return_dict_has_expected_keys():
     assert set(r["constraints"].keys()) == _EXPECTED_CONSTRAINTS
     assert r["n_samples"] == 64
     for c in r["constraints"].values():
-        for k in ("name", "g_definition", "P", "beta", "beta_is_bound",
+        for k in ("name", "g_definition", "kind", "P", "beta", "beta_is_bound",
                   "mean_g", "std_g", "n_fail"):
             assert k in c, f"constraint missing field {k}"
 
