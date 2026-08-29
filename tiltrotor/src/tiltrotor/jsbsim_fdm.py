@@ -37,7 +37,7 @@ def _derivatives(dv, inp, res):
     flightdynamics / control_design use elsewhere. (Previously Cmq and Cmde were
     a fitted `-2*CLa*(0.5+2*sm)` correlation and a hand-set -0.5 — both removed.)
     """
-    from .layout import compute_tail
+    from .layout import main_tail
     AR = dv.aspect_ratio
     CLa = 2 * math.pi * AR / (2 + math.sqrt(4 + AR * AR))     # 3-D wing lift slope (per rad)
     CL0 = 0.25                                                # cambered-section zero-alpha lift
@@ -48,7 +48,7 @@ def _derivatives(dv, inp, res):
     Cma = -CLa * sm                                           # pitch stiffness from static margin
 
     # Horizontal-tail pitch damping & elevator power from the sized tail geometry.
-    tail = compute_tail(dv, sm)
+    tail = main_tail(dv, inp)
     ETA_T = 0.9                                               # tail dynamic-pressure ratio q_t/q
     cbar = dv.mean_chord_m
     l_t = tail.arm_mm / 1000.0                                # wing-AC -> tail-AC arm (m)

@@ -582,7 +582,7 @@ def test_tandem_fin_is_one_aeroplane():
     inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
     res = mission.evaluate(dv, inp)
     lay = compute_layout(dv, inp, res)
-    fin = tandem_fin(dv, inp, res.battery_kg)
+    fin = tandem_fin(dv, inp)          # the canonical call -- no caller passes its own
 
     rows = bom.compute_bom(dv, inp, res)
     rows = rows if isinstance(rows, list) else rows.get("rows", [])
@@ -634,3 +634,77 @@ def test_tandem_fin_does_not_move_with_the_battery():
     assert len(stations) == 1, f"fin station moved with the battery: {sorted(stations)}"
     assert max(cgs) - min(cgs) < 5.0, f"CG spread {max(cgs) - min(cgs):.1f} mm"
     assert max(masses) - min(masses) < 1.0, f"fin mass spread {max(masses)-min(masses):.2f} g"
+
+
+def test_tail_is_one_tail():
+    """`compute_tail`'s fuselage arguments are optional, and half the callers skipped them.
+
+    Measured on the reference monoplane before `layout.main_tail` existed:
+
+        without the fuselage (mission, bom, verify, jsbsim, slipstream)   S_h 321.3 cm2
+        with it (compute_layout, and so solid and the drawings)           S_h 379.7 cm2
+
+    18% of the primary stabiliser, and the small one is the one the sizing loop charged
+    170.9 g and drag for, AVL was handed, jsbsim read Cmq off, and the BOM asked the
+    builder to make -- while the CAD drew the big one. Charging the real tail costs
+    +57.3 g of MTOW (6.805 -> 6.862 kg) and 0.066 of L/D, and takes the 7 kg headroom
+    from 0.195 to 0.138 kg.
+
+    The fuselage Munk couple is destabilising, so a tail sized without it is sized
+    against the wrong opposing moment -- it is not a conservative simplification, it is a
+    smaller tail than the aircraft needs.
+    """
+    from tiltrotor import bom, mission, weights
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import compute_layout, main_tail
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1)
+    res = mission.evaluate(dv, inp)
+    lay = compute_layout(dv, inp, res)
+    t = main_tail(dv, inp)
+
+    assert lay.tail is not None
+    assert abs(lay.tail.S_h_m2 - t.S_h_m2) < 1e-12, (
+        f"layout builds {lay.tail.S_h_m2 * 1e4:.1f} cm2, everyone else sizes "
+        f"{t.S_h_m2 * 1e4:.1f} cm2")
+    rows = bom.compute_bom(dv, inp, res)
+    rows = rows if isinstance(rows, list) else rows.get("rows", [])
+    listed = {r.item: r.unit_mass_g for r in rows}
+    assert abs(listed["Tail (printed)"]
+               - weights.tail_mass_kg(t.S_h_m2 + t.S_v_m2) * 1000) < 1e-6
+
+    # the tail must actually be sized against a fuselage -- that is the whole point
+    from tiltrotor.layout import compute_tail
+    bare = compute_tail(dv, inp.target_static_margin)
+    assert t.S_h_m2 > bare.S_h_m2 * 1.05, (
+        f"tail {t.S_h_m2 * 1e4:.1f} cm2 is no bigger than the no-fuselage "
+        f"{bare.S_h_m2 * 1e4:.1f} cm2 -- the Munk couple went missing")
+
+    # and a tandem has no main tail at all
+    assert main_tail(dv, DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)) is None
+
+
+def test_the_nominal_battery_does_not_decide_the_tail():
+    """Why `main_tail` may size against a seed battery instead of the converged one.
+
+    Tail area sets drag, drag sets power, power sets the battery, and the battery sets the
+    fuselage the tail is sized against -- so something has to break the loop. Everyone
+    breaking it the SAME way is what makes the aircraft one aircraft; this bounds the
+    price of breaking it at all.
+    """
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import main_tail
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1)
+    areas = [main_tail(dv, inp, bk).S_h_m2 for bk in (0.8, 1.2, 1.6, 2.0, 2.6, 3.2)]
+    spread = (max(areas) - min(areas)) / min(areas)
+    assert spread < 0.10, (
+        f"tail area moves {spread:.1%} across a 4x battery range; the seed is no longer "
+        "a harmless way to break the sizing loop and it has to be iterated instead")
+    # the seed must sit inside that range, not at an edge
+    seed = main_tail(dv, inp).S_h_m2
+    assert min(areas) <= seed <= max(areas)

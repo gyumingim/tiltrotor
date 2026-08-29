@@ -515,8 +515,8 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     # parasite drag, and sets the static margin. None for tandem / disabled.
     tail_kg, static_margin = 0.0, 0.0
     if inp.add_tail and inp.n_wings == 1:
-        from .layout import compute_tail
-        tail = compute_tail(dv, inp.target_static_margin)
+        from .layout import main_tail
+        tail = main_tail(dv, inp)
         tail_kg = weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2)
         extra_CDA += TAIL_CF * 2 * (tail.S_h_m2 + tail.S_v_m2)  # flat-plate wetted drag
         static_margin = tail.static_margin

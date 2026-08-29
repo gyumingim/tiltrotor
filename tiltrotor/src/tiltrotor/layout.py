@@ -175,19 +175,56 @@ class TandemFin:
 BATTERY_KG_FOR_CG_SEED = 1.6
 
 
+def nominal_fuselage_m(dv: DesignVars, inp: DesignInputs,
+                       battery_kg: float | None = None):
+    """(L, W, H, solid volume, fineness) of the pod, from a battery mass.
+
+    The tail and the tandem neutral point both need the fuselage BEFORE the battery has
+    converged -- tail area sets drag, drag sets power, power sets the battery -- so they
+    size against a nominal one. `BATTERY_KG_FOR_CG_SEED` is that nominal. What matters
+    is that every consumer uses the same one; the error against the converged battery is
+    measured in `test_tail_is_one_tail`.
+    """
+    bk = BATTERY_KG_FOR_CG_SEED if battery_kg is None else float(battery_kg)
+    v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
+    L, W, H = fuselage_dims_m((v_pay + bk / BATTERY_DENSITY + AVIONICS_VOLUME_M3) * PACKING_MARGIN)
+    return L, W, H, L * W * H * FUS_SHAPE_FACTOR, L / max(1e-6, 0.5 * (W + H))
+
+
+def main_tail(dv: DesignVars, inp: DesignInputs, battery_kg: float | None = None):
+    """THE monoplane tail. Everyone who touches a tail gets this one.
+
+    `compute_tail` takes OPTIONAL fuselage arguments and six call sites split into two
+    camps over whether to pass them. Measured on the reference monoplane:
+
+        without the fuselage (mission, bom, verify, jsbsim, slipstream)   S_h 321.3 cm2
+        with it (compute_layout, and so solid and the drawings)           S_h 379.7 cm2
+
+    18% of the primary stabiliser. The fuselage Munk couple is destabilising, so a tail
+    sized without it is sized against the wrong opposing moment -- and it was the SMALL
+    one that `mission` charged mass and drag for, that AVL was handed to produce every
+    stability derivative, that `jsbsim` read Cmq and Cm_de off, and that the BOM told the
+    builder to make, while `solid` drew the big one.
+
+    Returns None when the configuration has no tail (tandem, or `add_tail` off).
+    """
+    if not (inp.add_tail and inp.n_wings == 1):
+        return None
+    _, _, _, vol, fine = nominal_fuselage_m(dv, inp, battery_kg)
+    return compute_tail(dv, inp.target_static_margin, fus_volume_m3=vol,
+                        fus_fineness=fine)
+
+
 def tandem_np_mac(dv: DesignVars, inp: DesignInputs, battery_kg: float | None = None) -> float:
     """Neutral point of a TANDEM, as a fraction of MAC."""
     from .config import REAR_WING_X_LE_OVER_ROOT
     from .geometry import _trapezoid_chords
     from .stability_buildup import tandem_neutral_point
-    bk = BATTERY_KG_FOR_CG_SEED if battery_kg is None else float(battery_kg)
-    v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
-    L, W, H = fuselage_dims_m((v_pay + bk / BATTERY_DENSITY + AVIONICS_VOLUME_M3) * PACKING_MARGIN)
+    _, _, _, vol, fine = nominal_fuselage_m(dv, inp, battery_kg)
     c_root_half, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
     return tandem_neutral_point(
         dv, x_le_rear_over_mac=REAR_WING_X_LE_OVER_ROOT * c_root_half / dv.mean_chord_m,
-        fus_volume_m3=L * W * H * FUS_SHAPE_FACTOR,
-        fus_fineness=L / max(1e-6, 0.5 * (W + H)))["np_mac"]
+        fus_volume_m3=vol, fus_fineness=fine)["np_mac"]
 
 
 def tandem_cg_mac(dv: DesignVars, inp: DesignInputs, battery_kg: float | None = None) -> float:
@@ -404,13 +441,11 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     fus_h, fus_w, fus_len = H_m * MM, W_m * MM, L_m * MM
 
     # --- tail FIRST: it sets where the CG has to be (see compute_tail.cg_mac) ---
-    tail = None
-    if inp.add_tail and inp.n_wings == 1:
-        # Pass the SOLID pod volume (not its bounding box) so the tail is sized
-        # against the destabilising body couple it actually has to overcome.
-        v_pod = L_m * W_m * H_m * FUS_SHAPE_FACTOR
-        tail = compute_tail(dv, inp.target_static_margin, fus_volume_m3=v_pod,
-                            fus_fineness=L_m / max(1e-6, 0.5 * (W_m + H_m)))
+    # `main_tail` sizes against the SOLID pod volume (not its bounding box), so the tail
+    # meets the destabilising body couple it actually has to overcome -- and against the
+    # NOMINAL battery, because `mission` must charge this same tail before the battery
+    # exists. One tail, one aeroplane.
+    tail = main_tail(dv, inp)
     # A TANDEM has no tail because the rear wing is the stabiliser -- but until
     # 2026-08-29 that meant it had no static margin either: `cg_mac` fell through to
     # X_AC_WING, the single-wing aerodynamic centre, which is not a margin, it is the
@@ -419,12 +454,12 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     # area-weighted result and `stability_buildup` already had every piece of it.
     tandem_np = None
     if tail is None and inp.n_wings == 2:
-        tandem_np = {"np_mac": tandem_np_mac(dv, inp, res.battery_kg)}
+        tandem_np = {"np_mac": tandem_np_mac(dv, inp)}
 
     if tail is not None:
         cg_mac = tail.cg_mac
     elif tandem_np is not None:
-        cg_mac = tandem_cg_mac(dv, inp, res.battery_kg)
+        cg_mac = tandem_cg_mac(dv, inp)
     else:
         cg_mac = X_AC_WING
 
@@ -482,7 +517,7 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     m_tail = (weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2) * cal) if tail else 0.0
     x_fin = None
     if tail is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
-        _fin = tandem_fin(dv, inp, res.battery_kg, mat)
+        _fin = tandem_fin(dv, inp, mat=mat)
         m_tail = (_fin.fin_mass_kg + _fin.boom_mass_kg) * cal
         # fin at its quarter chord; boom mass at its own mid-length
         x_fin = ((_fin.fin_mass_kg * (_fin.x_le_mm + 0.25 * _fin.c_v_mm)

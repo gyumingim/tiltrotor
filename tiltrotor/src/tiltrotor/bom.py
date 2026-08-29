@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from . import propulsion, weights
 from .config import DesignInputs, DesignVars, TiltConfig
-from .layout import compute_tail
+from .layout import main_tail
 from .mission import Result
 
 # Conceptual component-mass estimates (g) for off-the-shelf electronics.
@@ -107,7 +107,7 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
     rows.append(BomRow("Structure", "Wing (printed)", 1,
                        weights.wing_mass_kg(dv, inp.material) * 1000,
                        f"{inp.material.name} walls{inp.material.n_walls} infill{inp.material.infill_fraction*100:.0f}%"))
-    tail = compute_tail(dv, inp.target_static_margin) if (inp.add_tail and inp.n_wings == 1) else None
+    tail = main_tail(dv, inp)
     if tail is not None:
         rows.append(BomRow("Structure", "Tail (printed)", 1,
                            weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2) * 1000, ""))
@@ -116,7 +116,7 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
         # them and `solid` draws them -- and until 2026-08-29 the parts list had neither,
         # so a builder reading the BOM would not have made them.
         from .layout import tandem_fin
-        _fin = tandem_fin(dv, inp, res.battery_kg)
+        _fin = tandem_fin(dv, inp)
         rows.append(BomRow("Structure", "Fin (printed)", 1,
                            _fin.fin_mass_kg * 1000,
                            f"{_fin.b_v_mm:.0f}x{_fin.c_v_mm:.0f}mm, "

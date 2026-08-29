@@ -59,19 +59,73 @@ def test_the_wing_effect_is_small_and_that_is_the_finding():
         "carried; if it is not, that reasoning has expired")
 
 
-def test_the_tail_stays_clear_of_the_slipstream():
-    """A washed tail changes STABILITY, not drag, and the clearance here is thin
-    (about 17 mm per side on the reference design). If a design change puts the tail in
-    the wake, tail effectiveness and the static margin need re-deriving — this test is
-    what makes that visible instead of silent."""
+def test_the_washed_tail_is_measured_and_its_effect_is_stabilising():
+    """The tail IS in the slipstream, and this pins what that does.
+
+    This test used to assert the tail stayed clear "by about 17 mm per side". Both halves
+    of that were wrong: it compared a tail sized WITHOUT the fuselage (321 cm2 against the
+    real 380, so 19 mm short in semi-span) to a wake contracted by the HOVER formula
+    R/sqrt(2) (107 mm against the forward-flight 148). Fixing either one alone already
+    puts the tail in the wake.
+
+    Measured now: the tail sits 847 mm behind the front disks, 28% of its span flies at
+    1.166x dynamic pressure, eta_t goes 0.90 -> 0.942 and the neutral point moves 1.6 mm
+    aft. The effect is STABILISING, which is why the tail is still sized power-off: the
+    aircraft has to hold its margin in the glide, when the propwash is gone.
+    """
+    from tiltrotor.stability_buildup import buildup
+    from tiltrotor.layout import compute_layout
     dv, inp, res = _design()
     t = slipstream.tail_in_slipstream(dv, inp, res)
     assert t["tail_span_m"] > 0
-    assert not t["washed"], (
-        f"the horizontal tail now sits inside the rotor slipstream (overlap "
-        f"{t['overlap_m'] * 1000:.0f} mm per side). Tail effectiveness and the static "
-        "margin are computed in clean air and would need re-deriving.")
-    assert t["clearance_m"] > 0
+    assert t["washed"], "the tail left the wake — re-derive, do not just flip this"
+    assert 0.05 < t["overlap_fraction_of_tail"] < 0.9, t["overlap_fraction_of_tail"]
+
+    # propwash RAISES tail effectiveness; anything else means a sign error upstream
+    assert t["eta_t_powered"] > t["eta_t_clean"], (
+        f"propwash lowered eta_t: {t['eta_t_powered']:.4f} vs {t['eta_t_clean']:.4f}")
+
+    lay = compute_layout(dv, inp, res)
+    np_clean = buildup(dv, lay, eta_t=t["eta_t_clean"])["np_mac"]
+    np_pwr = buildup(dv, lay, eta_t=t["eta_t_powered"])["np_mac"]
+    assert np_pwr > np_clean, "a more effective tail must move the neutral point AFT"
+    shift_mm = (np_pwr - np_clean) * dv.mean_chord_m * 1000
+    assert 0.2 < shift_mm < 15.0, (
+        f"powered neutral-point shift {shift_mm:.2f} mm is outside the range this "
+        "module claims is small enough to report rather than design to")
+
+
+def test_the_wake_reduces_to_the_hover_contraction_at_zero_speed():
+    """`CONTRACTION = 1/sqrt(2)` is the HOVER far-wake ratio and was being used in cruise.
+
+    The forward-flight radius comes from the same continuity relation, so the hover
+    constant has to fall out of it as V -> 0. That limit is the check that the
+    replacement is the same physics and not a new guess. In cruise the two differ by 28%,
+    which is the size of the error being removed.
+    """
+    import math
+    dv, inp, res = _design()
+    far = slipstream.wake_at(dv, inp, res, 50.0)
+    R = dv.rotor_radius_m
+    V = inp.mission.cruise_speed_ms
+    Tc = slipstream.slipstream_state(dv, inp, res)["thrust_coefficient"]
+
+    # far field: q ratio -> 1 + Tc exactly
+    assert abs(far["dynamic_pressure_ratio"] - (1.0 + Tc)) < 1e-6
+
+    # at the disk: radius R, induced velocity half the far-wake value
+    disk = slipstream.wake_at(dv, inp, res, 0.0)
+    assert abs(disk["radius_m"] - R) < 1e-9
+    assert abs(disk["induced_local_ms"] - 0.5 * far["induced_far_ms"]) < 1e-9
+
+    # V -> 0 is the hover limit: r_far/R -> 1/sqrt(2)
+    w_far = V * (math.sqrt(1.0 + Tc) - 1.0)
+    for v_small in (1e-3, 1e-4):
+        ratio = math.sqrt((v_small + 0.5 * w_far) / (v_small + w_far))
+        assert abs(ratio - slipstream.CONTRACTION) < 1e-3, ratio
+
+    # and in cruise it is emphatically NOT the hover value
+    assert far["radius_m"] > 1.25 * R * slipstream.CONTRACTION
 
 
 if __name__ == "__main__":

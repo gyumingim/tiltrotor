@@ -73,6 +73,26 @@ def geometry_dims(dv: DesignVars, inp: DesignInputs) -> dict:
             "x_LE_offset_mm": x_le * MM,             # wing datum from nose
             "area_mm2": area * MM * MM,
         })
+    # The stabiliser -- an H/V tail on a monoplane, a fin on an aft boom on a tandem.
+    # "All key lengths" said so in the docstring long before it was true here: a user
+    # redrawing from this dict got a wing, a fuselage and four rotors, and no way to know
+    # how big the surface that makes it stable is.
+    from .layout import main_tail, tandem_fin
+    tail_dims = None
+    _t = main_tail(dv, inp)
+    if _t is not None:
+        tail_dims = {"kind": "H+V tail", "S_h_mm2": _t.S_h_m2 * MM * MM,
+                     "S_v_mm2": _t.S_v_m2 * MM * MM, "span_h_mm": _t.b_h_mm,
+                     "chord_h_mm": _t.c_h_mm, "height_v_mm": _t.b_v_mm,
+                     "chord_v_mm": _t.c_v_mm, "arm_mm": _t.arm_mm, "V_H": _t.V_H,
+                     "airfoil": "NACA0012"}
+    elif inp.add_tail and inp.n_wings == 2:
+        _f = tandem_fin(dv, inp)
+        tail_dims = {"kind": "fin on aft boom", "S_v_mm2": _f.S_v_m2 * MM * MM,
+                     "height_v_mm": _f.b_v_mm, "chord_v_mm": _f.c_v_mm,
+                     "x_LE_mm": _f.x_le_mm, "arm_mm": _f.arm_mm, "V_V": _f.V_V,
+                     "boom_len_mm": _f.boom_len_mm,
+                     "boom_x_start_mm": _f.x_rear_te_mm, "airfoil": "NACA0012"}
     return {
         "airfoil": dv.airfoil,
         "sweep_deg": dv.sweep_deg,
@@ -84,6 +104,7 @@ def geometry_dims(dv: DesignVars, inp: DesignInputs) -> dict:
         "n_rotors": inp.n_rotors,
         "tilt": inp.tilt.value,
         "wings": wings,
+        "tail": tail_dims,
     }
 
 

@@ -239,7 +239,7 @@ def test_the_tandem_part_drawing_shows_the_fin_it_is_asked_to_build():
                     cells[r[0]] = r[1]
     matplotlib.pyplot.close(fig)
 
-    fin = tandem_fin(dv, inp, res.battery_kg)
+    fin = tandem_fin(dv, inp)
     assert cells, "PART 4/4 has no dimension table at all"
     assert cells["Fin height b_v"] == f"{fin.b_v_mm:.0f} mm"
     assert cells["Boom length"] == f"{fin.boom_len_mm:.0f} mm"

@@ -24,7 +24,7 @@ import aerosandbox.numpy as np
 
 from .config import DesignInputs, DesignVars
 from .geometry import build_airplane, build_wing
-from .layout import X_AC_WING, compute_tail
+from .layout import X_AC_WING, main_tail
 from .mission import Result
 
 _BIN = Path(__file__).resolve().parents[2] / "bin"
@@ -71,7 +71,7 @@ def _full_airplane(dv: DesignVars, inp: DesignInputs, x_cg_mac: float | None = N
                              airfoil=fin_af)]))
         return ap
 
-    t = compute_tail(dv, inp.target_static_margin)
+    t = main_tail(dv, inp)
     x_cg = X_AC_WING * dv.mean_chord_m
     arm = t.arm_mm / 1000.0
     wing = build_wing("Main", dv.wing_area_m2, dv)
@@ -95,7 +95,7 @@ def _full_airplane(dv: DesignVars, inp: DesignInputs, x_cg_mac: float | None = N
 
 def _ctrl_airplane(dv: DesignInputs, inp: DesignInputs, elev=0.0, rud=0.0):
     """Wing + tail with elevator (H-stab) and rudder (V-stab) control surfaces."""
-    t = compute_tail(dv, inp.target_static_margin)
+    t = main_tail(dv, inp)
     x_cg = X_AC_WING * dv.mean_chord_m
     arm = t.arm_mm / 1000.0
     wing = build_wing("Main", dv.wing_area_m2, dv)
