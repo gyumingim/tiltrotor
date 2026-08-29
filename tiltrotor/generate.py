@@ -167,6 +167,19 @@ def main():
         # samples are hover stall). They are inputs, so a reader cannot see them in the
         # planform line above -- and both defaults are dominated, so they are worth
         # printing whether or not the optimiser was allowed to choose them.
+        # Mass growth factor: what a gram of added kit actually costs in MTOW. Every mass
+        # trade needs it first, and leaving it out produced a wrong answer in this repo's
+        # own tandem-fin analysis on 2026-08-29 (184 g priced, 319 g measured).
+        try:
+            from tiltrotor.mission import mass_growth_factor
+            _g = mass_growth_factor(dv, inp)
+            if _g["available"]:
+                _pts = ", ".join(f"+{p['delta_kg']*1000:.0f}g:{p['growth_factor']:.2f}x"
+                                 for p in _g["points"] if p.get("feasible"))
+                w(f"mass growth factor (dMTOW per kg added): {_pts}  "
+                  "[not a constant -- use the point nearest your trade]")
+        except Exception as _e:
+            w(f"mass growth factor: skipped ({type(_e).__name__})")
         w(f"blade sigma {inp.rotor_solidity:.3f} | tip speed {inp.rotor_tip_speed_ms:.0f}m/s"
           + ("" if inp.rotor_solidity_candidates or inp.rotor_tip_speed_candidates
              else "  [fixed inputs; not searched]"))

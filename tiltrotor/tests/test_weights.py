@@ -87,3 +87,43 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_the_mass_growth_factor_is_reported_and_is_not_a_constant():
+    """Adding a gram costs more than a gram, and this repo forgot that in its own analysis.
+
+    A tandem fin was priced at 184 g on 2026-08-29 and its MTOW cost hand-computed as
+    184 g; the measured cost was 319 g, because heavier means more hover power means a
+    bigger pack means heavier again. Nothing in the tool reported the growth factor, so
+    there was nothing to check the arithmetic against.
+
+    It is deliberately reported at several deltas rather than as one number: on the
+    FRONT2 monoplane it runs 2.29 / 2.47 / 2.61 at +50 / +100 / +200 g, and on the ALL4
+    monoplane it runs the other way (3.06 / 2.34 / 1.23) as the design meets its own
+    limits. A single figure would be wrong somewhere on that range.
+    """
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.mission import mass_growth_factor
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    g = mass_growth_factor(dv, DesignInputs(tilt=TiltConfig.FRONT2))
+
+    assert g["available"], g.get("reason")
+    pts = [p for p in g["points"] if p.get("feasible")]
+    assert len(pts) >= 2, "need at least two deltas to show the factor is not constant"
+
+    for p in pts:
+        assert p["growth_factor"] > 1.0, (
+            f"a growth factor of {p['growth_factor']:.2f} at +{p['delta_kg']*1000:.0f} g "
+            "means added mass costs LESS than itself, which would mean the battery "
+            "shrinks when the aircraft gets heavier")
+        assert p["growth_factor"] < 6.0, (
+            f"growth factor {p['growth_factor']:.2f} -- above about 5 the sizing loop is "
+            "close to not converging and the design is on the edge of a mass spiral")
+
+    lo, hi = g["growth_factor_range"]
+    assert hi >= lo
+    assert "not a constant" in g["note"].lower(), (
+        "the note must say the factor varies; quoting one number is how the 184 g/319 g "
+        "error happened")

@@ -380,6 +380,59 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         return None, {"reason": f"prop model failed: {exc}"}
 
 
+def mass_growth_factor(dv, inp, deltas=(0.05, 0.10, 0.20)) -> dict:
+    """dMTOW per kg ADDED — the number every mass trade needs first.
+
+    Adding mass to a battery-sized aircraft costs more than the mass: heavier means more
+    hover power means a bigger pack means heavier again. Nothing here reported that, and
+    on 2026-08-29 the omission produced a wrong answer in this repo's own analysis --
+    a tandem fin was priced at 184 g and its MTOW cost hand-computed as 184 g. The
+    measured cost was 319 g.
+
+    Reported at SEVERAL deltas on purpose, because the factor is not a constant. On the
+    FRONT2 monoplane it runs 2.29 at +50 g, 2.47 at +100 g and 2.61 at +200 g; on the
+    ALL4 monoplane it goes the other way (3.06 / 2.34 / 1.23) as the design runs into
+    its own limits. A single quoted number would be wrong somewhere on that range, so
+    the caller gets the curve and the delta each point belongs to.
+
+    Perturbs PAYLOAD, which is the question a designer actually asks ("what does another
+    100 g of kit cost me?"). Note that `payload_kg` is one of `uq.UNCERTAIN`'s variables,
+    so this is the right tool for a DETERMINISTIC trade and the wrong one for probing a
+    reliability analysis -- the sampler would overwrite it.
+    """
+    from dataclasses import replace as _replace
+    base = evaluate(dv, inp)
+    if not base.feasible:
+        return {"available": False, "reason": "baseline design does not close"}
+    rows = []
+    for d in deltas:
+        try:
+            pert = _replace(inp, mission=_replace(inp.mission,
+                                                  payload_kg=inp.mission.payload_kg + d))
+            r = evaluate(dv, pert)
+            if not r.feasible:
+                rows.append({"delta_kg": d, "feasible": False})
+                continue
+            rows.append({"delta_kg": d, "feasible": True,
+                         "mtow_kg": float(r.mtow_kg),
+                         "growth_factor": float((r.mtow_kg - base.mtow_kg) / d)})
+        except Exception:
+            rows.append({"delta_kg": d, "feasible": False})
+    usable = [r for r in rows if r.get("feasible")]
+    return {
+        "available": bool(usable),
+        "baseline_mtow_kg": float(base.mtow_kg),
+        "points": rows,
+        "growth_factor_small": usable[0]["growth_factor"] if usable else None,
+        "growth_factor_range": ((min(r["growth_factor"] for r in usable),
+                                 max(r["growth_factor"] for r in usable))
+                                if usable else None),
+        "note": ("dMTOW per kg of payload added. NOT a constant -- quoted per delta "
+                 "because it varies by a factor of two across the sampled range on some "
+                 "configurations. Use the point nearest the mass you are trading."),
+    }
+
+
 def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
              tol: float = 1e-3) -> Result:
     ap = build_airplane(dv, n_wings=inp.n_wings)
