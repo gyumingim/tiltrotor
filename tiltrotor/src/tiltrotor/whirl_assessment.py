@@ -24,7 +24,8 @@ THE CHAIN (blade Southwell nu -> gimbal whirl -> delta-3)
 --------------------------------------------------------
 1. ``blade_structure.blade_dynamics`` -> ``gimbal_freq_ratio_computed`` (the real
    blade flap ``nu`` from ``omega_flap^2 = omega_nr^2 + K*Omega^2``).
-2. ``whirl_flutter_flap`` run TWICE: once with the historically-ASSUMED ``nu=1.1``
+2. ``whirl_flutter_flap`` run TWICE: once with the ASSUMED ratio
+   (``config.GIMBAL_FREQ_RATIO_ASSUMED``)
    and once with the REAL computed ``nu`` — the shift is the headline result. Its
    embedded ``rigid_baseline`` supplies the rigid Houbolt-Reed speed for free.
 3. ``whirl_delta3`` run with the REAL ``nu``: a realistic ``delta3=-15 deg`` (what
@@ -40,7 +41,7 @@ ladder:
 key                     what it is
 ======================  =====================================================
 ``rigid``               rigid proprotor (no flap) — Houbolt-Reed baseline
-``flap_assumed_nu``     +gimbal flap, guessed ``nu=1.1`` (the old, soft number)
+``flap_assumed_nu``     +gimbal flap, the assumed ratio (the old, soft number)
 ``flap_real_nu``        +gimbal flap, REAL computed ``nu`` (the key fidelity gain)
 ``flap_real_nu_delta3_realistic``  +real ``nu`` + realistic ``delta3=-15 deg``
 ``flap_real_nu_delta3_best``       +real ``nu`` + the best delta-3 in the sweep
@@ -193,9 +194,10 @@ def whirl_assessment(dv, inp, res) -> dict:
 
     # one-line honest conclusion, assembled from the computed numbers ----------
     if clears_bare_design:
-        assumed_clause = (f"the assumed nu=1.1 falsely failed at {v_flap_assumed:.1f}"
+        assumed_clause = (f"the assumed nu={nu_assumed:.2f} falsely failed at "
+                          f"{v_flap_assumed:.1f}"
                           if v_flap_assumed < v_req else
-                          f"the assumed nu=1.1 gave {v_flap_assumed:.1f}")
+                          f"the assumed nu={nu_assumed:.2f} gave {v_flap_assumed:.1f}")
         verdict = (
             f"CLEARS on the real blade stiffness alone: with the COMPUTED flap "
             f"nu={nu_real:.2f} the gimbal whirl speed is {v_flap_real:.1f} m/s "

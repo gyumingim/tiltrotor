@@ -276,6 +276,10 @@ def robust_shortfall(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     # Whirl flutter, both floors. Leaving these out would have made this report the very
     # thing it exists to prevent -- a summary of what was missed that itself misses some.
     from .whirl_flutter_flap import whirl_flutter_flap
+    # the SAME gimbal ratio `_robust_penalty` enforces (the assumed one -- see the note
+    # there on why the computed value is not used). A report that names a shortfall the
+    # optimiser is not charging, or misses one it is, is the reported-vs-enforced split
+    # this function exists to prevent.
     wff = whirl_flutter_flap(dv, inp, res)
     m_flap = wff["margin_vs_required"]
     m_rigid = wff["rigid_baseline"]["margin_vs_required"]
@@ -339,9 +343,29 @@ def _robust_penalty(dv: DesignVars, inp: DesignInputs, res: Result, gust: dict) 
     #     both clearance floors for the price of one ~6 ms analytic eval.
     #       - RIGID floor: keep the original optimistic screen (>= WHIRL_MARGIN_TARGET).
     #       - FLAP floor (the BINDING tiltrotor driver): the flap-regressing mode must
-    #         clear FLAP_WHIRL_MARGIN_TARGET * V_required.  Graded, because the design
-    #         box cannot fully clear it (see the constant's note) — this pushes toward
-    #         the stiffest achievable low-AR wing and the smallest feasible rotor.
+    #         clear FLAP_WHIRL_MARGIN_TARGET * V_required.
+    #
+    # WHICH gimbal ratio? Not settled, and NOT settled in the optimiser's favour.
+    #
+    # `whirl_assessment` says the blade's COMPUTED nu supersedes the assumed one and that
+    # the assumed value "falsely failed" -- and on the searched optimum the difference is
+    # a flap-whirl speed of 17.98 m/s (assumed 1.05) against 54.55 m/s (computed 1.294),
+    # i.e. an unclearable constraint against one that clears with 49% margin. That is a
+    # large relaxation to take on trust, so it was checked before taking it, and it does
+    # not survive the check:
+    #
+    #   `blade_structure` computes nu from CANTILEVER_B1L2 -- the first cantilever
+    #   bending mode of a blade rigidly attached at the root. That is a HINGELESS rotor's
+    #   flap frequency. A GIMBALLED proprotor's nu is set by the gimbal spring and sits
+    #   near 1.0-1.1 by construction, which is where the assumed value comes from. The
+    #   tool calls this rotor gimballed (`whirl_assessment`'s own rationale says
+    #   "gimballed proprotor, ideal gimbal") and computes nu as if it were not.
+    #
+    # The two numbers are for two different hubs, so preferring the higher one would
+    # relax a whirl-flutter constraint on the strength of hardware this design may not
+    # have. Whirl flutter is destructive and the hub type is a BUILD decision nobody has
+    # recorded, so the constraint stays on the conservative (assumed, gimballed) ratio
+    # until that decision is made. See the user-decision list in STATUS.md.
     wff = whirl_flutter_flap(dv, inp, res)
     m_flap = wff["margin_vs_required"]
     m_rigid = wff["rigid_baseline"]["margin_vs_required"]
