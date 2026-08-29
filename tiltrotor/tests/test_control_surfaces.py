@@ -337,3 +337,48 @@ def test_the_solid_is_the_aeroplane_the_numbers_describe():
         # and the CAD discs must straddle both stations, not sit at one
         assert rb.min.X < xs[0] + lay.rotor_radius_mm, tag
         assert rb.max.X > xs[1] - lay.rotor_radius_mm, tag
+
+
+def test_both_avl_models_are_the_same_aeroplane():
+    """`verify` builds TWO AVL airplanes and they disagreed about where things are.
+
+    `_full_airplane` (stability derivatives, neutral point) takes its geometry from
+    `geometry.build_airplane` and `layout.tandem_fin`. `_ctrl_airplane` (elevator and
+    rudder power) derived its own from the equivalent tail's ARM -- and on a tandem that
+    arm measures to 0.25 of the AIRCRAFT MAC while the panel's aerodynamic centre is at
+    0.25 of the PANEL chord, so it put the rear wing 25 mm aft (0.3651 m against 0.3401)
+    and the fin 346 mm forward (0.3295 against 0.6762). Two AVL models of one aeroplane.
+
+    Placing the fin correctly doubled the tandem's rudder power, 0.00108 to 0.00219,
+    which is what a fin at its real arm is worth.
+    """
+    import dataclasses
+    from tiltrotor import verify
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
+    for n_wings, sigma in ((1, 0.11), (2, 0.12)):
+        inp = dataclasses.replace(
+            DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings), rotor_solidity=sigma)
+        ctrl = verify._ctrl_airplane(dv, inp)
+        full = verify._full_airplane(dv, inp)
+
+        def stations(ap):
+            return sorted(round(float(w.xsecs[0].xyz_le[0]), 4) for w in ap.wings)
+
+        s_ctrl, s_full = stations(ctrl), stations(full)
+        assert len(s_ctrl) == len(s_full), (
+            f"n_wings={n_wings}: control model has {len(s_ctrl)} surfaces, the full "
+            f"model {len(s_full)}")
+        for a, b in zip(s_ctrl, s_full):
+            assert abs(a - b) < 1e-3, (
+                f"n_wings={n_wings}: the two AVL models put surfaces at {s_ctrl} and "
+                f"{s_full} -- they are not the same aeroplane")
+
+        # and the chords must match too, not just the stations
+        c_ctrl = sorted(round(float(w.xsecs[0].chord), 4) for w in ctrl.wings)
+        c_full = sorted(round(float(w.xsecs[0].chord), 4) for w in full.wings)
+        for a, b in zip(c_ctrl, c_full):
+            assert abs(a - b) < 1e-3, (
+                f"n_wings={n_wings}: chords {c_ctrl} vs {c_full}")

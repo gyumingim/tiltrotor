@@ -112,20 +112,43 @@ def _ctrl_airplane(dv: DesignInputs, inp: DesignInputs, elev=0.0, rud=0.0):
     t = equivalent_tail(dv, inp)
     if t is None:
         return _full_airplane(dv, inp)          # nothing to hinge a control surface on
+    from .geometry import wing_panels
     n_wings = int(getattr(inp, "n_wings", 1) or 1)
     x_cg = design_cg_mac(dv, inp) * dv.mean_chord_m
     arm = t.arm_mm / 1000.0
-    # the FRONT panel for a tandem, the whole wing for a monoplane
-    wing = build_wing("Main", dv.wing_area_m2 / n_wings, dv)
     fin = asb.Airfoil(_NACA0012)
+    # the FRONT panel for a tandem, the whole wing for a monoplane
+    panels = wing_panels(dv, n_wings)
+    wing = build_wing("Main", panels[0][0], dv)
     c_h, b_h = t.c_h_mm / 1000, t.b_h_mm / 1000
-    xh = x_cg + arm - 0.25 * c_h
-    htail = asb.Wing(name="Htail", symmetric=True, xsecs=[
-        asb.WingXSec(xyz_le=[xh, 0, 0], chord=c_h, airfoil=fin, control_surfaces=[
-            asb.ControlSurface(name="elev", symmetric=True, deflection=elev, hinge_point=0.65)]),
-        asb.WingXSec(xyz_le=[xh, b_h / 2, 0], chord=c_h, airfoil=fin)])
+    if n_wings == 2:
+        # The rear wing IS the panel `geometry.build_airplane` builds -- same station,
+        # same taper, same section -- with an elevator hinged on it. Deriving it from the
+        # equivalent tail's arm instead put it 25 mm aft (0.3651 m against 0.3401),
+        # because that arm measures to 0.25 of the AIRCRAFT MAC while the panel's
+        # aerodynamic centre is at 0.25 of the PANEL chord; and building it as a
+        # constant-chord slab of the panel's MEAN chord gave 0.100 m where the real root
+        # is 0.1361. Two AVL models of one aeroplane is what this avoids.
+        htail = build_wing("Htail", panels[1][0], dv, x_le=panels[1][1])
+        htail.xsecs[0].control_surfaces = [
+            asb.ControlSurface(name="elev", symmetric=True, deflection=elev,
+                               hinge_point=0.65)]
+    else:
+        xh = x_cg + arm - 0.25 * c_h
+        htail = asb.Wing(name="Htail", symmetric=True, xsecs=[
+            asb.WingXSec(xyz_le=[xh, 0, 0], chord=c_h, airfoil=fin, control_surfaces=[
+                asb.ControlSurface(name="elev", symmetric=True, deflection=elev,
+                                   hinge_point=0.65)]),
+            asb.WingXSec(xyz_le=[xh, b_h / 2, 0], chord=c_h, airfoil=fin)])
     c_v, h_v = t.c_v_mm / 1000, t.b_v_mm / 1000
-    xv = x_cg + arm - 0.25 * c_v
+    if n_wings == 2:
+        # the fin goes where `layout.tandem_fin` sizes it and `solid` draws it -- the
+        # equivalent tail's arm is the REAR WING's, and using it put the fin at 0.330 m
+        # against the 0.676 m the rest of the tool has it at
+        from .layout import tandem_fin
+        xv = tandem_fin(dv, inp).x_le_mm / 1000.0
+    else:
+        xv = x_cg + arm - 0.25 * c_v
     vtail = asb.Wing(name="Vtail", symmetric=False, xsecs=[
         asb.WingXSec(xyz_le=[xv, 0, 0], chord=c_v, airfoil=fin, control_surfaces=[
             asb.ControlSurface(name="rud", symmetric=False, deflection=rud, hinge_point=0.60)]),
