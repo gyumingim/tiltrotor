@@ -396,3 +396,62 @@ def test_every_structural_module_sizes_the_same_panel():
         f"below the monoplane wing's {st_m.bending_EI_Nm2:.2f} -- half the chord should "
         "cost far more than half the EI, so the panel split has stopped reaching here")
     assert st_t.tip_deflection_mm > 2.0 * st_m.tip_deflection_mm
+
+
+def test_the_structural_model_does_not_price_the_infill():
+    """5% gyroid infill is 386 g of wing that the bending model cannot see.
+
+    `compute_structures` builds its section from the shell walls and the carbon spar:
+    I = w*t_w*h^2/2 + t_w*h^3/6 with t_w = n_walls * line_width. The infill is nowhere
+    in it, so EI comes out at 234.08 Nm2 for infill 0%, 2%, 3%, 5% and 8% alike, while
+    the wing mass runs 812.5 g -> 1430.6 g across that range.
+
+    Closing the weight loop, that is not a small lever: infill 0.05 -> 0.03 takes the
+    searched optimum from 7.173 kg to 6.735 kg -- 265 g UNDER the class ceiling, with a
+    HIGHER safety factor (1.834 against 1.722, because the aircraft is lighter and the
+    stiffness did not change) and V-n slack of +4.0% against +0.8%. Every deterministic
+    constraint is satisfied.
+
+    IT IS NOT A SAVING, and this test is here so nobody reads it as one. Infill is not
+    carried for bending -- it is carried for SKIN BUCKLING, and nothing in this tool
+    prices that: `fem3d` models solid PLA and says so ("trivially safe; the real
+    infill+skin structure needs a shell model"), and `fem_shell` notes that the real
+    print "also has infill+ribs" it does not model. A design that gets under the ceiling
+    by deleting mass the tool cannot evaluate is the same pattern this session spent the
+    day removing -- an unmodelled area making a configuration look good.
+
+    What would settle it is a shell buckling model with the infill in it. Until then the
+    default stays at 5%.
+    """
+    import dataclasses
+    from tiltrotor import mission, structures, weights
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
+    base = dataclasses.replace(DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1),
+                               rotor_solidity=0.11)
+    ref = mission.evaluate(dv, base)
+    assert ref.feasible, ref.reason
+
+    eis, masses = [], []
+    for infill in (0.0, 0.03, 0.05, 0.08):
+        mat = dataclasses.replace(base.material, infill_fraction=infill)
+        inp = dataclasses.replace(base, material=mat)
+        st = structures.compute_structures(dv, inp, ref)      # same weight throughout
+        eis.append(st.bending_EI_Nm2)
+        masses.append(weights.wing_mass_kg(dv, mat, 1) * 1000)
+
+    assert max(eis) - min(eis) < 1e-9, (
+        f"the bending model now responds to infill ({eis}) -- if a shell/buckling "
+        "term has been added, the infill trade can finally be evaluated and the note "
+        "in this test should be replaced by that evaluation")
+    assert max(masses) - min(masses) > 400.0, (
+        f"infill stopped costing mass ({masses}); the trade this test describes has "
+        "changed shape")
+
+    # the default must stay where it is until something prices buckling
+    assert abs(base.material.infill_fraction - 0.05) < 1e-9, (
+        "the infill default moved. If that is because a buckling model now justifies "
+        "it, good -- say so here; if it is because the mass saving looked free, it is "
+        "not: nothing in this tool evaluates what the infill is carried for")
