@@ -111,6 +111,26 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
     if tail is not None:
         rows.append(BomRow("Structure", "Tail (printed)", 1,
                            weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2) * 1000, ""))
+    elif inp.add_tail and inp.n_wings == 2:
+        # A TANDEM's fin and its boom. `mission` charges their mass, `layout` balances
+        # them and `solid` draws them -- and until 2026-08-29 the parts list had neither,
+        # so a builder reading the BOM would not have made them.
+        from .config import REAR_WING_X_LE_OVER_ROOT
+        from .geometry import _trapezoid_chords
+        from .layout import compute_tandem_fin, compute_layout as _cl
+        _lay = _cl(dv, inp, res)
+        _c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+        _fin = compute_tandem_fin(dv, _lay.x_cg_mm / 1000.0,
+                                  REAR_WING_X_LE_OVER_ROOT * _c_root + _c_root,
+                                  inp.material)
+        rows.append(BomRow("Structure", "Fin (printed)", 1,
+                           _fin.fin_mass_kg * 1000,
+                           f"{_fin.b_v_mm:.0f}x{_fin.c_v_mm:.0f}mm, "
+                           f"S_v {_fin.S_v_m2*1e4:.0f}cm2"))
+        rows.append(BomRow("Structure", "Tail boom (carbon tube)", 1,
+                           _fin.boom_mass_kg * 1000,
+                           f"{_fin.boom_len_mm:.0f}mm x OD"
+                           f"{weights.BOOM_CARBON_OD_MM:.0f}mm"))
     fus_boom_g = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * 1000
     rows.append(BomRow("Structure", "Fuselage+booms (printed)", 1, fus_boom_g, ""))
     # Carbon spar rod threaded through the printed wing segments (align + strength).

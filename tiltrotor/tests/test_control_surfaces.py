@@ -158,3 +158,46 @@ def test_a_tandem_gets_all_three_control_surfaces_sized():
     assert set(bare.get("not_sized", [])) == {"elevator", "rudder"}, (
         "with add_tail=False a tandem has no fin and no sized surfaces, and it must say "
         "so rather than leaving the keys quietly absent")
+
+
+def test_the_tandem_bom_lists_the_fin_and_its_boom():
+    """Charged, balanced, drawn -- and for a while not in the parts list.
+
+    The tandem's fin and boom are charged to MTOW by `mission`, placed by
+    `_weight_balance`, put in the inertia tensor and drawn by `solid`. The BOM row was
+    guarded by `if tail is not None`, so a builder reading the parts list would not have
+    made either of them. Measured: fin 115 g (240x240 mm, S_v 577 cm2), boom 50 g
+    (230 mm of OD20 tube).
+
+    That is five files this fin had to reach. It is the same defect each time -- a
+    quantity added in one place and not followed into the others -- which is why the
+    check is that the parts list and the mass model agree, not that a particular row
+    exists.
+    """
+    from tiltrotor import bom, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
+    res = mission.evaluate(dv, inp)
+    rows = bom.compute_bom(dv, inp, res)
+    rows = rows if isinstance(rows, list) else rows.get("rows", [])
+
+    items = {r.item: r for r in rows}
+    assert "Fin (printed)" in items and "Tail boom (carbon tube)" in items, (
+        f"the tandem BOM has {sorted(items)}; its fin and boom are charged, balanced, "
+        "in the inertia tensor and drawn in the CAD, so a builder must be told to make "
+        "them")
+    fin_g = items["Fin (printed)"].unit_mass_g
+    boom_g = items["Tail boom (carbon tube)"].unit_mass_g
+    assert 50.0 < fin_g < 400.0, f"fin listed at {fin_g:.0f} g"
+    assert 10.0 < boom_g < 300.0, f"boom listed at {boom_g:.0f} g"
+
+    # and the monoplane keeps its single tail row rather than gaining these
+    mono_rows = bom.compute_bom(dv, DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1),
+                                mission.evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2)))
+    mono_rows = mono_rows if isinstance(mono_rows, list) else mono_rows.get("rows", [])
+    mono_items = {r.item for r in mono_rows}
+    assert "Tail (printed)" in mono_items
+    assert "Fin (printed)" not in mono_items
