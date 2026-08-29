@@ -125,6 +125,41 @@ def neutral_point(*, x_ac_wing: float, V_H: float, eta_t: float, de_da: float,
     }
 
 
+# --- VLM calibration of the tandem's rear-panel downwash ----------------------------
+# The DATCOM correlation `downwash_gradient` is for a small horizontal TAIL well behind a
+# wing. A tandem's rear panel is the same size as the front and about 1.7 MAC behind, so
+# the correlation is being extrapolated -- and the analytic model also gives the FRONT
+# panel clean air, omitting the upwash the rear one induces on it. Both errors push the
+# neutral point aft.
+#
+# Measured against AVL on 9 tandem geometries (panel AR 16-26, arm l/b 0.10-0.30, taper
+# 0.47, span 2 m, sweep 0.9 deg), the effective downwash the VLM implies is 1.78-2.51x
+# the DATCOM value, and the ratio moves systematically with both variables:
+#
+#     ratio = 0.8933 * AR_panel^0.1231 * (l/b)^-0.2766      max err 1.5%, rms 0.8%
+#
+# With it the analytic neutral point tracks AVL to ~0.005 MAC across that box; without
+# it, it sits 0.13-0.15 MAC AFT of the VLM -- which on the reference tandem meant a
+# static margin of 0.150 designed against a real 0.011. This is an EFFECTIVE downwash: it
+# absorbs the front-panel upwash and the unequal effective panel slopes as well as the
+# rear-panel downwash proper, because those are what the single term has to stand in for.
+# Outside the sampled box the ratio is clamped to the range that was measured.
+TANDEM_DOWNWASH_VLM_A = 0.8933
+TANDEM_DOWNWASH_VLM_P_AR = 0.1231
+TANDEM_DOWNWASH_VLM_P_ARM = -0.2766
+TANDEM_DOWNWASH_RATIO_BOUNDS = (1.70, 2.60)
+
+
+def tandem_downwash_ratio(ar_panel: float, arm_over_span: float) -> float:
+    """VLM/DATCOM effective-downwash ratio for a tandem's rear panel (see above)."""
+    ar = max(1e-6, float(ar_panel))
+    lb = max(1e-6, float(arm_over_span))
+    r = (TANDEM_DOWNWASH_VLM_A * ar ** TANDEM_DOWNWASH_VLM_P_AR
+         * lb ** TANDEM_DOWNWASH_VLM_P_ARM)
+    lo, hi = TANDEM_DOWNWASH_RATIO_BOUNDS
+    return min(hi, max(lo, r))
+
+
 def tandem_neutral_point(dv, *, x_le_rear_over_mac: float, eta_rear: float = 0.95,
                          x_ac_frac: float | None = None,
                          fus_volume_m3: float | None = None,
@@ -161,8 +196,11 @@ def tandem_neutral_point(dv, *, x_le_rear_over_mac: float, eta_rear: float = 0.9
     x_front = x_ac_frac                                   # MAC from the front LE
     x_rear = x_le_rear_over_mac + x_ac_frac
 
-    de_da = downwash_gradient(ar_half, dv.taper, (x_rear - x_front) * mac, dv.span_m,
-                              tail_height_m=0.0, sweep_c4_deg=dv.sweep_deg)
+    de_da_datcom = downwash_gradient(ar_half, dv.taper, (x_rear - x_front) * mac,
+                                     dv.span_m, tail_height_m=0.0,
+                                     sweep_c4_deg=dv.sweep_deg)
+    _ratio = tandem_downwash_ratio(ar_half, (x_rear - x_front) * mac / dv.span_m)
+    de_da = min(0.95, de_da_datcom * _ratio)
 
     w_front = S_half * CLa * 1.0 * 1.0                    # clean air, full q
     w_rear = S_half * CLa * eta_rear * (1.0 - de_da)
@@ -178,12 +216,18 @@ def tandem_neutral_point(dv, *, x_le_rear_over_mac: float, eta_rear: float = 0.9
         "np_clean_mac": np_clean,
         "fuselage_shift_mac": -fus_shift,
         "de_da_rear": de_da,
+        "de_da_rear_datcom": de_da_datcom,
+        "de_da_vlm_ratio": _ratio,
         "rear_weight_fraction": w_rear / (w_front + w_rear),
         "x_ac_front_mac": x_front, "x_ac_rear_mac": x_rear,
         "CL_alpha_panel": CLa, "panel_aspect_ratio": ar_half,
         "method": ("tandem neutral point: area-weighted AC with the rear panel "
-                   "discounted by DATCOM downwash and eta_rear, minus the Munk "
-                   "fuselage couple (Nelson ch.2; Etkin & Reid ch.2)"),
+                   "discounted by an EFFECTIVE downwash and eta_rear, minus the Munk "
+                   "fuselage couple (Nelson ch.2; Etkin & Reid ch.2). The downwash is "
+                   "the DATCOM value scaled by `tandem_downwash_ratio`, a VLM "
+                   "calibration over panel AR 16-26 and arm/span 0.10-0.30 -- DATCOM "
+                   "alone is a small-tail correlation and put the neutral point "
+                   "0.13-0.15 MAC aft of AVL on this class of geometry"),
     }
 
 

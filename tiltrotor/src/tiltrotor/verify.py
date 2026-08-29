@@ -24,7 +24,7 @@ import aerosandbox.numpy as np
 
 from .config import DesignInputs, DesignVars
 from .geometry import build_airplane, build_wing
-from .layout import X_AC_WING, main_tail
+from .layout import X_AC_WING, design_cg_mac, main_tail
 from .mission import Result
 
 _BIN = Path(__file__).resolve().parents[2] / "bin"
@@ -186,7 +186,12 @@ def verify(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     }
 
     # --- AVL: real 3D VLM — induced CD at cruise CL + neutral point / SM ---
-    ap = _full_airplane(dv, inp)
+    # The CG this CONFIGURATION is designed to. `_full_airplane` defaults to X_AC_WING
+    # (0.25 MAC), which is where a monoplane's CG lands by construction but is 0.556 MAC
+    # forward of a tandem's -- so the AVL static margin reported below was measured about
+    # a point the tandem does not balance at.
+    _cg_mac = design_cg_mac(dv, inp)
+    ap = _full_airplane(dv, inp, x_cg_mac=_cg_mac)
     alphas = [1.0, 3.0, 5.0]
     CLs, CDs, Xnps = [], [], []
     mid = None
@@ -196,7 +201,7 @@ def verify(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
         CLs.append(r["CL"]); CDs.append(r["CD"]); Xnps.append(r["Xnp"])
         if a == 3.0:
             mid = r
-    x_cg = X_AC_WING * MAC
+    x_cg = _cg_mac * MAC
     xnp_mean = float(np.nanmean(Xnps))
     avl = {
         "CD_ind_at_cruiseCL": _interp_at(target_CL, CLs, CDs),

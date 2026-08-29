@@ -193,3 +193,77 @@ def test_the_tandem_neutral_point_behaves_like_a_tandem():
     bodied = tandem_neutral_point(dv, x_le_rear_over_mac=2.0, fus_volume_m3=0.006)
     assert bodied["np_mac"] < clean["np_mac"]
     assert bodied["fuselage_shift_mac"] < 0.0
+
+
+def test_the_analytic_neutral_point_agrees_with_the_vlm_for_both_configurations():
+    """The monoplane's analytic NP matched AVL to 0.004 MAC. The tandem's was 0.14 out.
+
+    `downwash_gradient` is the USAF DATCOM correlation for a small horizontal TAIL well
+    behind a wing. A tandem's rear panel is the same size as the front and about 1.7 MAC
+    behind, and the analytic model additionally gives the FRONT panel clean air -- it has
+    no term for the upwash the rear panel induces on it. Both omissions push the neutral
+    point aft, and measured against AVL they did: analytic 0.982 MAC against a VLM 0.843,
+    so a tandem designed to a 0.150 static margin really had about 0.011.
+
+    `tandem_downwash_ratio` is the VLM calibration that closes it -- 9 geometries over
+    panel AR 16-26 and arm/span 0.10-0.30, fitted to 1.5% max error. What is checked here
+    is the AGREEMENT, per configuration, because that is the claim; the monoplane is the
+    control that says the machinery was never the problem.
+
+    The tandem's residual is the fuselage: AVL is given no body, so the analytic result
+    keeps its Munk shift (-0.026 MAC) that the VLM cannot see. That is the whole
+    remaining gap, which is why the bound below is tighter for the like-for-like number.
+    """
+    import dataclasses
+    from tiltrotor import mission, verify
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import compute_layout
+
+    if not verify.binaries_available():
+        import pytest
+        pytest.skip("AVL not available")
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    cases = (("monoplane", DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1)),
+             ("tandem", dataclasses.replace(
+                 DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2), rotor_solidity=0.12)))
+    for tag, inp in cases:
+        res = mission.evaluate(dv, inp)
+        assert res.feasible, f"{tag}: {res.reason}"
+        lay = compute_layout(dv, inp, res)
+        avl_np = verify.verify(dv, inp, res)["avl"]["Xnp_m"] / dv.mean_chord_m
+        gap = lay.np_mac - avl_np
+        assert abs(gap) < 0.05, (
+            f"{tag}: analytic neutral point {lay.np_mac:.4f} MAC against AVL "
+            f"{avl_np:.4f} -- {gap:+.4f} MAC apart. A static margin designed against a "
+            "neutral point the VLM does not agree with is not a margin")
+        # and the analytic answer must not be OPTIMISTIC: a neutral point aft of the
+        # VLM's is a margin the aircraft does not have
+        assert gap < 0.02, (
+            f"{tag}: the analytic neutral point is {gap:+.4f} MAC AFT of AVL's, which "
+            "overstates the static margin by that much")
+
+
+def test_the_tandem_downwash_calibration_is_bounded_and_monotone():
+    """The VLM ratio is a fit, so its shape and its limits are what must hold.
+
+    Measured ratios ran 1.78-2.51 over the sampled box (panel AR 16-26, arm/span
+    0.10-0.30), rising with panel aspect ratio and falling with arm. Both directions are
+    physical: a higher-AR wing has less far-field downwash so the small-tail correlation
+    under-reads it by more, and the near-field enhancement decays with distance. Outside
+    the box the ratio is clamped rather than extrapolated.
+    """
+    from tiltrotor.stability_buildup import (TANDEM_DOWNWASH_RATIO_BOUNDS,
+                                             tandem_downwash_ratio)
+    lo, hi = TANDEM_DOWNWASH_RATIO_BOUNDS
+    for ar in (16.0, 20.86, 26.0):
+        for lb in (0.105, 0.165, 0.295):
+            r = tandem_downwash_ratio(ar, lb)
+            assert lo <= r <= hi, f"AR {ar} l/b {lb} -> {r:.3f} outside {lo}-{hi}"
+    # monotone in each variable, inside the box
+    assert tandem_downwash_ratio(26.0, 0.165) > tandem_downwash_ratio(16.0, 0.165)
+    assert tandem_downwash_ratio(20.86, 0.105) > tandem_downwash_ratio(20.86, 0.295)
+    # clamped, not extrapolated, far outside it
+    assert tandem_downwash_ratio(200.0, 0.001) == hi
+    assert tandem_downwash_ratio(1.0, 50.0) == lo
