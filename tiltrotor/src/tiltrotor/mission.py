@@ -520,6 +520,27 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
         tail_kg = weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2)
         extra_CDA += TAIL_CF * 2 * (tail.S_h_m2 + tail.S_v_m2)  # flat-plate wetted drag
         static_margin = tail.static_margin
+    elif inp.add_tail and inp.n_wings == 2:
+        # A TANDEM needs a fin on an aft boom -- the rear wing is the pitch surface but
+        # nothing gives it directional stability, and without one AVL returns Cn_beta
+        # +0.001 against +0.060 for the monoplane. Sized to the SAME V_V the monoplane's
+        # fin is, so the two are asked for the same directional stiffness; the boom
+        # station is swept because fin area falls with arm while boom mass rises, and
+        # the total has an interior minimum (166 g on the reference tandem).
+        #
+        # Charging it here is the point. Until 2026-08-29 the tandem's mass and
+        # reliability advantages were measured on an aircraft carrying no fin at all.
+        from .config import REAR_WING_X_LE_OVER_ROOT
+        from .geometry import _trapezoid_chords
+        from .layout import compute_tandem_fin, X_AC_WING
+        _c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+        _fin = compute_tandem_fin(dv, X_AC_WING * dv.mean_chord_m,
+                                  REAR_WING_X_LE_OVER_ROOT * _c_root + _c_root,
+                                  inp.material)
+        tail_kg = _fin.fin_mass_kg + _fin.boom_mass_kg
+        extra_CDA += TAIL_CF * 2 * _fin.S_v_m2
+        # boom parasite area: a slender tube, wetted pi*d*L against the same flat-plate cf
+        extra_CDA += TAIL_CF * math.pi * (weights.BOOM_CARBON_OD_MM / 1000.0)                      * (_fin.boom_len_mm / 1000.0)
 
     # The drag polar depends only on geometry and speed, not on weight, so
     # compute it once. The weight loop below just re-reads CD at the new

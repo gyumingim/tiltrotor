@@ -154,6 +154,61 @@ class Tail:
     cg_mac: float = X_AC_MAC_FRAC   # CG station that holds sm_target for this tail
 
 
+@dataclass
+class TandemFin:
+    """Vertical fin on an aft boom, for the tandem. There is no horizontal tail: the
+    rear wing is the pitch surface (see `stability_buildup.tandem_neutral_point`)."""
+    S_v_m2: float; b_v_mm: float; c_v_mm: float
+    x_le_mm: float          # fin LE, from the front wing LE
+    arm_mm: float           # CG -> fin AC
+    boom_len_mm: float      # aft of the rear wing's trailing edge
+    V_V: float
+    fin_mass_kg: float; boom_mass_kg: float
+
+
+def compute_tandem_fin(dv: DesignVars, x_cg_m: float, x_rear_te_m: float,
+                       mat, v_v_target: float = V_TAIL_VOLUME) -> TandemFin:
+    """Size a tandem's fin AND choose where to put it, by minimising fin + boom mass.
+
+    A tandem has no tail, so nothing was sizing a fin -- and measured 2026-08-29 the
+    geometry had no vertical surface at all: Cn_beta +0.00103 against +0.0605 for the
+    monoplane, yaw damping essentially absent. The reliability and mass numbers the
+    tandem was winning on were measured on an aircraft that cannot hold a heading.
+
+    Where the fin goes is a real trade and it has an interior optimum, because the two
+    costs pull opposite ways: a fin further aft has a longer arm and needs LESS area
+    (S_v = V_V*S*b/arm), but the boom carrying it gets heavier. Measured on the
+    reference tandem, fin LE from the front wing:
+
+        0.40 m (at the rear wing)   S_v 0.125 m^2   fin 250 g + boom   6 g = 256 g
+        0.70 m                      S_v 0.056 m^2   fin 113 g + boom  71 g = 184 g
+        1.00 m                      S_v 0.036 m^2   fin  73 g + boom 137 g = 210 g
+
+    So it is swept rather than asserted. `V_V` defaults to the same coefficient the
+    monoplane's fin is sized to, so the two configurations are asked for the same
+    directional stiffness rather than being compared at different ones.
+    """
+    from . import weights
+    S, b = dv.wing_area_m2, dv.span_m
+    best = None
+    x = max(x_rear_te_m, x_cg_m + 0.05)
+    while x <= x_cg_m + 1.2:
+        arm = x - x_cg_m
+        S_v = v_v_target * S * b / arm
+        m_fin = weights.tail_mass_kg(S_v)
+        boom_len = max(0.0, x - x_rear_te_m)
+        m_boom = weights.printed_boom_mass_kg(boom_len, 1, mat) if boom_len > 0 else 0.0
+        tot = m_fin + m_boom
+        if best is None or tot < best[0]:
+            best = (tot, x, arm, S_v, m_fin, m_boom, boom_len)
+        x += 0.01
+    tot, x, arm, S_v, m_fin, m_boom, boom_len = best
+    b_v = math.sqrt(AR_VTAIL * S_v)
+    return TandemFin(S_v_m2=S_v, b_v_mm=b_v * MM, c_v_mm=(S_v / b_v) * MM,
+                     x_le_mm=x * MM, arm_mm=arm * MM, boom_len_mm=boom_len * MM,
+                     V_V=v_v_target, fin_mass_kg=m_fin, boom_mass_kg=m_boom)
+
+
 def compute_tail(dv: DesignVars, sm_target: float,
                  fus_volume_m3: float | None = None,
                  fus_fineness: float | None = None) -> Tail:

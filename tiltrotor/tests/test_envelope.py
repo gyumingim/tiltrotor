@@ -463,16 +463,36 @@ def test_the_tandem_declares_that_it_has_no_fin():
 
     dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
-    ap = geometry.build_airplane(dv, n_wings=2)
-    names = [w.name for w in ap.wings]
-    assert not any("v" in n.lower() and "tail" in n.lower() for n in names), (
-        f"the tandem geometry now has {names}; if a fin was added, size it, charge its "
-        "mass, and re-run the tandem-vs-monoplane trade before trusting either number")
+    # RESOLVED the same day: the fin was sized, given to AVL, and charged. What this
+    # now locks is that it stayed. `build_airplane` is still lifting surfaces only --
+    # the fin is added in `verify._full_airplane`, exactly as the monoplane's tail is.
+    from tiltrotor import mission, verify
+    from tiltrotor.config import DesignInputs, TiltConfig
 
-    src = inspect.getsource(dossier)
-    assert "NO VERTICAL SURFACE" in src, (
-        "the dossier stopped saying the tandem has no fin. Its reliability and mass "
-        "numbers were measured on an aircraft that cannot hold a heading")
-    assert "281 g" in src or "2.6x" in src, (
-        "the dossier stopped pricing the fin. Without that number the tandem's mass "
-        "advantage reads as free")
+    lift_only = geometry.build_airplane(dv, n_wings=2)
+    assert [w.name for w in lift_only.wings] == ["Front", "Rear"]
+
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
+    ap = verify._full_airplane(dv, inp, x_cg_mac=0.807)
+    assert any(w.name == "Vtail" for w in ap.wings), (
+        "the tandem lost its fin again. Without one AVL returns Cn_beta +0.001 against "
+        "+0.060 for the monoplane -- an aircraft that cannot hold a heading, whose "
+        "lateral modes still report 'stable' because that check reads eigenvalue signs")
+
+    # and the fin has to be PAID for, not just drawn
+    from tiltrotor.layout import compute_tandem_fin
+    from tiltrotor.config import REAR_WING_X_LE_OVER_ROOT
+    from tiltrotor.geometry import _trapezoid_chords
+    c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+    fin = compute_tandem_fin(dv, 0.25 * dv.mean_chord_m,
+                             REAR_WING_X_LE_OVER_ROOT * c_root + c_root, inp.material)
+    assert fin.fin_mass_kg + fin.boom_mass_kg > 0.05, "the fin weighs nothing"
+    no_fin = mission.evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2,
+                                               add_tail=False))
+    with_fin = mission.evaluate(dv, inp)
+    assert with_fin.mtow_kg > no_fin.mtow_kg + 0.15, (
+        f"the tandem's fin costs only {(with_fin.mtow_kg-no_fin.mtow_kg)*1000:.0f} g of "
+        "MTOW; it was 334 g (166 g of hardware times the ~2x growth factor), and a "
+        "cheaper fin means it stopped being charged somewhere")
+    assert with_fin.cruise_LD < no_fin.cruise_LD, (
+        "the fin and its boom must cost cruise L/D as well as mass")

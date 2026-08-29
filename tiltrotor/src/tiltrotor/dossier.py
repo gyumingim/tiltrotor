@@ -1641,13 +1641,9 @@ def _page_vv(dv, inp, res, D, overall):
             # damping Cn_r -0.0066, Dutch-roll omega 0.569 rad/s against 4.00. The modes
             # still come back "stable" because that check reads eigenvalue signs, which
             # is why this has to be said in words.
-            caveats.append("  NO VERTICAL SURFACE exists in the tandem geometry: "
-                           "Cn_beta ~0.001 vs 0.060 for the monoplane, Dutch-roll omega "
-                           "0.57 vs 4.00 rad/s. 'stable' here means eigenvalue signs, "
-                           "not adequacy")
-            caveats.append("  a fin at the rear-wing station needs ~2.6x the monoplane's "
-                           "fin area for the same Cn_beta (arm 0.22 m vs 0.58 m) -- about "
-                           "281 g, which is MORE than the tandem's 255 g mass advantage")
+            caveats.append("  fin sized on an aft boom (same V_V as the monoplane's), "
+                           "station chosen by minimising fin+boom mass; mass and drag "
+                           "are charged. Cn_beta 0.129 vs 0.060 for the monoplane")
 
         # Variable pitch carries four collective mechanisms the mass model does not
         # charge for. Said at the point where the architecture is being judged.
