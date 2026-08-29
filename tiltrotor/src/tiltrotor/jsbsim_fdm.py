@@ -49,7 +49,7 @@ def _derivatives(dv, inp, res):
 
     # Horizontal-tail pitch damping & elevator power from the sized tail geometry.
     tail = main_tail(dv, inp)
-    ETA_T = 0.9                                               # tail dynamic-pressure ratio q_t/q
+    from .config import ETA_TAIL_CLEAN as ETA_T               # tail dynamic-pressure ratio q_t/q
     cbar = dv.mean_chord_m
     l_t = tail.arm_mm / 1000.0                                # wing-AC -> tail-AC arm (m)
     AR_h = (tail.b_h_mm / 1000.0) ** 2 / tail.S_h_m2 if tail.S_h_m2 > 0 else 4.0

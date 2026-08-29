@@ -126,7 +126,8 @@ def neutral_point(*, x_ac_wing: float, V_H: float, eta_t: float, de_da: float,
 
 
 def tandem_neutral_point(dv, *, x_le_rear_over_mac: float, eta_rear: float = 0.95,
-                         x_ac_frac: float = 0.25, fus_volume_m3: float | None = None,
+                         x_ac_frac: float | None = None,
+                         fus_volume_m3: float | None = None,
                          fus_fineness: float | None = None) -> dict:
     """Neutral point of a TANDEM, where the rear wing is the stabiliser.
 
@@ -150,6 +151,8 @@ def tandem_neutral_point(dv, *, x_le_rear_over_mac: float, eta_rear: float = 0.9
 
     Returns fractions of MAC measured from the FRONT wing's leading edge.
     """
+    from .config import X_AC_MAC_FRAC
+    x_ac_frac = X_AC_MAC_FRAC if x_ac_frac is None else float(x_ac_frac)
     S_half = dv.wing_area_m2 / 2.0
     ar_half = dv.span_m ** 2 / S_half            # each panel keeps the full span
     CLa = 2.0 * math.pi * ar_half / (ar_half + 2.0)
@@ -184,10 +187,13 @@ def tandem_neutral_point(dv, *, x_le_rear_over_mac: float, eta_rear: float = 0.9
     }
 
 
-def buildup(dv, lay, *, eta_t: float = 0.9, x_ac_wing: float = 0.25,
+def buildup(dv, lay, *, eta_t: float | None = None, x_ac_wing: float | None = None,
             fus_shape_factor: float | None = None) -> dict:
     """Full buildup straight from the design variables and the computed layout."""
+    from .config import ETA_TAIL_CLEAN, X_AC_MAC_FRAC
     from .layout import FUS_SHAPE_FACTOR
+    eta_t = ETA_TAIL_CLEAN if eta_t is None else float(eta_t)
+    x_ac_wing = X_AC_MAC_FRAC if x_ac_wing is None else float(x_ac_wing)
     sf = FUS_SHAPE_FACTOR if fus_shape_factor is None else fus_shape_factor
     t = getattr(lay, "tail", None)
     S, MAC, b, AR = dv.wing_area_m2, dv.mean_chord_m, dv.span_m, dv.aspect_ratio

@@ -351,7 +351,7 @@ class PBox:
 #   (handled by apply_monotone, which reflects the grid), keeping SF's quantile
 #   function non-decreasing.
 
-_LOAD_LIMIT_REF = 3.5     # load factor at which structures.py reports the stress
+from .loadcases import MANOEUVRE_LIMIT_N as _LOAD_LIMIT_REF   # structures.py's reference n
 _PLA_STRENGTH_INTERVAL_MPA = (30.0, 58.5)   # Ezeh & Susmel 2018 pooled FDM-PLA UTS spread
 _FDM_KNOCKDOWN_INTERVAL = (0.45, 0.70)      # around structures.FDM_STRENGTH_KNOCKDOWN=0.55
 

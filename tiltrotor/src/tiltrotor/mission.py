@@ -274,7 +274,11 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
                                        n_stations=CRUISE_BEMT_STATIONS, section=_sec)
             info["hover_thrust_margin"] = sat["max_thrust_N"] / t_hover - 1.0
             info["max_static_thrust_N"] = sat["max_thrust_N"]
+            # ONSET of saturation, not an argmax: the curve plateaus rather than peaks,
+            # so the argmax was decided by float ties (see max_static_thrust).
             info["thrust_peak_collective_deg"] = sat["at_collective_deg"]
+            info["thrust_saturation_onset_deg"] = sat["saturation_onset_deg"]
+            info["thrust_plateau_flatness"] = sat["plateau_flatness"]
         except Exception:
             info["hover_thrust_margin"] = None
 

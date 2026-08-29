@@ -256,9 +256,10 @@ def _flap_state_matrix(V, P):
     return A
 
 
-def whirl_flutter_flap(dv, inp, res, gimbal_freq_ratio: float = 1.05,
+def whirl_flutter_flap(dv, inp, res, gimbal_freq_ratio: float | None = None,
                        v_max: float = 200.0, v_step: float = 0.5,
-                       dive_factor: float = 1.4, flutter_margin: float = 1.15) -> dict:
+                       dive_factor: float | None = None,
+                       flutter_margin: float | None = None) -> dict:
     """Gimballed-proprotor whirl-flutter screen (pylon + rotor flap), vs the rigid baseline.
 
     Builds the coupled 4-DOF (nacelle pitch/yaw + cyclic gimbal flap) model on the
@@ -279,6 +280,10 @@ def whirl_flutter_flap(dv, inp, res, gimbal_freq_ratio: float = 1.05,
     speed, AND the full rigid baseline dict under ``rigid_baseline`` plus the
     flap/rigid speed ratio.
     """
+    from .config import DIVE_FACTOR, FLUTTER_MARGIN, GIMBAL_FREQ_RATIO_ASSUMED
+    gimbal_freq_ratio = GIMBAL_FREQ_RATIO_ASSUMED if gimbal_freq_ratio is None else float(gimbal_freq_ratio)
+    dive_factor = DIVE_FACTOR if dive_factor is None else float(dive_factor)
+    flutter_margin = FLUTTER_MARGIN if flutter_margin is None else float(flutter_margin)
     P = _flap_pylon_params(dv, inp, res, gimbal_freq_ratio)
     Omega, R = P["Omega"], P["R"]
     nu = P["nu"]

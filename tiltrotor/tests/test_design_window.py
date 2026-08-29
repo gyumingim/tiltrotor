@@ -320,21 +320,32 @@ def test_the_cruise_rpm_band_is_anchored_on_a_flown_design_point():
 
 
 def test_thrust_ceiling_is_the_curve_maximum_not_an_asserted_collective():
-    """`hover_thrust_margin` is the blade's thrust CEILING over what hover asks for, and
-    the ceiling is where the thrust-vs-collective curve peaks. It used to be read at a
-    flat +25 deg offset instead.
+    """`hover_thrust_margin` is the blade's thrust CEILING over what hover asks for.
 
-    That offset lands in a different place on every blade. Measured with the scan, the
-    peak sits at 23.3 deg for the elliptical blade, 20.4 deg for the linear one -- and
-    at 8.8 deg for the Betz blade, whose 1/x root runs the highest local lift
-    coefficient and separates first. So the asserted offset was reading the Betz blade
-    16 degrees PAST its peak, on the falling side, understating the ceiling of exactly
-    the blade whose ceiling is the binding one.
+    The ceiling is where the thrust-vs-collective curve SATURATES -- and measured on all
+    three chord shapes it saturates onto a PLATEAU, flat to ~1e-7 of the maximum from
+    20 deg to the 35 deg scan edge. It does not peak and fall. `max_static_thrust`
+    reported a strict-`>` argmax over that plateau, which float ties therefore decided:
+    the elliptical blade's reported angle moved 23.3 deg -> 8.75 deg under a 0.66% change
+    in design thrust with the curve shape unchanged, and the linear blade's sat at
+    32.08 deg. Those numbers described nothing.
 
-    This is the other half of the ideal-vs-linear result: on figure of merit at trim the
-    Betz blade WINS (test_bemt_blade_comparison_is_fair_before_it_is_reported); on thrust
-    margin it loses, and hover margin is a design constraint here. The test locks the
-    mechanism -- early stall means an early peak and a lower ceiling -- not the numbers.
+    What is real, measured on the AR-13 blade:
+
+        shape      saturation onset      ceiling
+        ellipse         5.5 deg          20.96 N
+        betz            5.7 deg          18.52 N
+        linear         11.4 deg          24.15 N
+
+    So the Betz penalty is the LOW CEILING, not an early peak -- and the earlier reading
+    of it (that its fat root stalls and so it peaks 16 deg before the others) does not
+    survive the plateau. This is still the other half of the ideal-vs-linear result: on
+    figure of merit at trim the Betz blade WINS
+    (test_bemt_blade_comparison_is_fair_before_it_is_reported); on thrust margin it
+    loses, and hover margin is a design constraint here.
+
+    The test locks the mechanism -- saturation, a low Betz ceiling, and a reported angle
+    that is an ONSET rather than an argmax -- not the numbers.
     """
     from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
     from tiltrotor.mission import evaluate
@@ -345,20 +356,34 @@ def test_thrust_ceiling_is_the_curve_maximum_not_an_asserted_collective():
         res = evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2, blade_chord_shape=shape))
         assert res.feasible, shape
         pi = res.prop_info or {}
-        got[shape] = (pi["thrust_peak_collective_deg"], pi["hover_thrust_margin"])
+        got[shape] = (pi["thrust_peak_collective_deg"], pi["hover_thrust_margin"],
+                      pi["max_static_thrust_N"], pi["thrust_plateau_flatness"])
         assert pi["max_static_thrust_N"] > 0
+        assert pi["thrust_saturation_onset_deg"] == pi["thrust_peak_collective_deg"]
 
-    for shape, (deg, margin) in got.items():
+    for shape, (deg, margin, ceiling, flat) in got.items():
         assert 0.0 < deg < 35.0 - 1e-9, (
-            f"{shape}: thrust peaked at the scan edge ({deg:.1f} deg), so the curve was "
-            "never saturated and this is not a ceiling")
+            f"{shape}: saturation onset at the scan edge ({deg:.1f} deg), so the curve "
+            "was never saturated and this is not a ceiling")
         assert margin > 0.0, f"{shape} cannot lift its own hover thrust"
+        # the plateau is what makes an argmax meaningless; measure it rather than say it
+        assert flat < 1e-4, (
+            f"{shape}: the thrust curve is no longer flat above 60% collective "
+            f"({flat:.2e} of max). If it now peaks and falls, an argmax is meaningful "
+            "again and the onset reasoning in max_static_thrust has to be revisited")
 
-    assert got["betz"][0] < got["ellipse"][0] and got["betz"][0] < got["linear"][0], (
-        "the Betz blade's fat root must stall -- and therefore peak -- earliest; if it "
-        "no longer does, the stall model or the chord normalisation has changed")
-    assert got["betz"][1] < got["linear"][1], (
-        "and peaking earliest must cost it thrust margin against the linear blade")
+    # the real Betz penalty: the LOWEST ceiling of the three, and so the worst margin
+    assert got["betz"][2] < got["ellipse"][2] < got["linear"][2], (
+        "the Betz blade must have the lowest thrust ceiling and the linear the highest: "
+        f"{ {k: round(v[2], 2) for k, v in got.items()} }")
+    assert got["betz"][1] < got["ellipse"][1] < got["linear"][1], (
+        "and the margins must follow the ceilings: "
+        f"{ {k: round(v[1], 4) for k, v in got.items()} }")
+
+    # the linear blade takes the most collective to saturate -- it stalls last
+    assert got["linear"][0] > got["betz"][0] and got["linear"][0] > got["ellipse"][0], (
+        "the linear blade must reach its ceiling LAST: "
+        f"{ {k: round(v[0], 2) for k, v in got.items()} }")
 
 
 def test_the_blade_is_one_part_not_two():
@@ -1537,8 +1562,15 @@ def test_the_tandem_fin_is_in_the_inertia_tensor_and_not_in_the_roll_axis():
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
 
     def inertia(n_wings, add_tail=True):
-        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings, add_tail=add_tail)
+        # sigma 0.12: at the 0.10 default the tandem WITH its fin no longer hovers once
+        # the real wake overlap is charged (propulsion._wing_wake_overlap, 2026-08-29),
+        # and an infeasible design's masses are not a thing to take moments of.
+        import dataclasses
+        inp = dataclasses.replace(
+            DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings, add_tail=add_tail),
+            rotor_solidity=0.12)
         res = mission.evaluate(dv, inp)
+        assert res.feasible, f"n_wings={n_wings} add_tail={add_tail} does not close"
         return fd.inertia_tensor(dv, inp, res, layout.compute_layout(dv, inp, res))
 
     mono = inertia(1)

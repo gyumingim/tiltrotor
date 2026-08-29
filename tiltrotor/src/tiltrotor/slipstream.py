@@ -47,8 +47,8 @@ import math
 CONTRACTION = 1.0 / math.sqrt(2.0)    # momentum-theory far-wake radius ratio, HOVER only
                                       # (`wake_at` is the forward-flight form; this is
                                       # its V -> 0 limit)
-ETA_T_CLEAN = 0.9                     # clean-air tail dynamic-pressure ratio, as used by
-                                      # stability_buildup and jsbsim_fdm (Nelson ch.2)
+from .config import ETA_TAIL_CLEAN as ETA_T_CLEAN   # one baseline, shared with
+                                                   # stability_buildup and jsbsim_fdm
 
 
 def slipstream_state(dv, inp, res, n_powered: int | None = None,
@@ -109,7 +109,7 @@ def wake_at(dv, inp, res, x_downstream_m: float, rho: float = 1.225) -> dict:
             if (V + w_far) > 0 else R * CONTRACTION}
 
 
-def wing_effect(dv, inp, res, oswald_e: float = 0.8) -> dict:
+def wing_effect(dv, inp, res, oswald_e: float | None = None) -> dict:
     """Net drag change from the slipstream washing part of the wing.
 
     Trimming the same weight through a strip of higher dynamic pressure lets the
@@ -117,7 +117,9 @@ def wing_effect(dv, inp, res, oswald_e: float = 0.8) -> dict:
     more profile drag. The two are reported separately because they nearly cancel, and a
     single net number would hide that.
     """
+    from .config import OSWALD_E
     from .layout import nominal_fuselage_m, rotor_positions_m
+    oswald_e = OSWALD_E if oswald_e is None else float(oswald_e)
     st = slipstream_state(dv, inp, res)
     # The pod width the aircraft actually has, not one from a hard-coded 0.5 L battery:
     # it sets the boom lateral station, which is what decides wake/tail overlap.

@@ -215,11 +215,22 @@ def test_the_manoeuvre_limit_has_one_source():
 
     # --- static: no bare-literal manoeuvre limits left ------------------------------
     src = pathlib.Path(structures.__file__).parent
-    NAMES = {"load_factor", "load_limit", "n_limit", "manoeuvre_n", "LOAD_LIMIT_REF"}
+    # Every DECIDED constant, and the parameter names that mean the same quantity.
+    # Not a general "no magic numbers" rule -- only quantities the tool has already
+    # named and given a provenance note, because those are the ones a decision moves.
+    DECIDED = {
+        "loadcases.py": {"MANOEUVRE_LIMIT_N"},
+        "config.py": {"DIVE_FACTOR", "FLUTTER_MARGIN", "GIMBAL_FREQ_RATIO_ASSUMED",
+                      "ETA_TAIL_CLEAN", "OSWALD_E", "X_AC_MAC_FRAC"},
+    }
+    NAMES = {"load_factor", "load_limit", "n_limit", "manoeuvre_n", "LOAD_LIMIT_REF",
+             "_LOAD_LIMIT_REF", "dive_factor", "flutter_margin", "gimbal_freq_ratio",
+             "GIMBAL_FREQ_RATIO_ASSUMED", "eta_t", "ETA_T", "ETA_T_CLEAN",
+             "oswald_e", "OSWALD_E", "x_ac_frac", "x_ac_wing"}
     offenders = []
     for path in sorted(src.glob("*.py")):
-        if path.name == "loadcases.py":
-            continue                                   # the definition itself lives here
+        if path.name in DECIDED:
+            continue                                   # the definitions themselves
         tree = ast.parse(io.open(path, encoding="utf-8").read(), path.name)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

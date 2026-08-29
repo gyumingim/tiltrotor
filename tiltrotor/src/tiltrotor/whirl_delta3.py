@@ -71,7 +71,8 @@ aerodynamic flap-stiffness increment ``dK_delta3 = -M_theta*tan(delta3)`` and th
 companion flap->pylon hub-force cross term — a linear, quasi-steady pitch-flap
 coupling, not the full nonlinear kinematics with blade torsion/lag. The magnitude
 is strip-theory-approximate; the STRUCTURE, sign and TREND (negative delta-3
-stiffens the flap and raises ``V_whirl`` monotonically) are the deliverable, plus a
+stiffens the flap and raises ``V_whirl``; monotonically at this design's computed
+gimbal ratio, though not at every ratio -- see `delta3_sweep`) are the deliverable, plus a
 first go/no-go on how much delta-3 this specific design needs. Not CAMRAD/RCAS.
 
 References
@@ -216,9 +217,10 @@ def _sweep_delta3(P, delta3_deg, Omega, v_max, v_step, pylon_cross=True):
 
 
 def whirl_flutter_delta3(dv, inp, res, delta3_deg: float = -15.0,
-                         gimbal_freq_ratio: float = 1.1,
+                         gimbal_freq_ratio: float | None = None,
                          v_max: float = 200.0, v_step: float = 0.5,
-                         dive_factor: float = 1.4, flutter_margin: float = 1.15,
+                         dive_factor: float | None = None,
+                         flutter_margin: float | None = None,
                          pylon_cross: bool = True) -> dict:
     """Gimballed-proprotor whirl flutter WITH delta-3 pitch-flap coupling.
 
@@ -242,6 +244,10 @@ def whirl_flutter_delta3(dv, inp, res, delta3_deg: float = -15.0,
     flap frequency, the clearance verdict vs the required speed, AND the no-delta-3
     baseline under ``baseline_no_delta3`` plus the delta-3 / baseline speed ratio.
     """
+    from .config import DIVE_FACTOR, FLUTTER_MARGIN, GIMBAL_FREQ_RATIO_ASSUMED
+    gimbal_freq_ratio = GIMBAL_FREQ_RATIO_ASSUMED if gimbal_freq_ratio is None else float(gimbal_freq_ratio)
+    dive_factor = DIVE_FACTOR if dive_factor is None else float(dive_factor)
+    flutter_margin = FLUTTER_MARGIN if flutter_margin is None else float(flutter_margin)
     P = _wff._flap_pylon_params(dv, inp, res, gimbal_freq_ratio)
     Omega, R, nu = P["Omega"], P["R"], P["nu"]
 
@@ -337,9 +343,10 @@ def whirl_flutter_delta3(dv, inp, res, delta3_deg: float = -15.0,
 
 
 def delta3_sweep(dv, inp, res, deltas_deg=(-45, -30, -15, 0, 15),
-                 gimbal_freq_ratio: float = 1.1,
+                 gimbal_freq_ratio: float | None = None,
                  v_max: float = 220.0, v_step: float = 0.5,
-                 dive_factor: float = 1.4, flutter_margin: float = 1.15,
+                 dive_factor: float | None = None,
+                 flutter_margin: float | None = None,
                  pylon_cross: bool = True) -> dict:
     """Sweep delta-3 and answer THE question: can delta-3 alone clear whirl flutter?
 
@@ -354,6 +361,10 @@ def delta3_sweep(dv, inp, res, deltas_deg=(-45, -30, -15, 0, 15),
     the minimum-|delta3|-that-clears, an ``any_clears`` verdict and the delta3=0
     baseline for reference.
     """
+    from .config import DIVE_FACTOR, FLUTTER_MARGIN, GIMBAL_FREQ_RATIO_ASSUMED
+    gimbal_freq_ratio = GIMBAL_FREQ_RATIO_ASSUMED if gimbal_freq_ratio is None else float(gimbal_freq_ratio)
+    dive_factor = DIVE_FACTOR if dive_factor is None else float(dive_factor)
+    flutter_margin = FLUTTER_MARGIN if flutter_margin is None else float(flutter_margin)
     P = _wff._flap_pylon_params(dv, inp, res, gimbal_freq_ratio)
     Omega, R = P["Omega"], P["R"]
 
@@ -419,13 +430,20 @@ def delta3_sweep(dv, inp, res, deltas_deg=(-45, -30, -15, 0, 15),
 
     # Does MORE delta-3 stay safe? `min_abs_delta3_that_clears_deg` only says where the
     # margin is first reached. Everything downstream of it -- "build -20 instead of -15
-    # for margin" -- silently assumes V_whirl keeps rising, and this model is NOT monotone
-    # in delta-3: measured on the baseline there is a local maximum near -17 deg and a
-    # shallow trough bottoming near -21 deg (36.49 -> 36.07 m/s) before the rise resumes.
-    # The dip survives a 10x finer airspeed grid unchanged to 3 significant figures, so it
-    # is a governing-branch switch, not discretisation. Here the trough sits well above
-    # V_required so the advice does not change -- but that is a MEASUREMENT, not a
-    # guarantee, so measure it rather than assume it. 5 deg steps: fine enough to catch a
+    # for margin" -- silently assumes V_whirl keeps rising. Whether it does depends on the
+    # GIMBAL FLAP RATIO, which is why this is measured per run rather than asserted:
+    #
+    #   nu 1.05 (what the optimiser enforces)  -15..-23 deg: 23.22 -> 26.08, monotone
+    #   nu 1.10 (what this module used to      -15..-23 deg: 33.56, 36.38, 36.07, 36.01,
+    #            default to, and nothing else                36.12 -- a local maximum at
+    #            in the tool used)                           -17 and a trough at -21
+    #   nu 1.2548 (the blade's COMPUTED ratio,  -15..-23 deg: 53.00 -> 55.55, monotone
+    #            blade_structure.blade_dynamics)
+    #
+    # So the trough is real at 1.10 and absent at both the ratio the optimiser uses and
+    # the one this aircraft's blade actually has. The dip survives a 10x finer airspeed
+    # grid unchanged to 3 significant figures, so where it appears it is a
+    # governing-branch switch and not discretisation. 5 deg steps: fine enough to catch a
     # re-crossing of any width a builder could hit, ~7 extra eigen-solves.
     clear_contiguous = None
     dip_delta3_deg = None
@@ -474,14 +492,21 @@ def delta3_sweep(dv, inp, res, deltas_deg=(-45, -30, -15, 0, 15),
                    "model; per-delta3 airspeed sweep + eigen-solve, best (max "
                    "V_whirl) and bisected minimum |delta3| that clears V_required"),
         "note": ("Negative delta-3 stiffens the flap and raises V_whirl "
-                 "(tiltrotor/Gaffey sign) -- but NOT monotonically: this note used "
-                 "to claim monotonicity and measurement refuted it. On the baseline "
-                 "there is a local maximum near -15..-17 deg and a shallow trough "
-                 "(~0.6%) bottoming near -21 deg where the governing branch switches, "
-                 "unchanged under a 10x finer airspeed grid. Use "
-                 "clear_region_contiguous, not the sign of delta-3, to decide whether "
-                 "adding coupling beyond the threshold is still safe. Whether a REALISTIC "
-                 "delta-3 (~-15 deg, as on XV-15/V-22) is enough by ITSELF, or "
-                 "whether this design also needs reduced tip speed / stiffer pylon, "
-                 "is answered by min_abs_delta3_that_clears_deg."),
+                 "(tiltrotor/Gaffey sign)"
+                 + (" MONOTONICALLY over the swept points at this gimbal ratio."
+                    if len(non_monotone_at) == 0 else
+                    " -- but NOT monotonically at this gimbal ratio: there is a local "
+                    "maximum and a shallow trough where the governing branch switches, "
+                    "unchanged under a 10x finer airspeed grid.")
+                 + " Monotonicity is a property of nu, not of delta-3 alone: measured on "
+                 "the baseline it holds at nu 1.05 and at the blade's computed 1.2548, "
+                 "and fails at 1.10. Use clear_region_contiguous, not the sign of "
+                 "delta-3, to decide whether adding coupling beyond the threshold is "
+                 "still safe. Whether a REALISTIC delta-3 (~-15 deg, as on XV-15/V-22) "
+                 "is enough BY ITSELF also depends on nu, and strongly: the minimum "
+                 "|delta-3| that clears is 32.1 deg at nu 1.05 (what the optimiser "
+                 "enforces), 13.8 deg at nu 1.10 (which nothing else in the tool used) "
+                 "and 0.0 deg at the blade's computed 1.2548 -- so read "
+                 "min_abs_delta3_that_clears_deg together with gimbal_freq_ratio_nu, "
+                 "never on its own."),
     }

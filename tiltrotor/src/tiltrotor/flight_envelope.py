@@ -148,7 +148,7 @@ def wing_cruise_CL(inp, res) -> float:
     return float(res.cruise_CL) / n_wings
 
 
-def corner_speed_closure(dv, inp, res, rho: float = 1.225) -> dict:
+def corner_speed_closure(dv, inp, res, rho: float | None = None) -> dict:
     """Does the V-n envelope CLOSE — is the manoeuvre corner inside the dive speed?
 
     V_A = V_stall*sqrt(n_max) is where the stall boundary meets the limit load factor;
@@ -167,6 +167,13 @@ def corner_speed_closure(dv, inp, res, rho: float = 1.225) -> dict:
     this aircraft at 20 m/s cruise, the envelope closes only up to AR 10; the design
     the optimiser had converged on (AR 13) missed by 5.9%.
     """
+    # `rho` defaults to the MISSION altitude's density, not sea level. Three of the four
+    # call sites -- including `optimize`, which uses this as a constraint -- left it out
+    # and so evaluated the envelope at 1.225 whatever altitude the mission flies at. At
+    # sea level that is exact; at 2000 m the reported slack is -0.009 against a true
+    # -0.103, an eleven-fold understatement of an envelope that does not close.
+    from . import aero
+    rho = float(aero._atmosphere(inp.mission.altitude_m).density()) if rho is None else float(rho)
     W = float(res.mtow_kg) * G
     S_total = float(dv.span_m) ** 2 / float(dv.aspect_ratio)
     # V_stall must use the area CLmax is REFERENCED TO, not the geometric total. With

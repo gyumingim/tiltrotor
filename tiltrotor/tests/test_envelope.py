@@ -386,9 +386,16 @@ def test_the_tandem_configuration_is_normalised_consistently():
     assert abs(ratio - 2.0) < 1e-6, (
         f"the tandem reference area is {ratio:.3f}x the total, not 2x; the split in "
         "`build_airplane` has changed and every CL comparison needs re-deriving")
+    # same density and g the module uses -- `corner_speed_closure` reads the MISSION
+    # altitude's density rather than a literal 1.225, and a test that keeps its own copy
+    # of either is testing its own arithmetic, not the module's.
+    from tiltrotor import aero as _aero
+    from tiltrotor.flight_envelope import G as _G
+    _rho = float(_aero._atmosphere(DesignInputs(tilt=TiltConfig.FRONT2).mission.altitude_m)
+                 .density())
     v_stall_consistent = math.sqrt(
-        2.0 * two[1].mtow_kg * 9.81
-        / (1.225 * two[0]["clmax_reference_area_m2"] * two[0]["CLmax"]))
+        2.0 * two[1].mtow_kg * _G
+        / (_rho * two[0]["clmax_reference_area_m2"] * two[0]["CLmax"]))
     assert abs(two[0]["V_stall"] - v_stall_consistent) < 1e-6, (
         f"tandem V_stall {two[0]['V_stall']:.3f} is not the consistent "
         f"{v_stall_consistent:.3f}; the total-area/half-area mix is back and the V-n "

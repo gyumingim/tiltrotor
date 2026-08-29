@@ -101,8 +101,7 @@ MIN_SAFETY_FACTOR = 1.6     # wing survives maneuver with POSITIVE ultimate marg
 # (1.5 = bare ultimate factor -> zero margin; 1.6 gives ~+7% for a military airframe)
 
 
-from .config import DIVE_FACTOR       # single source in config.py
-FLUTTER_MARGIN = 1.15         # must clear 1.15 * V_dive (FAR 23.629)
+from .config import DIVE_FACTOR, FLUTTER_MARGIN   # single source in config.py
 # Local 3-D RANS (OpenFOAM, cfd/CFD_RESULTS.md sec.5) found the wing SEPARATES above
 # CL ~0.8 (L/D collapses 13->9). The low-fi polar can't see that stall, so we cap the
 # cruise CL below separation with margin -> the optimizer sizes the wing to cruise

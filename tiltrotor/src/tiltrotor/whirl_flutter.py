@@ -232,7 +232,8 @@ def _whirl_direction(vec, Omega):
 
 
 def whirl_flutter(dv, inp, res, v_max: float = 160.0, v_step: float = 1.0,
-                  dive_factor: float = 1.4, flutter_margin: float = 1.15) -> dict:
+                  dive_factor: float | None = None,
+                  flutter_margin: float | None = None) -> dict:
     """Proprotor whirl-flutter screen for the wingtip nacelle.
 
     Sweeps airspeed, assembles the Houbolt-Reed 2-DOF pitch/yaw pylon model with
@@ -244,6 +245,9 @@ def whirl_flutter(dv, inp, res, v_max: float = 160.0, v_step: float = 1.0,
     required speed (flutter_margin * V_dive, V_dive = dive_factor * V_cruise — the
     same FAR-23.629 rule ``aeroelasticity.aeroelastic_summary`` uses).
     """
+    from .config import DIVE_FACTOR, FLUTTER_MARGIN
+    dive_factor = DIVE_FACTOR if dive_factor is None else float(dive_factor)
+    flutter_margin = FLUTTER_MARGIN if flutter_margin is None else float(flutter_margin)
     from . import aeroelasticity as ae
     from . import bemt
     from .propulsion import rotor_group_mass_per_rotor, rotor_mass_kg

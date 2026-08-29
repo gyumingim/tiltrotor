@@ -178,8 +178,11 @@ CANTILEVER_B1L2 = 1.875104 ** 2   # (beta1*L)^2 = 3.5160, first cantilever mode
 SF_ULT = 1.5            # ultimate safety factor applied to the combined stress
 GRAVITY = 9.81
 
-# The value whirl_flutter_flap.py currently ASSUMES for the gimbal flap ratio.
-GIMBAL_FREQ_RATIO_ASSUMED = 1.1
+# The value the whirl models assume when not handed the blade's computed ratio.
+# This said "the value whirl_flutter_flap.py currently ASSUMES" and was 1.1, while that
+# function defaulted to 1.05 -- so `gimbal_ratio_delta` below reported the gap against a
+# number nothing used. One source now, in config.
+from .config import GIMBAL_FREQ_RATIO_ASSUMED
 
 
 

@@ -128,14 +128,41 @@ def test_delta3_is_not_monotone_and_the_code_no_longer_claims_it_is():
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
     inp = DesignInputs()
     res = evaluate(dv, inp)
-    sw = delta3_sweep(dv, inp, res, deltas_deg=(-15, -17, -19, -21, -23))
+    from tiltrotor.blade_structure import GIMBAL_FREQ_RATIO_ASSUMED, blade_dynamics
+    nu_real = blade_dynamics(dv, inp, res)["gimbal_freq_ratio_computed"]
 
+    # The trough is a property of the GIMBAL RATIO, not of delta-3 alone. It was found
+    # at nu = 1.1, which `whirl_delta3` defaulted to and which nothing else in the tool
+    # used: `whirl_flutter_flap` (and so the optimiser) ran at 1.05, and the blade's
+    # computed ratio is 1.2548. Measured across all three:
+    #     1.05    23.22 -> 26.08                          monotone
+    #     1.10    33.56, 36.38, 36.07, 36.01, 36.12       max at -17, trough at -21
+    #     1.2548  53.00 -> 55.55                          monotone
+    at_11 = delta3_sweep(dv, inp, res, deltas_deg=(-15, -17, -19, -21, -23),
+                         gimbal_freq_ratio=1.10)
+    assert not at_11["monotone_over_swept_points"], (
+        "the -17..-21 deg trough has disappeared AT nu = 1.10, where it was found: "
+        f"{[(p['delta3_deg'], round(p['V_whirl_ms'], 3)) for p in at_11['points']]}. "
+        "Either the flap/pylon model changed or the governing branch no longer "
+        "switches -- re-measure before restoring any general monotonicity claim")
+    assert at_11["non_monotone_at_deg"], "the flag and the list must agree"
+
+    # ... and it is NOT there at the ratio the optimiser enforces, nor at the one this
+    # aircraft's blade has. A builder told "more negative delta-3 always helps" is right
+    # for this blade; the claim just cannot be made ratio-independently.
+    for nu, tag in ((GIMBAL_FREQ_RATIO_ASSUMED, "the ratio the optimiser enforces"),
+                    (nu_real, "the blade's computed ratio")):
+        sw_nu = delta3_sweep(dv, inp, res, deltas_deg=(-15, -17, -19, -21, -23),
+                             gimbal_freq_ratio=nu)
+        assert sw_nu["monotone_over_swept_points"], (
+            f"a trough appeared at nu={nu:.4f} ({tag}): "
+            f"{[(p['delta3_deg'], round(p['V_whirl_ms'], 3)) for p in sw_nu['points']]}"
+            " -- 'build more delta-3 for margin' stops being safe and the module note "
+            "has to say so")
+
+    sw = delta3_sweep(dv, inp, res, deltas_deg=(-15, -17, -19, -21, -23))
     vs = [(p["delta3_deg"], p["V_whirl_ms"]) for p in sw["points"]]
-    assert not sw["monotone_over_swept_points"], (
-        f"the -17..-21 deg trough has disappeared: {vs}. Either the flap/pylon model "
-        "changed or the governing branch no longer switches -- re-measure before "
-        "restoring any monotonicity claim, and update the note if it is now true")
-    assert sw["non_monotone_at_deg"], "the flag and the list must agree"
+    assert vs and all(v > 0 for _, v in vs)
 
     # the claim a builder actually leans on, measured rather than assumed
     assert sw["clear_region_contiguous"] is True, (
@@ -144,13 +171,29 @@ def test_delta3_is_not_monotone_and_the_code_no_longer_claims_it_is():
         "recommendation must say where to stop")
     assert sw["first_dip_below_required_deg"] is None
 
-    # the refuted claim must not come back
-    assert "raises V_whirl monotonically" not in sw["note"], (
-        "the note asserts monotonicity again; measurement refutes it")
-    assert "NOT monotonically" in sw["note"]
+    # the note must report what THIS run measured, not one ratio's answer as a general
+    # claim -- it used to say "NOT monotonically" unconditionally, which is false at the
+    # gimbal ratio the optimiser enforces and at the blade's own.
+    assert ("NOT monotonically" in sw["note"]) == (not sw["monotone_over_swept_points"]), (
+        f"note and measurement disagree: monotone={sw['monotone_over_swept_points']}, "
+        f"note says {'NOT monotone' if 'NOT monotonically' in sw['note'] else 'monotone'}")
 
-    # and the realistic XV-15/V-22 angle clears only just: worth keeping visible
-    assert 12.0 < sw["min_abs_delta3_that_clears_deg"] < 15.0, (
-        f"threshold moved to {sw['min_abs_delta3_that_clears_deg']:.1f} deg; the -15 deg "
-        "flown on the XV-15 and V-22 no longer brackets it, so the 'a standard delta-3 "
-        "is enough' verdict in the dossier needs re-stating")
+    # How much delta-3 this design needs depends ENTIRELY on nu, and the answer crosses
+    # the XV-15/V-22 practice of ~-15 deg in both directions. Reporting one of these
+    # without the ratio is how "a standard delta-3 is enough" became a verdict.
+    thresholds = {}
+    for nu in (1.05, 1.10, nu_real):
+        thresholds[round(nu, 4)] = delta3_sweep(
+            dv, inp, res, gimbal_freq_ratio=nu)["min_abs_delta3_that_clears_deg"]
+    assert thresholds[1.05] > 25.0, (
+        f"nu 1.05 now needs only {thresholds[1.05]:.1f} deg; it needed 32.1, which is "
+        "well beyond the -15 deg flown on the XV-15 and V-22")
+    assert 12.0 < thresholds[1.10] < 16.0, (
+        f"nu 1.10 threshold moved to {thresholds[1.10]:.1f} deg (was 13.8)")
+    assert thresholds[round(nu_real, 4)] < 5.0, (
+        f"the blade's computed nu={nu_real:.4f} now needs "
+        f"{thresholds[round(nu_real, 4)]:.1f} deg of delta-3; it cleared at 0.0, and if "
+        "that has changed the dossier's delta-3 recommendation has to move with it")
+    assert thresholds[1.05] > thresholds[1.10] > thresholds[round(nu_real, 4)], (
+        f"the ordering broke: {thresholds}. A stiffer gimbal (higher nu) must need LESS "
+        "pitch-flap coupling, not more")

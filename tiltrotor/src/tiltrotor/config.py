@@ -21,10 +21,29 @@ X_AC_MAC_FRAC = 0.25              # wing aerodynamic centre, fraction of MAC (th
 # source" that was an unnamed literal buried in a function body. All 0.80 today; single
 # source so they stay that way.
 OSWALD_E = 0.80
+# Clean-air tail dynamic-pressure ratio q_t/q (Nelson ch.2). Three copies: slipstream's
+# ETA_T_CLEAN, jsbsim_fdm's ETA_T and stability_buildup.buildup's eta_t default -- and
+# `slipstream` now computes a POWERED value against it, so they have to share a baseline
+# or that comparison means nothing.
+ETA_TAIL_CLEAN = 0.9
 # V_dive / V_cruise (FAR/CS-23.629). Was defined three times: conversion_corridor,
 # flight_envelope and optimize, two of them commented "matches aeroelasticity.py",
 # which does not define it.
 DIVE_FACTOR = 1.4
+# Flutter/divergence clearance factor (FAR/CS 23.629): every aeroelastic speed must
+# exceed FLUTTER_MARGIN * V_dive. Was a literal 1.15 in optimize plus four more copies
+# in whirl_flutter, whirl_flutter_flap, whirl_delta3 and aeroelasticity.
+FLUTTER_MARGIN = 1.15
+# Gimbal flap frequency ratio the WHIRL MODELS assume when they are not handed the
+# blade's computed one. It was 1.1 in `blade_structure`, described there as "the value
+# whirl_flutter_flap.py currently ASSUMES" -- while that function defaulted to 1.05 and
+# `whirl_delta3` to 1.1 again. Three values for one quantity, and it is not a small
+# lever: measured on the reference design V_flap is 17.98 m/s at 1.05, 25.82 at 1.10 and
+# 49.35 at the blade's COMPUTED 1.2548 (which clears, where the other two do not).
+# Set to 1.05 because that is the value the optimiser has actually been enforcing;
+# whether it should instead use `blade_structure`'s computed ratio is a live question,
+# not something to change silently while removing duplicates.
+GIMBAL_FREQ_RATIO_ASSUMED = 1.05
 # Rear-wing leading edge of a tandem, in root chords of the HALF-area panel. Three files
 # placed that wing and each carried its own `2.5`: `geometry.build_airplane` (what AVL
 # and the polars see), `export._wings` (what the CAD and the drawings see) and

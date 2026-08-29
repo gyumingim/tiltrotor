@@ -144,10 +144,13 @@ def is_aeroelastically_clear(dv, inp, res, v_req: float) -> dict:
             "flutter_ok": flutter_stable, "clear": (v_div >= v_req) and flutter_stable}
 
 
-def aeroelastic_summary(dv, inp, res, dive_factor: float = 1.4,
-                        flutter_margin: float = 1.15) -> dict:
+def aeroelastic_summary(dv, inp, res, dive_factor: float | None = None,
+                        flutter_margin: float | None = None) -> dict:
     """All aeroelastic limits + margins vs the required clearance speed.
     Required: divergence & flutter > flutter_margin * V_dive, V_dive = dive_factor*V_cruise."""
+    from .config import DIVE_FACTOR, FLUTTER_MARGIN
+    dive_factor = DIVE_FACTOR if dive_factor is None else float(dive_factor)
+    flutter_margin = FLUTTER_MARGIN if flutter_margin is None else float(flutter_margin)
     v_cruise = inp.mission.cruise_speed_ms
     v_dive = dive_factor * v_cruise
     v_req = flutter_margin * v_dive                     # must clear this (FAR 23.629)
