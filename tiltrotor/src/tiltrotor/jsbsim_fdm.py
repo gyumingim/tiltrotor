@@ -164,8 +164,35 @@ def simulate_flight(dv, inp, res, dt: float = 1 / 120, t_max: float = 6.0) -> di
         "t": t.tolist(), "alpha_deg": a.tolist(),
         "short_period_omega_rad_s": omega_sp, "short_period_zeta": zeta_sp,
         "n_steps": len(ts),
-        "settled": bool(len(a) and abs(a[-1] - a.mean()) < 0.5),
+        "settled": _has_settled(a),
     }
+
+
+# "Settled" means the DISTURBANCE has decayed, so it is measured against the late
+# response, not against the average of the whole trace. The old test was
+# `abs(a[-1] - a.mean()) < 0.5` -- comparing the final angle to the mean of a decaying
+# transient, which the transient itself pulls away from the settled value. Measured on
+# the AR-9 smoke design: the response runs 5.02 deg -> -0.17 deg, the last quarter swings
+# 0.114 deg peak-to-peak (2.3% of the disturbance) and sits 0.05 deg from its own mean --
+# settled by any reading -- while the full-trace mean is 0.44, so |last - mean| = 0.61
+# and the old criterion called it unsettled. A stiffer tail (the VLM-calibrated one) made
+# the initial transient bigger and tipped it over.
+SETTLE_SWING_FRACTION = 0.10   # late-window peak-to-peak, as a fraction of the disturbance
+SETTLE_DRIFT_DEG = 0.5         # and the final sample must sit on that window's mean
+
+
+def _has_settled(alpha_deg) -> bool:
+    """Has the disturbance decayed by the end of the run?"""
+    import numpy as _np
+    a = _np.asarray(alpha_deg, dtype=float)
+    if a.size < 8:
+        return False
+    late = a[3 * a.size // 4:]
+    disturbance = max(abs(float(a[0])), 1e-9)
+    swing = float(late.max() - late.min())
+    drift = abs(float(a[-1]) - float(late.mean()))
+    return bool(swing < SETTLE_SWING_FRACTION * disturbance
+                and drift < SETTLE_DRIFT_DEG)
 
 
 def _extract_mode(t, y):
