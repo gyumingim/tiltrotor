@@ -253,3 +253,87 @@ def test_the_tandem_part_drawing_shows_the_fin_it_is_asked_to_build():
         pdf = partdrawings.build_part_drawings_pdf(dv, i, mission.evaluate(dv, i),
                                                    date_str="2026-08-29")
         assert pdf[:4] == b"%PDF" and len(pdf) > 20_000
+
+
+def test_the_solid_is_the_aeroplane_the_numbers_describe():
+    """Every dimension the analysis reports must be findable in the CAD bounding boxes.
+
+    Checked for BOTH configurations, because every geometry defect this session found was
+    a tandem one that the monoplane's tests could not see: the fin missing from the solid,
+    from the BOM, from the drawings; the rotors 107 mm off; the wake integrated against a
+    planform the aircraft did not have.
+
+    The one place the CAD legitimately differs from `fus_len_mm` is the monoplane, whose
+    tail boom is part of the continuous fuselage loft rather than a separate body -- so
+    the pod is checked at its own extent instead.
+    """
+    from tiltrotor import export, mission, solid
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import compute_layout
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    TOL = 0.6      # mm; the loft is built from the same numbers, so this is tight
+
+    for n_wings in (1, 2):
+        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings)
+        res = mission.evaluate(dv, inp)
+        lay = compute_layout(dv, inp, res)
+        parts = solid.build_parts(dv, inp, res, lay)
+        dims = export.geometry_dims(dv, inp)
+        tag = f"n_wings={n_wings}"
+
+        # --- wings: span, root chord and leading-edge station -----------------------
+        keys = ["wing"] if n_wings == 1 else ["wing_front", "wing_rear"]
+        assert len(keys) == len(dims["wings"]), tag
+        for key, w in zip(keys, dims["wings"]):
+            bb = parts[key].bounding_box()
+            assert abs((bb.max.Y - bb.min.Y) - w["full_span_mm"]) < TOL, (
+                f"{tag} {key}: CAD span {bb.max.Y - bb.min.Y:.1f} vs analysis "
+                f"{w['full_span_mm']:.1f}")
+            assert abs(bb.min.X - w["x_LE_offset_mm"]) < TOL, (
+                f"{tag} {key}: CAD LE at {bb.min.X:.1f} vs analysis "
+                f"{w['x_LE_offset_mm']:.1f} -- the panel is not where the polars put it")
+            assert abs((bb.max.X - bb.min.X) - w["root_chord_mm"]) < TOL, (
+                f"{tag} {key}: CAD chord {bb.max.X - bb.min.X:.1f} vs root "
+                f"{w['root_chord_mm']:.1f}")
+
+        # --- fuselage pod width and height ------------------------------------------
+        fb = parts["fuselage"].bounding_box()
+        assert abs((fb.max.Y - fb.min.Y) - lay.fus_width_mm) < TOL, tag
+        assert abs((fb.max.Z - fb.min.Z) - lay.fus_height_mm) < TOL, tag
+
+        # --- the stabiliser, whichever kind this configuration has ------------------
+        t = dims["tail"]
+        assert t is not None, tag
+        if n_wings == 1:
+            tb = parts["tail"].bounding_box()
+            assert abs((tb.max.Y - tb.min.Y) - t["span_h_mm"]) < TOL, (
+                f"{tag}: CAD H-stab span {tb.max.Y - tb.min.Y:.1f} vs "
+                f"{t['span_h_mm']:.1f}")
+            assert abs(tb.max.Z - t["height_v_mm"]) < TOL, (
+                f"{tag}: CAD fin height {tb.max.Z:.1f} vs {t['height_v_mm']:.1f}")
+        else:
+            fin = parts["fin"].bounding_box()
+            boom = parts["tail_boom"].bounding_box()
+            assert abs(fin.min.X - t["x_LE_mm"]) < TOL, (
+                f"{tag}: CAD fin LE {fin.min.X:.1f} vs sized {t['x_LE_mm']:.1f}")
+            assert abs(fin.max.Z - t["height_v_mm"]) < TOL, (
+                f"{tag}: CAD fin height {fin.max.Z:.1f} vs {t['height_v_mm']:.1f}")
+            assert abs(boom.min.X - t["boom_x_start_mm"]) < TOL, tag
+            assert abs((boom.max.X - boom.min.X) - t["boom_len_mm"]) < TOL, (
+                f"{tag}: CAD boom {boom.max.X - boom.min.X:.1f} vs "
+                f"{t['boom_len_mm']:.1f}")
+            # the boom must actually reach the fin, not stop short of it
+            assert abs(boom.max.X - fin.min.X) < TOL, (
+                f"{tag}: boom ends at {boom.max.X:.1f}, fin starts at {fin.min.X:.1f}")
+
+        # --- rotor hubs: the stations the download integration uses ------------------
+        rb = parts["rotors"].bounding_box()
+        xs = sorted({round(x, 3) for x, _ in lay.rotors_xy_mm})
+        assert len(xs) == 2, tag
+        assert rb.min.X > xs[0] - lay.rotor_radius_mm - TOL, tag
+        assert rb.max.X < xs[1] + lay.rotor_radius_mm + TOL, tag
+        # and the CAD discs must straddle both stations, not sit at one
+        assert rb.min.X < xs[0] + lay.rotor_radius_mm, tag
+        assert rb.max.X > xs[1] - lay.rotor_radius_mm, tag
