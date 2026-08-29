@@ -220,8 +220,16 @@ def test_robust_mass_headroom_is_the_measured_knee_not_a_round_number():
     # A design between the robust cap and the bare ceiling: legal, but not robust.
     # FRONT2, because that is the architecture the 400-sample measurement was made on --
     # the same planform under ALL4 weighs 7.19 kg and is over the ceiling outright.
+    import dataclasses as _dc
     from tiltrotor.config import DesignInputs as _DI, TiltConfig as _TC
-    band_inp = _DI(tilt=_TC.FRONT2)
+    # Payload 1.85 kg, not the 2.0 default. After the 2026-08-29 mass corrections the
+    # reference planform weighs 7.149 kg at 2.0 kg of payload -- over the ceiling
+    # outright, so it cannot demonstrate the band between the robust cap and the ceiling
+    # that this test is about. Payload is the lever that reopens it (200 g of payload
+    # buys 365 g of MTOW), and 1.85 kg puts the same planform at 6.749 kg, inside.
+    _base = _DI(tilt=_TC.FRONT2)
+    band_inp = _dc.replace(_base,
+                           mission=_dc.replace(_base.mission, payload_kg=1.85))
     cap = (1.0 - ROBUST_MTOW_HEADROOM) * band_inp.mtow_limit_kg
     dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
@@ -245,10 +253,23 @@ def test_robust_mass_headroom_is_the_measured_knee_not_a_round_number():
         "this second design is supposed to be OVER the ceiling so the deterministic "
         "gate has something to bite on")
     assert _constraint_penalty(heavy, DesignInputs(), res_h, robust=False) > 0.0
+    # Removing the ceiling must remove exactly the MASS term and nothing else. This used
+    # to assert the whole penalty was 0.0, which held only while this design violated
+    # nothing else; after the 2026-08-29 mass corrections it is 7.149 kg and its V-n
+    # envelope no longer closes, so "charges nothing for mass" and "charges nothing"
+    # stopped being the same statement. Differencing the two is the actual claim.
+    capped = _DI(tilt=_TC.FRONT2)
     free = _DI(tilt=_TC.FRONT2, mtow_limit_kg=None)
-    assert _constraint_penalty(dv, free, mission.evaluate(dv, free),
-                               robust=False) == 0.0, (
-        "with no ceiling set the deterministic path must charge nothing for mass")
+    res_capped = mission.evaluate(dv, capped)
+    res_free = mission.evaluate(dv, free)
+    pen_capped = _constraint_penalty(dv, capped, res_capped, robust=False)
+    pen_free = _constraint_penalty(dv, free, res_free, robust=False)
+    mass_term = 5.0 * (res_capped.mtow_kg / capped.mtow_limit_kg - 1.0)
+    assert mass_term > 0, "this design is supposed to be over the ceiling"
+    assert abs((pen_capped - pen_free) - mass_term) < 1e-6, (
+        f"removing the ceiling changed the deterministic penalty by "
+        f"{pen_capped - pen_free:.4f}, but the mass term is {mass_term:.4f} -- the "
+        "ceiling is either not the only mass charge or it is leaking into another term")
 
 
 def test_the_robust_shortfall_report_covers_every_robust_term():
