@@ -28,9 +28,11 @@ GREEN = "#2e8b57"
 
 
 def build_analysis_pdf(dv: DesignVars, inp: DesignInputs, res: Result,
-                       load_limit: float = 3.5) -> bytes:
+                       load_limit: float | None = None) -> bytes:
     """Render the analysis page to PDF bytes."""
-    fig = _build_fig(dv, inp, res, load_limit)
+    from .loadcases import MANOEUVRE_LIMIT_N
+    fig = _build_fig(dv, inp, res,
+                     MANOEUVRE_LIMIT_N if load_limit is None else float(load_limit))
     buf = io.BytesIO()
     with PdfPages(buf) as pdf:
         pdf.savefig(fig)

@@ -85,7 +85,18 @@ class StructResult:
 
 
 def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
-                       load_factor: float = 3.5) -> StructResult:
+                       load_factor: float | None = None) -> StructResult:
+    """`load_factor` defaults to `loadcases.MANOEUVRE_LIMIT_N`, read at CALL time.
+
+    It was a literal 3.5 -- one of six copies of a number `loadcases` documents as a
+    design choice under review (3.5 vs 3.0 prices the whole V-n envelope). The optimiser
+    already used the named constant and said in a comment why a copy must not exist;
+    the copies existed anyway, in structures, gust, composite, fatigue, analysis_report
+    and reliability. Choosing 3.0 would have moved the constraint and left the reported
+    safety factor, the fatigue reference stress and the composite layup at 3.5.
+    """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     mat = inp.material
     b = dv.span_m
     half = b / 2

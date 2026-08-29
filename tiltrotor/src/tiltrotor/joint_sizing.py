@@ -84,7 +84,7 @@ PIN_FIT_CLEARANCE_MM = 0.20            # printed pin in a printed hole. NOT the 
 
 
 def wing_joint_sizing(dv: DesignVars, inp: DesignInputs, res: Result,
-                      load_factor: float = 3.5, sf: float = 1.5,
+                      load_factor: float | None = None, sf: float = 1.5,
                       spar_frac: float = 0.30, pin_frac: float = 0.68) -> dict:
     """Derive the plug-in wing-joint dimensions from the wing-root loads.
 
@@ -92,6 +92,8 @@ def wing_joint_sizing(dv: DesignVars, inp: DesignInputs, res: Result,
     spar socket / pin / bolt, and a safety factor for each element.  ``sf`` is the
     extra factor applied on top of the ``load_factor`` maneuver load.
     """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     mat = inp.material
     b = dv.span_m
     half = b / 2.0

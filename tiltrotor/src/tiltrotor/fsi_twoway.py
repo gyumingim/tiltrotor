@@ -184,7 +184,7 @@ def _solve(work, root, sense, cloads):
     fem3d._run_ccx(work)
 
 
-def wing_fsi_twoway(dv, inp, res, load_factor: float = 3.5, max_iter: int = 5,
+def wing_fsi_twoway(dv, inp, res, load_factor: float | None = None, max_iter: int = 5,
                     tol: float = 0.02, relax: float = 0.5,
                     n_span_bins: int = 16, size_max: float = 14.0) -> dict:
     """Two-way static aeroelastic fixed-point iteration of the wing.
@@ -199,6 +199,8 @@ def wing_fsi_twoway(dv, inp, res, load_factor: float = 3.5, max_iter: int = 5,
     iteration history and the spanwise load redistribution. Never raises;
     returns {"available": False, "reason": ...} if Docker/ccx/gmsh are missing.
     """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     import shutil
     if not (shutil.which("docker") or shutil.which("docker.exe")):
         return {"available": False, "reason": "docker not found"}

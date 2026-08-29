@@ -252,7 +252,7 @@ def _run_case(work: Path, static_head: str, skin_mm: float, has_spar: bool,
     return _parse_case(work / "job.dat")
 
 
-def wing_fem_shell(dv, inp, res, load_factor: float = 3.5, skin_mm: float = 1.2,
+def wing_fem_shell(dv, inp, res, load_factor: float | None = None, skin_mm: float = 1.2,
                    size_max: float = SIZE_MAX, size_min: float = SIZE_MIN,
                    _primary_only: bool = False) -> dict:
     """Thin-walled composite-shell wing FEM (CalculiX S6 shells).
@@ -267,6 +267,8 @@ def wing_fem_shell(dv, inp, res, load_factor: float = 3.5, skin_mm: float = 1.2,
     Returns `{"available": False, "reason": ...}` (never raises) if Docker / ccx /
     gmsh / build123d are unavailable.
     """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     import shutil
     if not (shutil.which("docker") or shutil.which("docker.exe")):
         return {"available": False, "reason": "docker not found"}

@@ -179,3 +179,87 @@ def test_payload_growth_margin_is_bounded_by_what_actually_bites():
     assert 0.05 < m10 < 0.6, (
         f"the baseline's growth margin is {m10*1000:.0f} g. It was 219 g -- a big move "
         "either way changes what the aircraft can be asked to carry")
+
+
+def test_the_manoeuvre_limit_has_one_source():
+    """3.5 g is a DESIGN CHOICE under review, and six modules had a copy of it.
+
+    `loadcases` documents why: a UAV's manoeuvre limit is not inherited from FAR 23
+    (Normal 3.8 / Utility 4.4 apply to aircraft with people in them), it is chosen, and
+    it prices the whole V-n envelope. `optimize._constraint_penalty` already used the
+    named constant and said in a comment that a copy of its value "would not follow that
+    decision". The copies existed anyway:
+
+        structures.compute_structures(load_factor=3.5)      the beam the wing is sized to
+        gust.pratt_gust_load(load_limit=3.5)                the gust that reaches the limit
+        composite.compute_composite(load_factor=3.5)        the spar-cap layup
+        fatigue.LOAD_LIMIT_REF = 3.5                        the S-N reference stress
+        analysis_report.build_analysis_pdf(load_limit=3.5)  the plotted limit line
+        reliability: max(3.5, gust["n_total"])              the limit state SCORED
+
+    Picking 3.0 would have moved the constraint the optimiser enforces and left all six
+    of those at 3.5 -- including the safety factor reported back to the user and the
+    limit state reliability grades.
+
+    Checked two ways: statically, that no such default is a bare literal; and
+    functionally, that changing the constant moves both the beam and the gust.
+    """
+    import ast
+    import importlib
+    import io
+    import pathlib
+
+    import tiltrotor.loadcases as lc
+    from tiltrotor import composite, gust, mission, structures
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    # --- static: no bare-literal manoeuvre limits left ------------------------------
+    src = pathlib.Path(structures.__file__).parent
+    NAMES = {"load_factor", "load_limit", "n_limit", "manoeuvre_n", "LOAD_LIMIT_REF"}
+    offenders = []
+    for path in sorted(src.glob("*.py")):
+        if path.name == "loadcases.py":
+            continue                                   # the definition itself lives here
+        tree = ast.parse(io.open(path, encoding="utf-8").read(), path.name)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                a = node.args
+                pos = a.posonlyargs + a.args
+                pairs = list(zip(pos[len(pos) - len(a.defaults):], a.defaults))
+                pairs += [(k, d) for k, d in zip(a.kwonlyargs, a.kw_defaults) if d]
+                for arg, default in pairs:
+                    if arg.arg in NAMES and isinstance(default, ast.Constant) \
+                            and isinstance(default.value, (int, float)):
+                        offenders.append(f"{path.name}:{node.lineno} "
+                                         f"{node.name}({arg.arg}={default.value})")
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id in NAMES \
+                            and isinstance(node.value, ast.Constant):
+                        offenders.append(f"{path.name}:{node.lineno} "
+                                         f"{t.id} = {node.value.value}")
+    assert not offenders, (
+        "manoeuvre limit copied instead of read from loadcases.MANOEUVRE_LIMIT_N: "
+        + "; ".join(offenders))
+
+    # --- functional: the constant is read at CALL time, so a change propagates -------
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1)
+    res = mission.evaluate(dv, inp)
+    original = lc.MANOEUVRE_LIMIT_N
+    try:
+        sf_35 = structures.compute_structures(dv, inp, res).safety_factor
+        u_35 = gust.pratt_gust_load(dv, inp, res)["max_survivable_gust_ms"]
+        lc.MANOEUVRE_LIMIT_N = 3.0
+        sf_30 = structures.compute_structures(dv, inp, res).safety_factor
+        u_30 = gust.pratt_gust_load(dv, inp, res)["max_survivable_gust_ms"]
+    finally:
+        lc.MANOEUVRE_LIMIT_N = original
+        importlib.reload(lc) if False else None
+
+    assert sf_30 > sf_35 * 1.05, (
+        f"a lower manoeuvre limit must raise the safety factor: {sf_35:.4f} -> {sf_30:.4f}")
+    assert u_30 < u_35 * 0.95, (
+        f"a lower manoeuvre limit must lower the survivable gust: {u_35:.3f} -> {u_30:.3f}")
+    assert composite.compute_composite(dv, inp, res)["load_factor"] == original

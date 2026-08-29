@@ -136,7 +136,9 @@ def _run_ccx(work: Path):
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def wing_fem3d(dv, inp, res, load_factor: float = 3.5) -> dict:
+def wing_fem3d(dv, inp, res, load_factor: float | None = None) -> dict:
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     work, ids, root, tip, accel, V_mm3 = _prep(dv, inp, res, load_factor)
     job = work / "job.inp"
     job.write_text(
@@ -181,13 +183,15 @@ def _parse_buckling(dat: Path):
     return factors
 
 
-def wing_buckling(dv, inp, res, load_factor: float = 3.5, n_modes: int = 4) -> dict:
+def wing_buckling(dv, inp, res, load_factor: float | None = None, n_modes: int = 4) -> dict:
     """Linear buckling (eigenvalue) analysis of the wing under the maneuver load — the
     thin-walled failure mode a stress-only check misses. Returns the critical buckling
     load factors (multipliers on the n-g reference load); lambda_crit > 1.5 (ultimate)
     means buckling-safe at ultimate load."""
     # buckling FACTORS are insensitive to mesh density -> a coarser mesh keeps the
     # eigenvalue solve tractable (the static run keeps the fine mesh for stress).
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     work, ids, root, tip, accel, V_mm3 = _prep(dv, inp, res, load_factor, size_max=24.0)
     job = work / "job.inp"
     job.write_text(

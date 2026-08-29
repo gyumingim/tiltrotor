@@ -80,7 +80,9 @@ def solve_cantilever_beam(EI_at, q_at, length: float, n_elem: int):
 
 
 def fem_beam(dv: DesignVars, inp: DesignInputs, res: Result,
-             load_factor: float = 3.5, n_elem: int = 24) -> FEMResult:
+             load_factor: float | None = None, n_elem: int = 24) -> FEMResult:
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     mat = inp.material
     half = dv.span_m / 2
     c_root = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0]

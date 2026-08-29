@@ -159,12 +159,17 @@ def _max_stress(s1: float, s2: float, t12: float, p: dict) -> float:
 
 
 def compute_composite(dv: DesignVars, inp: DesignInputs, res: Result,
-                      load_factor: float = 3.5, ply_thickness_mm: float = PLY_THICKNESS_MM,
+                      load_factor: float | None = None,
+                      ply_thickness_mm: float = PLY_THICKNESS_MM,
                       cap_width_mm: float | None = None, ply: dict = PLY) -> dict:
     """Ply-level CLT + Tsai-Wu check of the carbon spar cap at the wing root.
 
-    load_factor default 3.5 matches structures.compute_structures (maneuver case).
+    load_factor defaults to loadcases.MANOEUVRE_LIMIT_N, the same source
+    structures.compute_structures uses, so a layup is never sized to a different
+    manoeuvre limit than the beam it replaces.
     """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     b = dv.span_m
     half = b / 2
     c_root = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0]

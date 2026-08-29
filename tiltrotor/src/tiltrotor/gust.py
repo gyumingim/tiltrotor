@@ -64,8 +64,16 @@ def aircraft_lift_slope(dv, inp) -> float:
     return 0.5 * a_panel + 0.5 * a_panel * eta_rear * (1.0 - de_da)
 
 
-def pratt_gust_load(dv, inp, res, U_de_ms: float = 9.0, load_limit: float = 3.5) -> dict:
-    """Pratt-Walker discrete-gust load factor at cruise, plus the max survivable gust."""
+def pratt_gust_load(dv, inp, res, U_de_ms: float = 9.0,
+                    load_limit: float | None = None) -> dict:
+    """Pratt-Walker discrete-gust load factor at cruise, plus the max survivable gust.
+
+    `load_limit` defaults to `loadcases.MANOEUVRE_LIMIT_N` (read at call time), not to a
+    copy of its value: the gust that drives the wing to its limit is only meaningful
+    against the limit the wing is actually designed to.
+    """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_limit = MANOEUVRE_LIMIT_N if load_limit is None else float(load_limit)
     rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
     V = inp.mission.cruise_speed_ms
     S = dv.wing_area_m2

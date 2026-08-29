@@ -97,7 +97,7 @@ def _elliptic_cloads(ids, xyz, F_total_N: float, n_span_bins: int = 24) -> dict:
     return cloads
 
 
-def wing_fsi(dv, inp, res, load_factor: float = 3.5, size_max: float = 14.0) -> dict:
+def wing_fsi(dv, inp, res, load_factor: float | None = None, size_max: float = 14.0) -> dict:
     """One-way aero-structural coupling of the wing.
 
     Applies the tool's ELLIPTIC spanwise lift (total = n*W) as upper-skin `*CLOAD`
@@ -110,6 +110,8 @@ def wing_fsi(dv, inp, res, load_factor: float = 3.5, size_max: float = 14.0) -> 
     Returns `{"available": False, "reason": ...}` (never raises) if Docker / ccx /
     gmsh / build123d are unavailable.
     """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     import shutil
     if not (shutil.which("docker") or shutil.which("docker.exe")):
         return {"available": False, "reason": "docker not found"}

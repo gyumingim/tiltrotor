@@ -104,7 +104,7 @@ def dryden_scale_lengths_m(height_agl_m: float) -> dict:
 def continuous_turbulence_loads(dv, inp, res, severity: str = "moderate",
                                 sigma_w_ms: float | None = None,
                                 height_agl_m: float = 30.0, N_sigma: float = 3.0,
-                                load_limit: float = 3.5) -> dict:
+                                load_limit: float | None = None) -> dict:
     """RMS and design load factor in continuous Dryden turbulence at cruise.
 
     severity     : "light" | "moderate" | "severe" (sets sigma_w unless overridden).
@@ -117,6 +117,8 @@ def continuous_turbulence_loads(dv, inp, res, severity: str = "moderate",
     quasi-steady RMS load factor sigma_n (closed form AND numerically integrated,
     which must agree), a plunge-alleviated sigma_n, and n_design = 1 + N_sigma*sigma_n.
     """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_limit = MANOEUVRE_LIMIT_N if load_limit is None else float(load_limit)
     if severity not in SEVERITY_SIGMA_W_MS and sigma_w_ms is None:
         raise ValueError(f"severity must be one of {list(SEVERITY_SIGMA_W_MS)} "
                          f"or pass sigma_w_ms; got {severity!r}")
@@ -229,7 +231,7 @@ def continuous_turbulence_loads(dv, inp, res, severity: str = "moderate",
 
 def altitude_hold_limit(dv, inp, res, severities=("light", "moderate", "severe"),
                         height_agl_m: float = 30.0, N_sigma: float = 3.0,
-                        load_limit: float = 3.5, zeta: float = 0.7,
+                        load_limit: float | None = None, zeta: float = 0.7,
                         wz_max_rad_s: float = 20.0) -> dict:
     """How fast may the ALTITUDE-HOLD loop be, for each turbulence intensity?
 
@@ -247,6 +249,8 @@ def altitude_hold_limit(dv, inp, res, severities=("light", "moderate", "severe")
     Returns, per severity, the largest omega_z whose 3-sigma load factor still clears
     `load_limit` (None if even free heave exceeds it, i.e. no control law helps).
     """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_limit = MANOEUVRE_LIMIT_N if load_limit is None else float(load_limit)
     out = []
     for sev in severities:
         base = continuous_turbulence_loads(dv, inp, res, severity=sev,

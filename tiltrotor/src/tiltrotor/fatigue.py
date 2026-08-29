@@ -105,7 +105,9 @@ PLA_SN_ENDURANCE_FRAC_UTS = 0.10  # endurance limit at N_A cycles = 10% of UTS (
 PLA_SN_N_ENDURANCE = 2.0e6        # reference (endurance) cycle count N_A
 PLA_SN_BASQUIN_B = -1.0 / PLA_SN_NEG_INV_SLOPE_K   # = -0.1818 (Basquin exponent b)
 
-LOAD_LIMIT_REF = 3.5              # load factor at which structures.py reports stress
+from .loadcases import MANOEUVRE_LIMIT_N as LOAD_LIMIT_REF   # structures.py's reference n
+# (was a literal 3.5: the S-N damage sums scale as sigma(n) = sigma(ref) * n / ref, so a
+#  reference that stopped matching structures.py would silently rescale every cycle.)
 SEED = 20260719                   # fixed RNG seed (session date) -> reproducible spectra
 
 

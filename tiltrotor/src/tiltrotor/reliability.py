@@ -123,8 +123,13 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
 
     # --- Structural safety factor (sized to the WORST of maneuver & gust load,
     #     exactly as optimize._constraint_penalty). g = SF - 1.6.
+    from .loadcases import MANOEUVRE_LIMIT_N
     gust = pratt_gust_load(dv, inp, res)
-    worst_n = max(3.5, gust["n_total"])
+    # MANOEUVRE_LIMIT_N, not a literal 3.5. `optimize._constraint_penalty` sizes against
+    # this constant and says in a comment why a copy of its value must not exist; this
+    # was that copy, so picking 3.0 would have moved the constraint the optimiser
+    # enforces without moving the limit state reliability scores it against.
+    worst_n = max(MANOEUVRE_LIMIT_N, gust["n_total"])
     sf = compute_structures(dv, inp, res, load_factor=worst_n).safety_factor
     g_struct = sf - MIN_SAFETY_FACTOR
 
