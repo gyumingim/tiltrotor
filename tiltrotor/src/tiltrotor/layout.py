@@ -455,6 +455,42 @@ def rotor_positions_m(dv: DesignVars, fus_width_m: float, cg_mac: float | None =
     return [(x_cg - lx, by), (x_cg - lx, -by), (x_cg + lx, by), (x_cg + lx, -by)]
 
 
+def equivalent_tail(dv: DesignVars, inp: DesignInputs, lay, battery_kg=None):
+    """A tail-shaped object for whichever configuration this is, or None if there is none.
+
+    A monoplane has `lay.tail`. A TANDEM does not -- its pitch surface is the rear wing
+    and its yaw surface is the fin on the aft boom -- so anything that only needs a few
+    numbers off a tail (arm, areas, volumes) had to build one for itself. `flight` did;
+    `jsbsim_fdm` did not, and simply crashed on a tandem with
+    `AttributeError: 'NoneType' object has no attribute 'arm_mm'` the moment `main_tail`
+    started (correctly) returning None for it. One adapter, so the next consumer inherits
+    the tandem instead of discovering it.
+    """
+    from types import SimpleNamespace
+    from .config import REAR_WING_X_LE_OVER_ROOT
+    from .geometry import _trapezoid_chords
+    t = getattr(lay, "tail", None)
+    if t is not None:
+        return t
+    if not (inp.add_tail and int(getattr(inp, "n_wings", 1) or 1) == 2):
+        return None
+    S_rear = dv.wing_area_m2 / 2.0
+    c_root, _ = _trapezoid_chords(S_rear, dv.span_m, dv.taper)
+    MAC = dv.mean_chord_m
+    x_cg = lay.x_cg_mm / 1000.0
+    arm_h = REAR_WING_X_LE_OVER_ROOT * c_root + 0.25 * MAC - x_cg
+    fin = tandem_fin(dv, inp, battery_kg)
+    c_rear = S_rear / dv.span_m
+    return SimpleNamespace(
+        S_h_m2=S_rear, b_h_mm=dv.span_m * 1000.0, c_h_mm=c_rear * 1000.0,
+        S_v_m2=fin.S_v_m2, b_v_mm=fin.b_v_mm, c_v_mm=fin.c_v_mm,
+        V_H=S_rear * arm_h / (dv.wing_area_m2 * MAC),
+        V_V=fin.V_V, arm_mm=arm_h * 1000.0,
+        np_mac=getattr(lay, "np_mac", X_AC_WING),
+        static_margin=getattr(lay, "static_margin_actual", inp.target_static_margin),
+        cg_mac=lay.x_cg_mm / (MAC * 1000.0))
+
+
 def design_cg_mac(dv: DesignVars, inp: DesignInputs,
                   battery_kg: float | None = None) -> float:
     """The CG station this configuration is designed to, fraction of MAC.

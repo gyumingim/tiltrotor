@@ -137,3 +137,58 @@ def test_the_modes_are_for_the_condition_the_aircraft_cruises_at():
             f"n_wings={n_wings}: alpha stayed at the 3 deg seed, so the trim step is "
             "not running")
         assert 0.0 < m["alpha_deg"] < 12.0, m["alpha_deg"]
+
+
+def test_every_configuration_reaches_the_jsbsim_six_dof():
+    """A tandem crashed the JSBSim path outright.
+
+    `jsbsim_fdm` took `main_tail(dv, inp)` and dereferenced `tail.arm_mm`. `main_tail`
+    correctly returns None for a tandem -- it has no tail; its pitch surface is the rear
+    wing -- so the whole 6-DOF simulation raised
+    `AttributeError: 'NoneType' object has no attribute 'arm_mm'` for half the
+    configurations the tool can design. `flight` had already built its own tail-shaped
+    adapter for exactly this; `jsbsim` had not, so the two disagreed about whether a
+    tandem has a pitch surface at all.
+
+    `layout.equivalent_tail` is now that adapter, and both callers use it. The check is
+    that BOTH configurations get a simulation and a full set of control surfaces --
+    which is what says the adapter reached everybody, rather than one caller having been
+    patched.
+    """
+    import dataclasses
+    from tiltrotor import flight, jsbsim_fdm, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import compute_layout, equivalent_tail
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
+    seen = {}
+    for n_wings, sigma in ((1, 0.11), (2, 0.12)):
+        inp = dataclasses.replace(
+            DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings), rotor_solidity=sigma)
+        res = mission.evaluate(dv, inp)
+        assert res.feasible, f"n_wings={n_wings}: {res.reason}"
+        lay = compute_layout(dv, inp, res)
+
+        eq = equivalent_tail(dv, inp, lay)
+        assert eq is not None, f"n_wings={n_wings} has no pitch surface at all"
+        assert eq.arm_mm > 0 and eq.S_h_m2 > 0 and eq.V_H > 0, (
+            f"n_wings={n_wings}: equivalent tail has no arm/area/volume")
+
+        out = jsbsim_fdm.simulate_flight(dv, inp, res)
+        assert isinstance(out, dict) and out, f"n_wings={n_wings}: jsbsim returned nothing"
+        seen[n_wings] = out.get("short_period_omega_rad_s")
+
+        cs = flight.control_surfaces(dv, inp, res, lay)
+        for surface in ("aileron", "elevator", "rudder"):
+            assert surface in cs, (
+                f"n_wings={n_wings} has no {surface} sized; a builder reading the parts "
+                "list gets an aircraft that cannot be controlled on that axis")
+
+    # the tandem's pitch surface is bigger but its arm is shorter, so its short period
+    # sits well below the monoplane's -- if they converge, one of them stopped being
+    # computed from its own geometry
+    if all(isinstance(v, (int, float)) and v > 0 for v in seen.values()):
+        assert seen[2] < seen[1], (
+            f"short-period omega: monoplane {seen[1]:.3f}, tandem {seen[2]:.3f} -- the "
+            "tandem's should be the lower one")

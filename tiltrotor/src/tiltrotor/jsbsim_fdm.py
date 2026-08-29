@@ -37,7 +37,7 @@ def _derivatives(dv, inp, res):
     flightdynamics / control_design use elsewhere. (Previously Cmq and Cmde were
     a fitted `-2*CLa*(0.5+2*sm)` correlation and a hand-set -0.5 — both removed.)
     """
-    from .layout import main_tail
+    from .layout import compute_layout, equivalent_tail
     AR = dv.aspect_ratio
     CLa = 2 * math.pi * AR / (2 + math.sqrt(4 + AR * AR))     # 3-D wing lift slope (per rad)
     CL0 = 0.25                                                # cambered-section zero-alpha lift
@@ -48,7 +48,16 @@ def _derivatives(dv, inp, res):
     Cma = -CLa * sm                                           # pitch stiffness from static margin
 
     # Horizontal-tail pitch damping & elevator power from the sized tail geometry.
-    tail = main_tail(dv, inp)
+    # The pitch surface this configuration HAS: a monoplane's tail, or a tandem's rear
+    # wing + fin (`layout.equivalent_tail`). This called `main_tail` and dereferenced the
+    # result, so a tandem raised AttributeError and the whole JSBSim 6-DOF path was
+    # simply unavailable for half the configurations the tool can design.
+    tail = equivalent_tail(dv, inp, compute_layout(dv, inp, res))
+    if tail is None:
+        return {"CLa": CLa, "CL0": CL0, "CD0": CD0, "k": k, "Cma": Cma,
+                "Cmq": -2.0 * CLa * (0.5 + 2.0 * sm), "Cmde": -0.5,
+                "note": "no pitch surface on this configuration; Cmq/Cmde are the "
+                        "reduced correlations, not tail-volume derived"}
     from .config import ETA_TAIL_CLEAN as ETA_T               # tail dynamic-pressure ratio q_t/q
     cbar = dv.mean_chord_m
     l_t = tail.arm_mm / 1000.0                                # wing-AC -> tail-AC arm (m)

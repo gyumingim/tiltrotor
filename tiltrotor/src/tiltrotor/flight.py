@@ -170,27 +170,12 @@ def control_surfaces(dv, inp, res, lay) -> dict:
     # tail) and it carries a real fin on an aft boom. Both checks below only need a few
     # numbers off a tail-shaped object, so build one from those two surfaces rather than
     # leaving the tandem with no pitch or yaw control sized at all.
-    if lay.tail is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
+    if lay.tail is None:
         from types import SimpleNamespace
-        from .config import REAR_WING_X_LE_OVER_ROOT
-        from .geometry import _trapezoid_chords
-        from .layout import tandem_fin
-        S_rear = dv.wing_area_m2 / 2.0
-        c_root, _ = _trapezoid_chords(S_rear, dv.span_m, dv.taper)
-        MAC = dv.mean_chord_m
-        x_cg = lay.x_cg_mm / 1000.0
-        x_ac_rear = REAR_WING_X_LE_OVER_ROOT * c_root + 0.25 * MAC
-        arm_h = x_ac_rear - x_cg
-        fin = tandem_fin(dv, inp)
-        c_rear = S_rear / dv.span_m
-        lay = SimpleNamespace(**{**vars(lay), "tail": SimpleNamespace(
-            S_h_m2=S_rear, b_h_mm=dv.span_m * 1000.0, c_h_mm=c_rear * 1000.0,
-            S_v_m2=fin.S_v_m2, b_v_mm=fin.b_v_mm, c_v_mm=fin.c_v_mm,
-            V_H=S_rear * arm_h / (dv.wing_area_m2 * MAC),
-            V_V=fin.V_V, arm_mm=arm_h * 1000.0,
-            np_mac=getattr(lay, "np_mac", 0.25),
-            static_margin=getattr(lay, "static_margin_actual", 0.15),
-            cg_mac=lay.x_cg_mm / (MAC * 1000.0))})
+        from .layout import equivalent_tail
+        _eq = equivalent_tail(dv, inp, lay)
+        if _eq is not None:
+            lay = SimpleNamespace(**{**vars(lay), "tail": _eq})
 
     if lay.tail is None:
         # A TANDEM has no tail, so this block sizes nothing: its pitch control lives on
