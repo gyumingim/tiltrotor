@@ -60,12 +60,8 @@ def _full_airplane(dv: DesignVars, inp: DesignInputs, x_cg_mac: float | None = N
         # aircraft that cannot hold a heading, whose lateral modes were nonetheless
         # being reported as "stable" because that check reads eigenvalue signs.
         if inp.add_tail and inp.n_wings == 2:
-            from .config import REAR_WING_X_LE_OVER_ROOT
-            from .geometry import _trapezoid_chords
-            from .layout import compute_tandem_fin
-            c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
-            x_rear_te = REAR_WING_X_LE_OVER_ROOT * c_root + c_root
-            fin = compute_tandem_fin(dv, x_ref, x_rear_te, inp.material)
+            from .layout import tandem_fin
+            fin = tandem_fin(dv, inp)
             c_v, h_v = fin.c_v_mm / 1000.0, fin.b_v_mm / 1000.0
             fin_af = asb.Airfoil(_NACA0012)
             ap.wings.append(asb.Wing(name="Vtail", symmetric=False, xsecs=[

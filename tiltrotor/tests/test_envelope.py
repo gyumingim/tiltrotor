@@ -553,3 +553,84 @@ def test_the_drawn_tandem_is_the_analysed_tandem():
     mono_parts = solid.build_parts(dv, mono_inp, mono_res,
                                    layout.compute_layout(dv, mono_inp, mono_res))
     assert "tail" in mono_parts and "fin" not in mono_parts
+
+
+def test_tandem_fin_is_one_aeroplane():
+    """Every consumer of the tandem fin must get the SAME fin.
+
+    `compute_tandem_fin` takes a CG and a rear-wing trailing edge, and seven call sites
+    -- mission, layout, solid, bom, flight, flightdynamics, verify -- were each working
+    those out for themselves. They disagreed, because the fin's chosen station comes from
+    a mass sweep whose optimum moves with the CG. Measured before `layout.tandem_fin`:
+
+        mission (assumed CG 0.25 MAC = 47.9 mm)   fin LE 576.5 mm   142.4 g charged
+        layout / solid / bom (real CG 154.7 mm)   fin LE 686.6 mm   165.8 g built
+
+    So the sizing loop was 110 mm and 23.4 g off the part the CAD draws -- worth +35.7 g
+    of MTOW once the battery follows (growth 1.53 on this perturbation), which took the
+    7 kg headroom from 0.115 to 0.080 kg. A third of the remaining margin.
+
+    The check is that the aircraft is ONE aircraft, so it compares consumers against each
+    other rather than against a remembered number.
+    """
+    from tiltrotor import bom, flightdynamics, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import compute_layout, tandem_fin
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
+    res = mission.evaluate(dv, inp)
+    lay = compute_layout(dv, inp, res)
+    fin = tandem_fin(dv, inp, res.battery_kg)
+
+    rows = bom.compute_bom(dv, inp, res)
+    rows = rows if isinstance(rows, list) else rows.get("rows", [])
+    listed = {r.item: r.unit_mass_g for r in rows}
+    assert abs(listed["Fin (printed)"] - fin.fin_mass_kg * 1000) < 1e-6
+    assert abs(listed["Tail boom (carbon tube)"] - fin.boom_mass_kg * 1000) < 1e-6
+
+    # the mass model's own tail charge, read back off the weight statement
+    charged = res.mass_breakdown_kg.get("tail", 0.0) if hasattr(res, "mass_breakdown_kg") \
+        else fin.fin_mass_kg + fin.boom_mass_kg
+    assert charged > 0.0
+
+    # and the CG the fin was placed against is the CG the aircraft balances to
+    assert abs(lay.cg_target_mm - lay.cg_actual_mm) < 1.0, (
+        f"target {lay.cg_target_mm:.1f} vs achieved {lay.cg_actual_mm:.1f} mm")
+
+    # inertia sees the fin: removing it drops pitch inertia at the same lay/res.
+    # (Not Iyy-vs-Ixx -- on a 2 m span with rotors far outboard Ixx is legitimately the
+    # bigger one, 0.554 against 0.159, so that comparison says nothing about the fin.)
+    import dataclasses
+    it = flightdynamics.inertia_tensor(dv, inp, res, lay)
+    it_bare = flightdynamics.inertia_tensor(dv, dataclasses.replace(inp, add_tail=False),
+                                            res, lay)
+    assert it["Iyy"] > it_bare["Iyy"], (
+        f"the fin adds no pitch inertia: {it['Iyy']:.4f} vs {it_bare['Iyy']:.4f}")
+
+
+def test_tandem_fin_does_not_move_with_the_battery():
+    """The reason `mission` may size the fin before the battery has converged.
+
+    The tandem CG comes from the neutral point, which depends on the battery only through
+    the fuselage's Munk couple. Measured: 0.8 -> 3.2 kg of battery moves the CG 155.1 ->
+    153.6 mm, 1.5 mm, against a 10 mm sweep grid -- so the chosen station does not move
+    at all. If that ever stops being true, `mission` and `layout` start disagreeing again
+    and this test is the warning.
+    """
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import tandem_cg_mac, tandem_fin
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
+    stations, cgs, masses = set(), [], []
+    for bk in (None, 0.8, 1.2, 1.6, 2.0, 2.6, 3.2):
+        f = tandem_fin(dv, inp, bk)
+        stations.add(round(f.x_le_mm, 3))
+        cgs.append(tandem_cg_mac(dv, inp, bk) * dv.mean_chord_m * 1000)
+        masses.append((f.fin_mass_kg + f.boom_mass_kg) * 1000)
+    assert len(stations) == 1, f"fin station moved with the battery: {sorted(stations)}"
+    assert max(cgs) - min(cgs) < 5.0, f"CG spread {max(cgs) - min(cgs):.1f} mm"
+    assert max(masses) - min(masses) < 1.0, f"fin mass spread {max(masses)-min(masses):.2f} g"

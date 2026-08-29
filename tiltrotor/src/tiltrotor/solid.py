@@ -21,7 +21,7 @@ import aerosandbox as asb
 
 from .config import REAR_WING_X_LE_OVER_ROOT, CARBON_SPAR_DIAMETER_MM, DesignInputs, DesignVars
 from .geometry import _trapezoid_chords
-from .layout import Layout, compute_layout, compute_tail
+from .layout import Layout, compute_layout
 from .mission import Result
 
 MM = 1000.0
@@ -425,15 +425,12 @@ def _taper_chords(mean_chord: float, taper: float = TAIL_TAPER):
 def _tandem_fin(dv: DesignVars, inp: DesignInputs, lay: Layout):
     """Fin + aft boom for the tandem, at the station the sizing chose.
 
-    Same geometry `layout.compute_tandem_fin` sizes and `mission` charges, so the solid
+    Same geometry `layout.tandem_fin` sizes and `mission` charges, so the solid
     and the analysis are the same aeroplane. Returns (fin, boom) or None.
     """
-    from .geometry import _trapezoid_chords
-    from .layout import compute_tandem_fin
-    half = dv.wing_area_m2 / 2.0
-    c_root, _ = _trapezoid_chords(half, dv.span_m, dv.taper)
-    x_rear_te = REAR_WING_X_LE_OVER_ROOT * c_root + c_root
-    fin = compute_tandem_fin(dv, lay.x_cg_mm / 1000.0, x_rear_te, inp.material)
+    from .layout import tandem_fin
+    fin = tandem_fin(dv, inp)
+    x_rear_te = fin.x_rear_te_mm / 1000.0
     cv_r, cv_t, cv_sw = _taper_chords(fin.c_v_mm)
     root = _vertical_section(cv_r, 0.0, fin.x_le_mm)
     tip = _vertical_section(cv_t, fin.b_v_mm, fin.x_le_mm + cv_sw)

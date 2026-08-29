@@ -530,13 +530,11 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
         #
         # Charging it here is the point. Until 2026-08-29 the tandem's mass and
         # reliability advantages were measured on an aircraft carrying no fin at all.
-        from .config import REAR_WING_X_LE_OVER_ROOT
-        from .geometry import _trapezoid_chords
-        from .layout import compute_tandem_fin, X_AC_WING
-        _c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
-        _fin = compute_tandem_fin(dv, X_AC_WING * dv.mean_chord_m,
-                                  REAR_WING_X_LE_OVER_ROOT * _c_root + _c_root,
-                                  inp.material)
+        # `layout.tandem_fin` places it, because a CG assumed here is a CG that
+        # disagrees with the one the aircraft actually has: this used to pass the
+        # single-wing 0.25 MAC and so charged 142 g for the 166 g part the CAD draws.
+        from .layout import tandem_fin
+        _fin = tandem_fin(dv, inp)
         tail_kg = _fin.fin_mass_kg + _fin.boom_mass_kg
         extra_CDA += TAIL_CF * 2 * _fin.S_v_m2
         # boom parasite area: a slender tube, wetted pi*d*L against the same flat-plate cf

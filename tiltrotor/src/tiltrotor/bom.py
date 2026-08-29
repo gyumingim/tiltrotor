@@ -115,14 +115,8 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
         # A TANDEM's fin and its boom. `mission` charges their mass, `layout` balances
         # them and `solid` draws them -- and until 2026-08-29 the parts list had neither,
         # so a builder reading the BOM would not have made them.
-        from .config import REAR_WING_X_LE_OVER_ROOT
-        from .geometry import _trapezoid_chords
-        from .layout import compute_tandem_fin, compute_layout as _cl
-        _lay = _cl(dv, inp, res)
-        _c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
-        _fin = compute_tandem_fin(dv, _lay.x_cg_mm / 1000.0,
-                                  REAR_WING_X_LE_OVER_ROOT * _c_root + _c_root,
-                                  inp.material)
+        from .layout import tandem_fin
+        _fin = tandem_fin(dv, inp, res.battery_kg)
         rows.append(BomRow("Structure", "Fin (printed)", 1,
                            _fin.fin_mass_kg * 1000,
                            f"{_fin.b_v_mm:.0f}x{_fin.c_v_mm:.0f}mm, "

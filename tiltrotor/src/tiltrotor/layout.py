@@ -164,6 +164,62 @@ class TandemFin:
     boom_len_mm: float      # aft of the rear wing's trailing edge
     V_V: float
     fin_mass_kg: float; boom_mass_kg: float
+    x_rear_te_mm: float = 0.0   # rear-wing TE the boom is measured from
+
+
+# Battery mass to assume when a caller has no `res` yet. The tandem CG barely depends
+# on it -- measured, 0.8 -> 3.2 kg moves the CG 155.1 -> 153.6 mm, 1.5 mm, well inside
+# the 10 mm station grid `compute_tandem_fin` sweeps -- which is what lets `mission`
+# charge the fin before the battery has converged. `test_tandem_fin_is_one_aeroplane`
+# holds that insensitivity rather than leaving it as an assumption.
+BATTERY_KG_FOR_CG_SEED = 1.6
+
+
+def tandem_np_mac(dv: DesignVars, inp: DesignInputs, battery_kg: float | None = None) -> float:
+    """Neutral point of a TANDEM, as a fraction of MAC."""
+    from .config import REAR_WING_X_LE_OVER_ROOT
+    from .geometry import _trapezoid_chords
+    from .stability_buildup import tandem_neutral_point
+    bk = BATTERY_KG_FOR_CG_SEED if battery_kg is None else float(battery_kg)
+    v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
+    L, W, H = fuselage_dims_m((v_pay + bk / BATTERY_DENSITY + AVIONICS_VOLUME_M3) * PACKING_MARGIN)
+    c_root_half, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+    return tandem_neutral_point(
+        dv, x_le_rear_over_mac=REAR_WING_X_LE_OVER_ROOT * c_root_half / dv.mean_chord_m,
+        fus_volume_m3=L * W * H * FUS_SHAPE_FACTOR,
+        fus_fineness=L / max(1e-6, 0.5 * (W + H)))["np_mac"]
+
+
+def tandem_cg_mac(dv: DesignVars, inp: DesignInputs, battery_kg: float | None = None) -> float:
+    """The CG a tandem is designed to, fraction of MAC: neutral point minus the margin."""
+    return tandem_np_mac(dv, inp, battery_kg) - inp.target_static_margin
+
+
+def tandem_fin(dv: DesignVars, inp: DesignInputs, battery_kg: float | None = None,
+               mat=None) -> TandemFin:
+    """THE tandem's fin -- sized AND placed, from the design alone.
+
+    `compute_tandem_fin` needs a CG and a rear-wing trailing edge, and seven call sites
+    were each working those out for themselves. They disagreed. Measured on the
+    reference tandem before this existed:
+
+        mission (assumed CG 0.25 MAC = 47.9 mm)   fin LE 576.5 mm   116.1 + 26.3 = 142.4 g
+        layout / solid / bom (real CG 154.7 mm)   fin LE 686.6 mm   115.4 + 50.4 = 165.8 g
+
+    So the sizing loop charged 142 g for a part the CAD drew 110 mm further aft and the
+    BOM listed at 166 g -- and with a mass growth factor of ~2.4 the airframe carried
+    about 56 g of MTOW nobody had budgeted. The single-wing 0.25-MAC assumption is simply
+    not where a tandem's CG is: half the lifting area is at the back, so the neutral
+    point sits near 0.95 MAC and the CG a margin ahead of it.
+
+    Every caller uses this. Nobody invents a CG.
+    """
+    from .config import REAR_WING_X_LE_OVER_ROOT
+    from .geometry import _trapezoid_chords
+    c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+    return compute_tandem_fin(dv, tandem_cg_mac(dv, inp, battery_kg) * dv.mean_chord_m,
+                              REAR_WING_X_LE_OVER_ROOT * c_root + c_root,
+                              inp.material if mat is None else mat)
 
 
 def compute_tandem_fin(dv: DesignVars, x_cg_m: float, x_rear_te_m: float,
@@ -206,7 +262,8 @@ def compute_tandem_fin(dv: DesignVars, x_cg_m: float, x_rear_te_m: float,
     b_v = math.sqrt(AR_VTAIL * S_v)
     return TandemFin(S_v_m2=S_v, b_v_mm=b_v * MM, c_v_mm=(S_v / b_v) * MM,
                      x_le_mm=x * MM, arm_mm=arm * MM, boom_len_mm=boom_len * MM,
-                     V_V=v_v_target, fin_mass_kg=m_fin, boom_mass_kg=m_boom)
+                     V_V=v_v_target, fin_mass_kg=m_fin, boom_mass_kg=m_boom,
+                     x_rear_te_mm=x_rear_te_m * MM)
 
 
 def compute_tail(dv: DesignVars, sm_target: float,
@@ -362,19 +419,12 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     # area-weighted result and `stability_buildup` already had every piece of it.
     tandem_np = None
     if tail is None and inp.n_wings == 2:
-        from .geometry import _trapezoid_chords
-        from .stability_buildup import tandem_neutral_point
-        c_root_half, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
-        v_pod = L_m * W_m * H_m * FUS_SHAPE_FACTOR
-        tandem_np = tandem_neutral_point(
-            dv, x_le_rear_over_mac=REAR_WING_X_LE_OVER_ROOT * c_root_half / dv.mean_chord_m,
-            fus_volume_m3=v_pod,
-            fus_fineness=L_m / max(1e-6, 0.5 * (W_m + H_m)))
+        tandem_np = {"np_mac": tandem_np_mac(dv, inp, res.battery_kg)}
 
     if tail is not None:
         cg_mac = tail.cg_mac
     elif tandem_np is not None:
-        cg_mac = tandem_np["np_mac"] - inp.target_static_margin
+        cg_mac = tandem_cg_mac(dv, inp, res.battery_kg)
     else:
         cg_mac = X_AC_WING
 
@@ -432,16 +482,11 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     m_tail = (weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2) * cal) if tail else 0.0
     x_fin = None
     if tail is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
-        from .config import REAR_WING_X_LE_OVER_ROOT
-        from .geometry import _trapezoid_chords
-        _half = dv.wing_area_m2 / 2.0
-        _c_root, _ = _trapezoid_chords(_half, dv.span_m, dv.taper)
-        _x_rear_te = REAR_WING_X_LE_OVER_ROOT * _c_root + _c_root
-        _fin = compute_tandem_fin(dv, x_target / MM, _x_rear_te, mat)
+        _fin = tandem_fin(dv, inp, res.battery_kg, mat)
         m_tail = (_fin.fin_mass_kg + _fin.boom_mass_kg) * cal
         # fin at its quarter chord; boom mass at its own mid-length
         x_fin = ((_fin.fin_mass_kg * (_fin.x_le_mm + 0.25 * _fin.c_v_mm)
-                  + _fin.boom_mass_kg * (_x_rear_te * MM + 0.5 * _fin.boom_len_mm))
+                  + _fin.boom_mass_kg * (_fin.x_rear_te_mm + 0.5 * _fin.boom_len_mm))
                  / max(_fin.fin_mass_kg + _fin.boom_mass_kg, 1e-9))
     # The SIZED motor+prop group -- CG and balance_ok ride on this: a rotor group 3x light moves the
     # centre of gravity and can call an unbalanceable aircraft balanced.

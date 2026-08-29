@@ -23,7 +23,7 @@ import aerosandbox as asb
 
 from .config import REAR_WING_X_LE_OVER_ROOT, DesignInputs, DesignVars
 from .geometry import _trapezoid_chords
-from .layout import Layout, compute_layout, compute_tail
+from .layout import Layout, compute_layout
 from .mission import Result
 
 BLACK = "#111111"

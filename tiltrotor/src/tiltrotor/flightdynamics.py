@@ -44,15 +44,12 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
     m_tail = (weights.tail_mass_kg(lay.tail.S_h_m2 + lay.tail.S_v_m2) * cal) if lay.tail else 0.0
     x_tail_tandem = None
     if lay.tail is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
-        from .config import REAR_WING_X_LE_OVER_ROOT
-        from .geometry import _trapezoid_chords
-        from .layout import compute_tandem_fin
-        _c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
-        _x_rear_te = REAR_WING_X_LE_OVER_ROOT * _c_root + _c_root
-        _fin = compute_tandem_fin(dv, x_cg, _x_rear_te, mat)
+        from .layout import tandem_fin
+        _fin = tandem_fin(dv, inp, mat=mat)
         m_tail = (_fin.fin_mass_kg + _fin.boom_mass_kg) * cal
         x_tail_tandem = ((_fin.fin_mass_kg * (_fin.x_le_mm / MM + 0.25 * _fin.c_v_mm / MM)
-                          + _fin.boom_mass_kg * (_x_rear_te + 0.5 * _fin.boom_len_mm / MM))
+                          + _fin.boom_mass_kg * (_fin.x_rear_te_mm / MM
+                                                 + 0.5 * _fin.boom_len_mm / MM))
                          / max(_fin.fin_mass_kg + _fin.boom_mass_kg, 1e-9))
     # The SIZED motor+prop group -- this feeds Ixx/Iyy/Izz, so a rotor group 3x light mis-sizes the
     # ENTIRE inertia tensor and with it roll, dutch-roll and spiral behaviour.

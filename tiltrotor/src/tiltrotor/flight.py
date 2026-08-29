@@ -174,15 +174,14 @@ def control_surfaces(dv, inp, res, lay) -> dict:
         from types import SimpleNamespace
         from .config import REAR_WING_X_LE_OVER_ROOT
         from .geometry import _trapezoid_chords
-        from .layout import compute_tandem_fin
+        from .layout import tandem_fin
         S_rear = dv.wing_area_m2 / 2.0
         c_root, _ = _trapezoid_chords(S_rear, dv.span_m, dv.taper)
         MAC = dv.mean_chord_m
         x_cg = lay.x_cg_mm / 1000.0
         x_ac_rear = REAR_WING_X_LE_OVER_ROOT * c_root + 0.25 * MAC
         arm_h = x_ac_rear - x_cg
-        fin = compute_tandem_fin(dv, x_cg, REAR_WING_X_LE_OVER_ROOT * c_root + c_root,
-                                 inp.material)
+        fin = tandem_fin(dv, inp)
         c_rear = S_rear / dv.span_m
         lay = SimpleNamespace(**{**vars(lay), "tail": SimpleNamespace(
             S_h_m2=S_rear, b_h_mm=dv.span_m * 1000.0, c_h_mm=c_rear * 1000.0,
