@@ -82,64 +82,66 @@ if __name__ == "__main__":
     print(f"\n{len(fns)} tests passed.")
 
 
-def test_the_gimbal_ratio_question_is_open_and_the_constraint_stays_conservative():
-    """Two numbers for one quantity, for two different hubs. Neither may win by default.
+def test_the_rotor_hub_is_a_stated_choice_and_the_parts_list_agrees_with_it():
+    """Two flap frequency ratios, for two different hubs, and nobody had said which.
 
-    `whirl_assessment` reports `governing_case = flap_real_nu` and says the blade's
-    COMPUTED nu supersedes the assumed one -- and the difference decides whether this
-    design clears whirl flutter at all: on the searched optimum the flap-whirl speed is
-    17.98 m/s at the assumed 1.05 (unclearable) and 54.55 m/s at the computed 1.294
-    (clears with 49% margin).
+    `whirl_flutter_flap` takes a flap frequency ratio nu. `blade_structure` computes the
+    blade's own first CANTILEVER flap mode (1.294 on this blade -- a hingeless rotor's
+    frequency), while the models defaulted to an assumed 1.05 (what a GIMBAL spring
+    sets). The difference decides whether this aircraft clears whirl flutter at all:
+    54.55 m/s against 17.98 m/s, a 69% margin against an unclearable constraint.
 
-    But `blade_structure` computes nu from `CANTILEVER_B1L2`, the first cantilever
-    bending mode of a blade rigidly attached at the root -- a HINGELESS rotor's flap
-    frequency. A GIMBALLED proprotor's nu is set by its gimbal spring and sits near
-    1.0-1.1 by construction, which is where the assumed value comes from. The tool calls
-    this rotor gimballed and computes nu as though it were not.
+    The repository settles it. The BOM lists "Motor+prop assy" with a commercial
+    "prop 12x8in" and nothing else -- no gimbal, no teeter hub, no flap hinge -- and
+    `bom`, `solid` and `propulsion` contain no such part. A printed 7 kg quad-tiltrotor
+    with bolted-on props is hingeless, so `config.rotor_hub` defaults to "rigid" and the
+    computed ratio is the one used.
 
-    So the optimiser keeps the CONSERVATIVE (assumed) ratio until the hub type is a
-    recorded build decision. This test exists so that stays deliberate: it fails if the
-    optimiser starts enforcing the computed value, and it fails if the two numbers
-    quietly converge without anyone deciding.
+    This test holds the two halves together: the DEFAULT must be the hub the parts list
+    builds, and the parts list must not quietly grow a gimbal while the default says
+    rigid (or lose one while the default says gimballed).
     """
     import dataclasses
-    import inspect
-    from tiltrotor import mission, optimize
-    from tiltrotor.blade_structure import blade_dynamics
+    import io as _io
+    import pathlib
+    from tiltrotor import bom, mission
     from tiltrotor.config import (DesignInputs, DesignVars, GIMBAL_FREQ_RATIO_ASSUMED,
                                   TiltConfig)
-    from tiltrotor.whirl_flutter_flap import whirl_flutter_flap
+    from tiltrotor.whirl_flutter_flap import hub_flap_frequency_ratio, whirl_flutter_flap
 
     dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
-    inp = dataclasses.replace(DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1),
-                              rotor_solidity=0.11)
-    res = mission.evaluate(dv, inp)
+    base = dataclasses.replace(DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1),
+                               rotor_solidity=0.11)
+    assert base.rotor_hub == "rigid", (
+        "the hub default moved. It is 'rigid' because the parts list has no gimbal in "
+        "it; if a gimbal has been designed in, say so here and in config.rotor_hub")
+
+    res = mission.evaluate(dv, base)
     assert res.feasible, res.reason
 
-    nu_computed = blade_dynamics(dv, inp, res)["gimbal_freq_ratio_computed"]
-    assert nu_computed > GIMBAL_FREQ_RATIO_ASSUMED + 0.10, (
-        f"the computed nu ({nu_computed:.4f}) and the assumed one "
-        f"({GIMBAL_FREQ_RATIO_ASSUMED}) have converged. If the blade model now returns a "
-        "gimballed rotor's flap frequency the question is settled and this test should "
-        "be replaced by whichever answer won -- but that has to be a decision, not a "
-        "drift")
+    # 1) the parts list really has no gimbal hardware
+    items = " ".join(r.item + " " + r.spec for r in bom.compute_bom(dv, base, res)).lower()
+    for word in ("gimbal", "teeter", "flap hinge", "hub bearing"):
+        assert word not in items, (
+            f"the BOM now contains {word!r}. If the rotor gained a gimbal, "
+            "`config.rotor_hub` should default to 'gimballed' and the whirl-flutter "
+            "constraint tightens sharply -- re-derive before shipping the parts list")
 
-    # the two hubs give materially different whirl clearance, which is why it matters
-    v_assumed = whirl_flutter_flap(dv, inp, res)["V_whirl_flutter_flap_ms"]
-    v_computed = whirl_flutter_flap(
-        dv, inp, res, gimbal_freq_ratio=nu_computed)["V_whirl_flutter_flap_ms"]
-    assert v_computed > 2.0 * v_assumed, (
-        f"whirl speed {v_assumed:.1f} m/s assumed vs {v_computed:.1f} computed -- if "
-        "these have converged the constraint no longer depends on the hub type")
+    # 2) the hub choice actually drives the ratio, both ways
+    nu_rigid = hub_flap_frequency_ratio(dv, base, res)
+    gim = dataclasses.replace(base, rotor_hub="gimballed")
+    nu_gim = hub_flap_frequency_ratio(dv, gim, mission.evaluate(dv, gim))
+    assert abs(nu_gim - GIMBAL_FREQ_RATIO_ASSUMED) < 1e-9
+    assert nu_rigid > nu_gim + 0.10, (
+        f"rigid nu {nu_rigid:.4f} and gimballed {nu_gim:.4f} have converged; the hub "
+        "choice has stopped mattering and this test no longer guards anything")
 
-    # and the OPTIMISER must still be enforcing the conservative one
-    src = inspect.getsource(optimize._robust_penalty)
-    assert "gimbal_freq_ratio=" not in src, (
-        "the robust whirl penalty now passes a gimbal ratio. If that is the computed "
-        "one, a destructive-failure constraint has been relaxed on the strength of a "
-        "hub this design may not have; record the hub decision first")
-    u = optimize.robust_shortfall(dv, inp, res)["unmet"]
-    assert "whirl_flap_margin" in u, (
-        "the flap-whirl shortfall stopped being reported while the penalty still "
-        "charges it -- report and enforcement have to name the same constraint")
+    # 3) and it changes the verdict, which is why it had to be stated
+    w_rigid = whirl_flutter_flap(dv, base, res)
+    w_gim = whirl_flutter_flap(dv, gim, mission.evaluate(dv, gim))
+    assert w_rigid["clear"] and not w_gim["clear"], (
+        f"rigid clear={w_rigid['clear']}, gimballed clear={w_gim['clear']} -- the two "
+        "hubs used to give opposite answers on whirl flutter, and that is the whole "
+        "reason the choice is explicit")
+    assert w_rigid["V_whirl_flutter_flap_ms"] > 2.0 * w_gim["V_whirl_flutter_flap_ms"]

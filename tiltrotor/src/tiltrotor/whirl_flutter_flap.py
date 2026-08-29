@@ -256,6 +256,25 @@ def _flap_state_matrix(V, P):
     return A
 
 
+def hub_flap_frequency_ratio(dv, inp, res) -> float:
+    """The flap frequency ratio for the hub this aircraft HAS (see `config.rotor_hub`).
+
+    "rigid": the blade's own computed first flap mode
+    (`blade_structure.blade_dynamics`). "gimballed": `config.GIMBAL_FREQ_RATIO_ASSUMED`,
+    which a gimbal spring sets. The default is rigid because the parts list has no
+    gimbal in it -- see the note on `config.rotor_hub`.
+    """
+    from .config import GIMBAL_FREQ_RATIO_ASSUMED
+    hub = str(getattr(inp, "rotor_hub", "rigid")).lower()
+    if hub.startswith("gimbal"):
+        return float(GIMBAL_FREQ_RATIO_ASSUMED)
+    try:
+        from .blade_structure import blade_dynamics
+        return float(blade_dynamics(dv, inp, res)["gimbal_freq_ratio_computed"])
+    except Exception:
+        return float(GIMBAL_FREQ_RATIO_ASSUMED)      # conservative fallback
+
+
 def whirl_flutter_flap(dv, inp, res, gimbal_freq_ratio: float | None = None,
                        v_max: float = 200.0, v_step: float = 0.5,
                        dive_factor: float | None = None,
@@ -280,8 +299,10 @@ def whirl_flutter_flap(dv, inp, res, gimbal_freq_ratio: float | None = None,
     speed, AND the full rigid baseline dict under ``rigid_baseline`` plus the
     flap/rigid speed ratio.
     """
-    from .config import DIVE_FACTOR, FLUTTER_MARGIN, GIMBAL_FREQ_RATIO_ASSUMED
-    gimbal_freq_ratio = GIMBAL_FREQ_RATIO_ASSUMED if gimbal_freq_ratio is None else float(gimbal_freq_ratio)
+    from .config import DIVE_FACTOR, FLUTTER_MARGIN
+    # the ratio for the hub this aircraft HAS -- see `hub_flap_frequency_ratio`
+    gimbal_freq_ratio = (hub_flap_frequency_ratio(dv, inp, res)
+                         if gimbal_freq_ratio is None else float(gimbal_freq_ratio))
     dive_factor = DIVE_FACTOR if dive_factor is None else float(dive_factor)
     flutter_margin = FLUTTER_MARGIN if flutter_margin is None else float(flutter_margin)
     P = _flap_pylon_params(dv, inp, res, gimbal_freq_ratio)

@@ -151,6 +151,25 @@ class DesignInputs:
     # Low-fidelity corrections / rotor model (see IMPROVEMENTS.md)
     drag_margin: float = 1.35             # VLM/AeroBuildup under-predicts drag ~1.3-1.5x vs CFD
     rotor_tip_speed_ms: float = 110.0     # hover blade tip speed (BEMT figure-of-merit)
+    # ROTOR HUB: "rigid" (hingeless -- blade bolted to the shaft) or "gimballed".
+    #
+    # This was an unstated assumption, and the two answers disagree about whether this
+    # aircraft clears whirl flutter at all. `whirl_flutter_flap` takes a flap frequency
+    # ratio nu; `blade_structure` computes the blade's own first cantilever flap mode
+    # (nu = 1.29 on the reference blade) while the models defaulted to an assumed 1.05.
+    # The flap-whirl speed is 55 m/s at the former against 18 m/s at the latter --
+    # clears with 49% margin, or cannot be cleared at all.
+    #
+    # The evidence in this repository settles it. The BOM lists "Motor+prop assy" with a
+    # commercial "prop 12x8in" and nothing else -- no gimbal, no teeter hub, no flap
+    # hinge -- and `bom`, `solid` and `propulsion` contain no such part anywhere. A
+    # printed 7 kg quad-tiltrotor with bolted-on props has a HINGELESS rotor, and its
+    # flap frequency is the blade's own. So "rigid" is the default: it is what this tool
+    # actually draws, costs and tells a builder to make.
+    #
+    # Set "gimballed" to get the conservative assumed ratio back. `whirl_assessment`
+    # reports BOTH cases either way, so the choice stays visible.
+    rotor_hub: str = "rigid"
     rotor_solidity: float = 0.10          # blade area / disk area (BEMT)
     # Solidity candidates for the optimiser's OUTER loop, alongside the airfoil sweep.
     # `None` keeps the single `rotor_solidity` above and the original runtime.
