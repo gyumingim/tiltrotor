@@ -176,3 +176,54 @@ def test_the_tandem_fin_mass_reaches_the_balance_not_just_the_total():
         "battery FORWARD; if the two agree, the fin's moment is missing from "
         "`_weight_balance` again and the reported CG is not the aircraft's")
     assert with_fin.balance_ok and no_fin.balance_ok
+
+
+def test_the_tandem_reports_the_static_margin_it_is_designed_to():
+    """`res.static_margin` was 0.0 for a tandem while the layout placed it at 0.15.
+
+    `mission.evaluate` set it only in the monoplane branch, so five consumers read a
+    tandem as neutrally stable: the dossier printed "Static margin 0% MAC", `flight`
+    computed a zero elevator-to-trim requirement out of it, `jsbsim_fdm` floored it at
+    0.05, and `substantiation` and `verify` reported it.
+
+    The second half of this test is the near-miss that fixing it produced. The tandem's
+    static margin and its FIN are set in the same `elif inp.n_wings == 2` branch, and
+    adding a second such branch above made the fin one unreachable -- MTOW fell 410 g
+    (166 g of hardware times the growth factor) from what should have been a change to a
+    reported field alone. A reporting field must not move the mass, so both are checked
+    together.
+    """
+    import dataclasses
+    from tiltrotor import bom, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import compute_layout
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
+    for n_wings, sigma in ((1, 0.11), (2, 0.12)):
+        inp = dataclasses.replace(
+            DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings), rotor_solidity=sigma)
+        res = mission.evaluate(dv, inp)
+        assert res.feasible, f"n_wings={n_wings}: {res.reason}"
+        lay = compute_layout(dv, inp, res)
+
+        assert abs(res.static_margin - lay.static_margin_actual) < 0.01, (
+            f"n_wings={n_wings}: mission reports a static margin of "
+            f"{res.static_margin:.4f} and the layout achieves "
+            f"{lay.static_margin_actual:.4f}")
+        assert res.static_margin > 0.05, (
+            f"n_wings={n_wings}: static margin {res.static_margin:.4f} -- a design "
+            "reported as nearly neutral is one whose elevator sizing and jsbsim pitch "
+            "stiffness are computed from nothing")
+
+        # the fin is still charged: the parts list must sum to the mass model
+        rows = bom.compute_bom(dv, inp, res)
+        total_g = sum(r.qty * r.unit_mass_g for r in rows)
+        assert abs(total_g - res.mtow_kg * 1000) < 1.0, (
+            f"n_wings={n_wings}: BOM {total_g:.1f} g against MTOW "
+            f"{res.mtow_kg*1000:.1f} g -- something is listed and not charged, or "
+            "charged and not listed")
+        if n_wings == 2:
+            items = {r.item for r in rows}
+            assert "Fin (printed)" in items and "Tail boom (carbon tube)" in items, (
+                f"the tandem's fin left the parts list: {sorted(items)}")

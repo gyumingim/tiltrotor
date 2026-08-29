@@ -525,6 +525,15 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
         extra_CDA += TAIL_CF * 2 * (tail.S_h_m2 + tail.S_v_m2)  # flat-plate wetted drag
         static_margin = tail.static_margin
     elif inp.add_tail and inp.n_wings == 2:
+        # A TANDEM has a static margin too -- `compute_layout` places its CG at
+        # (neutral point - target) and trims the battery to reach it. This stayed 0.0,
+        # and five consumers read it: the dossier printed "Static margin 0% MAC",
+        # `flight` computed a zero elevator-to-trim requirement from it, `jsbsim` floored
+        # it at 0.05, and `substantiation` and `verify` reported it. Derived rather than
+        # asserted, so it follows if the CG rule changes.
+        from .layout import tandem_cg_mac, tandem_np_mac
+        static_margin = tandem_np_mac(dv, inp) - tandem_cg_mac(dv, inp)
+
         # A TANDEM needs a fin on an aft boom -- the rear wing is the pitch surface but
         # nothing gives it directional stability, and without one AVL returns Cn_beta
         # +0.001 against +0.060 for the monoplane. Sized to the SAME V_V the monoplane's
