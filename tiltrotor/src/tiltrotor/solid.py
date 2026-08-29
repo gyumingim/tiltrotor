@@ -19,7 +19,7 @@ import build123d as bd
 import numpy as np
 import aerosandbox as asb
 
-from .config import CARBON_SPAR_DIAMETER_MM, DesignInputs, DesignVars
+from .config import REAR_WING_X_LE_OVER_ROOT, CARBON_SPAR_DIAMETER_MM, DesignInputs, DesignVars
 from .geometry import _trapezoid_chords
 from .layout import Layout, compute_layout, compute_tail
 from .mission import Result
@@ -422,6 +422,28 @@ def _taper_chords(mean_chord: float, taper: float = TAIL_TAPER):
     return c_root, c_tip, 0.25 * (c_root - c_tip)   # sweep_off keeps 1/4-chord straight
 
 
+def _tandem_fin(dv: DesignVars, inp: DesignInputs, lay: Layout):
+    """Fin + aft boom for the tandem, at the station the sizing chose.
+
+    Same geometry `layout.compute_tandem_fin` sizes and `mission` charges, so the solid
+    and the analysis are the same aeroplane. Returns (fin, boom) or None.
+    """
+    from .geometry import _trapezoid_chords
+    from .layout import compute_tandem_fin
+    half = dv.wing_area_m2 / 2.0
+    c_root, _ = _trapezoid_chords(half, dv.span_m, dv.taper)
+    x_rear_te = REAR_WING_X_LE_OVER_ROOT * c_root + c_root
+    fin = compute_tandem_fin(dv, lay.x_cg_mm / 1000.0, x_rear_te, inp.material)
+    cv_r, cv_t, cv_sw = _taper_chords(fin.c_v_mm)
+    root = _vertical_section(cv_r, 0.0, fin.x_le_mm)
+    tip = _vertical_section(cv_t, fin.b_v_mm, fin.x_le_mm + cv_sw)
+    fin_solid = bd.loft([root, tip])
+    od = BOOM_CARBON_OD_MM + 2 * BOOM_WALL_MM
+    boom = (bd.Pos(x_rear_te * MM + fin.boom_len_mm / 2.0, 0, 0)
+            * bd.Rot(0, 90, 0) * bd.Cylinder(radius=od / 2.0, height=fin.boom_len_mm))
+    return fin_solid, boom
+
+
 def _tail(dv: DesignVars, inp: DesignInputs, lay: Layout):
     if lay.tail is None:
         return None
@@ -497,7 +519,15 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
         half_area = dv.wing_area_m2 / 2
         c_r = _trapezoid_chords(half_area, dv.span_m, dv.taper)[0] * MM
         parts["wing_front"] = _wing(dv, half_area, 0.0, spar_channel=sc, lay=lay)
-        parts["wing_rear"] = _wing(dv, half_area, 2.5 * c_r, spar_channel=sc, lay=lay)
+        parts["wing_rear"] = _wing(dv, half_area, REAR_WING_X_LE_OVER_ROOT * c_r,
+                                   spar_channel=sc, lay=lay)
+    # A TANDEM has no `lay.tail`, but since 2026-08-29 it HAS a fin on an aft boom that
+    # the analysis sizes, charges mass for and gives to AVL. Drawing the aircraft without
+    # it would mean the solid is not the aeroplane the numbers describe.
+    if lay.tail is None and inp.n_wings == 2 and inp.add_tail:
+        fin_parts = _tandem_fin(dv, inp, lay)
+        if fin_parts is not None:
+            parts["fin"], parts["tail_boom"] = fin_parts
     tail = _tail(dv, inp, lay)
     if tail is not None:
         # The tail boom is part of the continuous fuselage loft (_fuselage). Elevator/

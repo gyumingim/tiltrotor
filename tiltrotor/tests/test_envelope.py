@@ -496,3 +496,60 @@ def test_the_tandem_declares_that_it_has_no_fin():
         "cheaper fin means it stopped being charged somewhere")
     assert with_fin.cruise_LD < no_fin.cruise_LD, (
         "the fin and its boom must cost cruise L/D as well as mass")
+
+
+def test_the_drawn_tandem_is_the_analysed_tandem():
+    """The solid must be the aeroplane the numbers describe.
+
+    The fin was added to the analysis first -- sized, given to AVL, charged mass and
+    drag -- and `solid._tail` returns None whenever `lay.tail` is None, so for a while
+    the CAD drew a tandem with no fin and no boom while the mass model was paying for
+    both. A STEP file that is not the aircraft that was analysed is worse than no STEP
+    file, because it looks like one.
+
+    Checked by NUMBERS, not by looking: the boom must span exactly from the rear wing's
+    trailing edge to the fin's leading edge, and the fin must stand where the sizing put
+    it. Measured on the reference tandem: rear wing TE 456.6 mm, boom 456.6-686.6 mm,
+    fin LE 686.6 mm with a 240 mm span.
+    """
+    from tiltrotor import layout, mission, solid
+    from tiltrotor.config import (REAR_WING_X_LE_OVER_ROOT, DesignInputs, DesignVars,
+                                  TiltConfig)
+    from tiltrotor.geometry import _trapezoid_chords
+    from tiltrotor.layout import compute_tandem_fin
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
+    res = mission.evaluate(dv, inp)
+    lay = layout.compute_layout(dv, inp, res)
+    parts = solid.build_parts(dv, inp, res, lay)
+
+    assert "fin" in parts and "tail_boom" in parts, (
+        f"the tandem solid has {sorted(parts)}; the analysis sizes a fin and a boom and "
+        "charges their mass, so the CAD has to build them or the STEP is a different "
+        "aeroplane")
+
+    c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+    x_rear_te = (REAR_WING_X_LE_OVER_ROOT * c_root + c_root) * 1000.0
+    fin = compute_tandem_fin(dv, lay.x_cg_mm / 1000.0, x_rear_te / 1000.0, inp.material)
+
+    bb_boom = parts["tail_boom"].bounding_box()
+    bb_fin = parts["fin"].bounding_box()
+    assert abs(bb_boom.min.X - x_rear_te) < 1.0, (
+        f"the boom starts at {bb_boom.min.X:.1f} mm, not at the rear wing's trailing "
+        f"edge ({x_rear_te:.1f} mm)")
+    assert abs(bb_boom.max.X - fin.x_le_mm) < 1.0, (
+        f"the boom ends at {bb_boom.max.X:.1f} mm, not at the fin's leading edge "
+        f"({fin.x_le_mm:.1f} mm) -- the drawn boom and the charged boom are different "
+        "lengths")
+    assert abs(bb_fin.min.X - fin.x_le_mm) < 1.0
+    assert abs(bb_fin.max.Z - fin.b_v_mm) < 2.0, (
+        f"the drawn fin is {bb_fin.max.Z:.0f} mm tall against {fin.b_v_mm:.0f} mm sized")
+
+    # the monoplane must be untouched by any of it
+    mono_inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1)
+    mono_res = mission.evaluate(dv, mono_inp)
+    mono_parts = solid.build_parts(dv, mono_inp, mono_res,
+                                   layout.compute_layout(dv, mono_inp, mono_res))
+    assert "tail" in mono_parts and "fin" not in mono_parts

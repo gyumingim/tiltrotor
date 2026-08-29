@@ -150,8 +150,13 @@ def test_the_tandem_rear_wing_station_matches_the_geometry():
     # CAD and the drawings see) and `layout` (what the neutral-point arm is measured
     # from). Drift between any two means the aeroplane being analysed is not the one
     # being drawn, and nothing raises. So the check is now that no file has its own.
-    from tiltrotor import export
-    for mod, fn in ((geometry, geometry.build_airplane), (export, export._wings)):
+    # FOUR files place this wing now: geometry (what AVL and the polars see), export
+    # (drawings), solid (the CAD body) and layout (the neutral-point arm). The first
+    # single-sourcing pass caught three and missed `solid`, which is exactly why the
+    # check enumerates them instead of naming two.
+    from tiltrotor import export, solid
+    for mod, fn in ((geometry, geometry.build_airplane), (export, export._wings),
+                    (solid, solid.build_parts)):
         src = inspect.getsource(fn)
         assert "REAR_WING_X_LE_OVER_ROOT" in src, (
             f"{mod.__name__} places the rear wing with its own number again; it must "
