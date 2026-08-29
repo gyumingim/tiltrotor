@@ -45,7 +45,7 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
     x_tail_tandem = None
     if lay.tail is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
         from .layout import tandem_fin
-        _fin = tandem_fin(dv, inp, mat=mat)
+        _fin = tandem_fin(dv, inp)
         m_tail = (_fin.fin_mass_kg + _fin.boom_mass_kg) * cal
         x_tail_tandem = ((_fin.fin_mass_kg * (_fin.x_le_mm / MM + 0.25 * _fin.c_v_mm / MM)
                           + _fin.boom_mass_kg * (_fin.x_rear_te_mm / MM
@@ -208,8 +208,33 @@ def flight_modes(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     except Exception:
         _lay_cg = None
     ap = verify._full_airplane(dv, inp, x_cg_mac=_lay_cg)
-    run = asb.AVL(airplane=ap, op_point=asb.OperatingPoint(atmosphere=atmo, velocity=V, alpha=3.0),
-                  avl_command=str(verify.AVL_CMD), timeout=60).run()
+
+    def _avl(alpha):
+        return asb.AVL(airplane=ap,
+                       op_point=asb.OperatingPoint(atmosphere=atmo, velocity=V,
+                                                   alpha=alpha),
+                       avl_command=str(verify.AVL_CMD), timeout=60).run()
+
+    # Derivatives at the alpha the aircraft CRUISES at, not at a hard-coded 3 deg. The
+    # trim alpha is 4.19 deg on the monoplane and 4.17 on the tandem (both configurations
+    # cruise near CL 0.72 per panel), so 3.0 was a nearby but different flight condition:
+    # measured, Cma -0.8357 -> -0.8292, CLa 5.640 -> 5.615, Cnb +0.0606 -> +0.0615, about
+    # 1%. Small, and free to remove -- one extra AVL call on a reporting path, and the
+    # modes, the handling-qualities grades and the control design downstream are then for
+    # the condition the aircraft is actually in. The polar is linear here, so one
+    # Newton step off the first solve lands it.
+    ALPHA_SEED_DEG = 3.0
+    run = _avl(ALPHA_SEED_DEG)
+    alpha_used = ALPHA_SEED_DEG
+    try:
+        cla_per_deg = float(run.get("CLa", 0.0)) * math.pi / 180.0
+        if cla_per_deg > 1e-6:
+            a_trim = ALPHA_SEED_DEG + (float(res.cruise_CL) - float(run["CL"])) / cla_per_deg
+            if abs(a_trim - ALPHA_SEED_DEG) > 0.05 and -10.0 < a_trim < 15.0:
+                run = _avl(a_trim)
+                alpha_used = a_trim
+    except Exception:
+        pass                                  # keep the seed solve rather than no modes
     d = lambda k: float(run.get(k, 0.0))
     CLa, Cma, Cmq = d("CLa"), d("Cma"), d("Cmq")
     Clp, Clb, Clr = d("Clp"), d("Clb"), d("Clr")
@@ -260,4 +285,7 @@ def flight_modes(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
         "short_period": short_period, "phugoid": phugoid,
         "roll": roll, "dutch_roll": dutch_roll, "spiral": spiral,
         "flyable": bool(all_ok),
+        "alpha_deg": alpha_used,          # the condition these derivatives are FOR
+        "CL_at_alpha": float(run.get("CL", float("nan"))),
+        "cruise_CL_target": float(res.cruise_CL),
     }

@@ -102,3 +102,38 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_the_modes_are_for_the_condition_the_aircraft_cruises_at():
+    """The 6-DOF derivatives came from AVL at a hard-coded alpha = 3 deg.
+
+    Both configurations cruise near 4.18 deg (CL 0.72 per panel), so 3.0 was a nearby but
+    different flight condition. Measured on the monoplane: Cma -0.8357 -> -0.8292,
+    CLa 5.640 -> 5.615, Cnb +0.0606 -> +0.0615, about 1%. Small -- and free to remove,
+    because everything downstream (the modes, the MIL-STD handling grades,
+    `control_design`'s gains) is then for the condition the aircraft is actually in
+    rather than one near it.
+
+    The polar is linear over this range, so one Newton step off the seed solve lands the
+    trim: measured, alpha 4.182 deg gives CL 0.7163 against a 0.7166 target.
+    """
+    from tiltrotor import flightdynamics as fd, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    for n_wings in (1, 2):
+        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings)
+        res = mission.evaluate(dv, inp)
+        m = fd.flight_modes(dv, inp, res)
+        if not m.get("available"):
+            import pytest
+            pytest.skip("AVL unavailable")
+        assert abs(m["CL_at_alpha"] - m["cruise_CL_target"]) < 0.01, (
+            f"n_wings={n_wings}: derivatives taken where CL is {m['CL_at_alpha']:.4f}, "
+            f"but the aircraft cruises at {m['cruise_CL_target']:.4f} -- the modes "
+            "describe a flight condition this aeroplane is not in")
+        assert abs(m["alpha_deg"] - 3.0) > 0.1, (
+            f"n_wings={n_wings}: alpha stayed at the 3 deg seed, so the trim step is "
+            "not running")
+        assert 0.0 < m["alpha_deg"] < 12.0, m["alpha_deg"]

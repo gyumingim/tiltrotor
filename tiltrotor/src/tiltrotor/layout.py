@@ -548,7 +548,7 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     m_tail = (weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2) * cal) if tail else 0.0
     x_fin = None
     if tail is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
-        _fin = tandem_fin(dv, inp, mat=mat)
+        _fin = tandem_fin(dv, inp)
         m_tail = (_fin.fin_mass_kg + _fin.boom_mass_kg) * cal
         # fin at its quarter chord; boom mass at its own mid-length
         x_fin = ((_fin.fin_mass_kg * (_fin.x_le_mm + 0.25 * _fin.c_v_mm)
