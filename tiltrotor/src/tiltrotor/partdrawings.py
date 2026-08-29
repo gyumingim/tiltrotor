@@ -19,6 +19,7 @@ from .export import (MM, RED, BLACK, _dim_h, _dim_v, _dim_angle, _title_block,
                      airfoil_geo, _wings)
 from .geometry import _trapezoid_chords
 from .layout import compute_layout
+from . import weights
 
 
 def _sheet(title):
@@ -177,14 +178,77 @@ def _fuselage_sheet(dv, inp, res, lay, date_str, designer, parts=None):
     return fig
 
 
-def _tail_sheet(dv, inp, res, lay, date_str, designer, parts=None):
+def _tandem_fin_sheet(dv, inp, res, lay, date_str, designer, parts=None):
+    """PART 4/4 for a TANDEM: the fin and the boom that carries it.
+
+    This sheet used to read "Tandem config: rear wing is the stabiliser (no separate
+    tail)." That was true until 2026-08-29 and then stopped being true: the tandem has a
+    fin the analysis sizes (V_V matched to the monoplane's), `mission` charges 166 g for,
+    the BOM lists and `solid` draws. A builder holding the parts list and this sheet
+    would have found the list asking for a 240x240 mm fin and the drawing saying there
+    isn't one.
+    """
     from . import solid as _solid
-    fig = _sheet("PART 4/4 - TAIL (H-stab + V-stab)   [mm]  (projected from solid)")
-    if lay.tail is None:
-        fig.text(0.5, 0.5, "Tandem config: rear wing is the stabiliser (no separate tail).",
+    from .layout import tandem_fin
+    fig = _sheet("PART 4/4 - FIN + TAIL BOOM (tandem)   [mm]  (projected from solid)")
+    if not (inp.add_tail and int(getattr(inp, "n_wings", 1)) == 2):
+        fig.text(0.5, 0.5, "No tail surfaces on this configuration.",
                  ha="center", fontsize=11)
         _title_block(fig, dv, inp, res, date_str, designer)
         return fig
+    if parts is None:
+        parts = _solid.build_parts(dv, inp, res, lay)
+    fin = tandem_fin(dv, inp, res.battery_kg)
+    from .solid import TAIL_TAPER
+    cvr = 2 * fin.c_v_mm / (1 + TAIL_TAPER)
+    cvt = TAIL_TAPER * cvr
+    x0 = fin.x_le_mm
+
+    # ---- fin, side view: screen x = (X - fin LE), y = Z ----
+    ax = fig.add_axes([0.06, 0.50, 0.55, 0.38])
+    for s_ in (parts["fin"].solids() if "fin" in parts else []):
+        for poly in _solid_hulls(s_, 0, 2):
+            ax.plot(poly[:, 0] - x0, poly[:, 1], "-", color=BLACK, lw=1.3)
+    _dim_v(ax, 0, fin.b_v_mm, -0.45 * cvr, f"height={fin.b_v_mm:.0f}", tside=-1)
+    _dim_h(ax, 0, cvr, -0.16 * fin.b_v_mm, f"root chord={cvr:.0f}", tside=-1)
+    ax.set_title("Fin - side view (NACA0012, taper "
+                 f"{TAIL_TAPER:.1f})", loc="left", fontsize=9)
+    ax.set_aspect("equal"); ax.axis("off")
+
+    # ---- boom, side view: screen x = X, y = Z ----
+    ax2 = fig.add_axes([0.06, 0.34, 0.90, 0.13])
+    for nm in ("tail_boom", "fin"):
+        for s_ in (parts[nm].solids() if nm in parts else []):
+            for poly in _solid_hulls(s_, 0, 2):
+                ax2.plot(poly[:, 0], poly[:, 1], "-", color=BLACK,
+                         lw=1.0 if nm == "tail_boom" else 1.3)
+    _dim_h(ax2, fin.x_rear_te_mm, fin.x_rear_te_mm + fin.boom_len_mm,
+           -0.9 * fin.b_v_mm, f"boom={fin.boom_len_mm:.0f}", tside=-1)
+    ax2.set_title("Boom + fin in place - side view (X aft of front-wing LE)",
+                  loc="left", fontsize=9)
+    ax2.set_aspect("equal"); ax2.axis("off")
+
+    _table(fig, [0.06, 0.06, 0.42, 0.24],
+           [["Fin height b_v", f"{fin.b_v_mm:.0f} mm"],
+            ["Fin root/tip chord", f"{cvr:.0f} / {cvt:.0f} mm"],
+            ["Fin area S_v", f"{fin.S_v_m2 * 1e4:.0f} cm2"],
+            ["Airfoil", "NACA0012"],
+            ["Fin LE (aft of front-wing LE)", f"{fin.x_le_mm:.0f} mm"],
+            ["Fin arm (CG -> AC)", f"{fin.arm_mm:.0f} mm"],
+            ["Tail volume V_V", f"{fin.V_V:.3f}"],
+            ["Boom length", f"{fin.boom_len_mm:.0f} mm"],
+            ["Boom OD", f"{weights.BOOM_CARBON_OD_MM:.0f} mm"],
+            ["Fin / boom mass", f"{fin.fin_mass_kg * 1000:.0f} / "
+                                f"{fin.boom_mass_kg * 1000:.0f} g"]])
+    _title_block(fig, dv, inp, res, date_str, designer)
+    return fig
+
+
+def _tail_sheet(dv, inp, res, lay, date_str, designer, parts=None):
+    from . import solid as _solid
+    if lay.tail is None:
+        return _tandem_fin_sheet(dv, inp, res, lay, date_str, designer, parts)
+    fig = _sheet("PART 4/4 - TAIL (H-stab + V-stab)   [mm]  (projected from solid)")
     from .solid import TAIL_TAPER
     if parts is None:
         parts = _solid.build_parts(dv, inp, res, lay)
@@ -269,7 +333,8 @@ def _solid_hulls(part, ix, iy):
 
 _CTRL_PARTS = {"aileron_R", "aileron_L", "elevator", "rudder"}
 _LW_BY_PART = {"wing": 1.5, "fuselage": 1.5, "tail": 1.4, "wing_front": 1.5,
-               "wing_rear": 1.5, "booms": 1.0, "tail_boom": 1.0}
+               "wing_rear": 1.5, "booms": 1.0, "tail_boom": 1.0,
+               "fin": 1.4}
 
 
 def _cg_marker(ax, x, y, r=14.0):
@@ -309,7 +374,11 @@ def assembly_3view_sheet(dv, inp, res, lay, date_str, designer, parts=None):
     xs = sorted({x for x, _ in lay.rotors_xy_mm})
     by, R = lay.boom_y_mm, lay.rotor_radius_mm
     t = lay.tail
-    hv = t.b_v_mm if t else 0.0
+    _fin = None
+    if t is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
+        from .layout import tandem_fin
+        _fin = tandem_fin(dv, inp, res.battery_kg)
+    hv = t.b_v_mm if t else (_fin.b_v_mm if _fin else 0.0)
     bh = t.b_h_mm if t else 0.0
     x_nose = xs[0] - R
     x_tail = lay.x_cg_mm + lay.total_length_mm / 2
@@ -337,7 +406,7 @@ def assembly_3view_sheet(dv, inp, res, lay, date_str, designer, parts=None):
     axF = fig.add_axes([0.65, 0.60, 0.33, 0.31])
     draw(axF, 1, 2)
     _dim_h(axF, -b2, b2, -H - 35, f"span={b:.0f}", tside=-1)
-    if t:
+    if hv > 0:
         _dim_v(axF, 0, hv, b2 + 45, f"V-tail h={hv:.0f}", tside=1)
     axF.set_title("FRONT", fontsize=10, fontweight="bold")
     axF.set_aspect("equal"); axF.axis("off")
@@ -365,6 +434,11 @@ def assembly_3view_sheet(dv, inp, res, lay, date_str, designer, parts=None):
     if t:
         rows += [["H-stab span", f"{bh:.0f}"], ["V-stab height", f"{hv:.0f}"],
                  ["Tail arm (CG->AC)", f"{t.arm_mm:.0f}"], ["Overall length", f"{Ltot:.0f}"]]
+    elif _fin is not None:
+        rows += [["Fin height", f"{hv:.0f}"], ["Fin LE*", f"{_fin.x_le_mm:.0f}"],
+                 ["Fin arm (CG->AC)", f"{_fin.arm_mm:.0f}"],
+                 ["Tail boom length", f"{_fin.boom_len_mm:.0f}"],
+                 ["Overall length", f"{Ltot:.0f}"]]
     axtab = fig.add_axes([0.65, 0.245, 0.33, 0.315]); axtab.axis("off")
     axtab.set_title("EXACT DIMENSIONS (for Fusion)  [mm]   *aft of wing LE",
                     fontsize=8.5, loc="left")

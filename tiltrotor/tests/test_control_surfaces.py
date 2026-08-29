@@ -201,3 +201,55 @@ def test_the_tandem_bom_lists_the_fin_and_its_boom():
     mono_items = {r.item for r in mono_rows}
     assert "Tail (printed)" in mono_items
     assert "Fin (printed)" not in mono_items
+
+
+def test_the_tandem_part_drawing_shows_the_fin_it_is_asked_to_build():
+    """PART 4/4 used to say the tandem has no separate tail. It has one now.
+
+    The sheet read "Tandem config: rear wing is the stabiliser (no separate tail)."
+    while the BOM on the facing page asked for a 240x240 mm printed fin and 230 mm of
+    OD20 tube. Two builder-facing documents, one aircraft, opposite answers.
+
+    The check is that the drawing's numbers ARE the sizing's numbers, so the sheet cannot
+    drift from the part again.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    from tiltrotor import mission, partdrawings, solid
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import compute_layout, tandem_fin
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
+    res = mission.evaluate(dv, inp)
+    lay = compute_layout(dv, inp, res)
+    parts = solid.build_parts(dv, inp, res, lay)
+    assert "fin" in parts and "tail_boom" in parts, f"solid built {sorted(parts)}"
+
+    fig = partdrawings._tandem_fin_sheet(dv, inp, res, lay, "2026-08-29", "T", parts)
+    cells = {}
+    for ax in fig.axes:
+        for tb in ax.tables:
+            rows = {}
+            for (r, c), cell in tb.get_celld().items():
+                rows.setdefault(r, {})[c] = cell.get_text().get_text()
+            for r in rows.values():
+                if 0 in r and 1 in r:
+                    cells[r[0]] = r[1]
+    matplotlib.pyplot.close(fig)
+
+    fin = tandem_fin(dv, inp, res.battery_kg)
+    assert cells, "PART 4/4 has no dimension table at all"
+    assert cells["Fin height b_v"] == f"{fin.b_v_mm:.0f} mm"
+    assert cells["Boom length"] == f"{fin.boom_len_mm:.0f} mm"
+    assert cells["Fin / boom mass"] == (f"{fin.fin_mass_kg * 1000:.0f} / "
+                                        f"{fin.boom_mass_kg * 1000:.0f} g")
+    assert "no separate tail" not in " ".join(cells) .lower()
+
+    # and both configurations still produce a complete drawing set
+    for n_wings in (1, 2):
+        i = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings)
+        pdf = partdrawings.build_part_drawings_pdf(dv, i, mission.evaluate(dv, i),
+                                                   date_str="2026-08-29")
+        assert pdf[:4] == b"%PDF" and len(pdf) > 20_000
