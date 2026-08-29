@@ -97,10 +97,15 @@ def test_the_mass_growth_factor_is_reported_and_is_not_a_constant():
     bigger pack means heavier again. Nothing in the tool reported the growth factor, so
     there was nothing to check the arithmetic against.
 
-    It is deliberately reported at several deltas rather than as one number: on the
-    FRONT2 monoplane it runs 2.29 / 2.47 / 2.61 at +50 / +100 / +200 g, and on the ALL4
-    monoplane it runs the other way (3.06 / 2.34 / 1.23) as the design meets its own
-    limits. A single figure would be wrong somewhere on that range.
+    It is deliberately reported at several deltas rather than as one number:
+
+        FRONT2 monoplane   2.29 / 2.47 / 2.61   at +50 / +100 / +200 g
+        FRONT2 tandem      2.15 / 1.97 / 1.96
+        ALL4   monoplane   3.06 / INFEASIBLE / INFEASIBLE
+
+    ALL4 absorbs about fifty grams and then stops closing -- hover-stall margin 0.024 at
+    the baseline, 0.003 at +50 g. So the report must be able to say "no number here",
+    and this checks that it does rather than extrapolating one.
     """
     from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
     from tiltrotor.mission import mass_growth_factor
@@ -112,6 +117,18 @@ def test_the_mass_growth_factor_is_reported_and_is_not_a_constant():
     assert g["available"], g.get("reason")
     pts = [p for p in g["points"] if p.get("feasible")]
     assert len(pts) >= 2, "need at least two deltas to show the factor is not constant"
+
+    # ALL4 must report its infeasible points as infeasible, not as a growth factor.
+    # Quoting a number there is the mistake this test was written after.
+    all4 = mass_growth_factor(dv, DesignInputs(tilt=TiltConfig.ALL4))
+    bad = [p for p in all4["points"] if not p.get("feasible")]
+    assert bad, (
+        "the ALL4 monoplane now absorbs every sampled payload increment. It used to stop "
+        "closing past about +50 g, and this test exists to keep the report saying so "
+        "rather than extrapolating a factor through designs that do not exist")
+    assert all("growth_factor" not in p for p in bad), (
+        "an infeasible point is carrying a growth factor; that is a number about an "
+        "aircraft that does not close")
 
     for p in pts:
         assert p["growth_factor"] > 1.0, (

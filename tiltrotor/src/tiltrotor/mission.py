@@ -389,11 +389,19 @@ def mass_growth_factor(dv, inp, deltas=(0.05, 0.10, 0.20)) -> dict:
     a tandem fin was priced at 184 g and its MTOW cost hand-computed as 184 g. The
     measured cost was 319 g.
 
-    Reported at SEVERAL deltas on purpose, because the factor is not a constant. On the
-    FRONT2 monoplane it runs 2.29 at +50 g, 2.47 at +100 g and 2.61 at +200 g; on the
-    ALL4 monoplane it goes the other way (3.06 / 2.34 / 1.23) as the design runs into
-    its own limits. A single quoted number would be wrong somewhere on that range, so
-    the caller gets the curve and the delta each point belongs to.
+    Reported at SEVERAL deltas on purpose, because the factor is not a constant:
+
+        FRONT2 monoplane   2.29 / 2.47 / 2.61   at +50 / +100 / +200 g
+        FRONT2 tandem      2.15 / 1.97 / 1.96   -- less mass-sensitive
+        ALL4   monoplane   3.06 / INFEASIBLE / INFEASIBLE
+
+    The ALL4 row is the useful one. That design absorbs about FIFTY GRAMS of extra
+    payload and then stops closing -- its hover-stall margin is 0.024 at the baseline
+    and 0.003 at +50 g. A growth factor is only defined while the design still exists,
+    so infeasible points are reported as such rather than as a number. (An earlier
+    version of this docstring quoted 3.06 / 2.34 / 1.23 for ALL4. Those last two came
+    from designs that do not close; the exploratory script that produced them did not
+    check `feasible`, and the function below always did.)
 
     Perturbs PAYLOAD, which is the question a designer actually asks ("what does another
     100 g of kit cost me?"). Note that `payload_kg` is one of `uq.UNCERTAIN`'s variables,
