@@ -322,9 +322,25 @@ def test_the_robust_shortfall_report_covers_every_robust_term():
     assert len(short["unmet"]) >= 7, (
         f"only {len(short['unmet'])} buffers reported unmet on a design measured to miss "
         "eight; the report has lost terms again")
-    assert "whirl_flap_margin" in short["unmet"], (
-        "the flap-whirl margin is the LARGEST shortfall at the best robust point (0.594) "
-        "and was the term the first version of this report forgot")
+    # The flap-whirl margin was the term the first version of this report forgot, and it
+    # used to be the LARGEST shortfall (0.594) -- but only under the assumed gimbal
+    # ratio. `config.rotor_hub` now defaults to "rigid" (the BOM has no gimbal in it), so
+    # the flap-whirl margin CLEARS on this design at 1.52 and is correctly absent. What
+    # matters is not which of the two it is, but that the report and the model agree, so
+    # that is what is checked.
+    from tiltrotor.optimize import FLAP_WHIRL_MARGIN_TARGET
+    from tiltrotor.whirl_flutter_flap import whirl_flutter_flap
+    _m_flap = whirl_flutter_flap(dv, INP, res)["margin_vs_required"]
+    if _m_flap < FLAP_WHIRL_MARGIN_TARGET:
+        assert "whirl_flap_margin" in short["unmet"], (
+            f"the flap-whirl margin is {_m_flap:.4f}, short of "
+            f"{FLAP_WHIRL_MARGIN_TARGET}, and the report does not name it -- a buffer "
+            "the optimiser charges and nobody reports is what this function exists to "
+            "prevent")
+    else:
+        assert "whirl_flap_margin" not in short["unmet"], (
+            f"the flap-whirl margin clears at {_m_flap:.4f} but the report still lists "
+            "it as unmet")
     assert "mtow_limit_kg" in short["unmet"], (
         "the regulatory mass limit must appear when it is exceeded; it is the constraint "
         "that takes system reliability to exactly zero")
