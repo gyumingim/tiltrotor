@@ -317,7 +317,13 @@ def test_every_limit_state_moves_the_way_its_physics_says():
 
     base, base_feasible = margins(9.0, 0.16)
     assert base_feasible, "the baseline for this directional check has stopped closing"
-    small_wing, _ = margins(12.5, 0.16)
+    # AR 14.0, not 12.5. The pair has to STRADDLE the 7 kg line for the sign-change
+    # assertion below to test anything, and after the 2026-08-29 mass corrections
+    # (unweighed carbon spar, a pod sized for the battery it carries, the fuselage-sized
+    # and VLM-calibrated tail) everything got ~350 g heavier, so the crossing moved up in
+    # aspect ratio: at R 0.16 the ceiling margin runs -0.127 at AR 9, -0.009 at AR 12.5,
+    # -0.001 at 13.0 and +0.016 at 14.0. The four "must get worse" states below still do.
+    small_wing, _ = margins(14.0, 0.16)
     small_rotor, _ = margins(9.0, 0.155)
 
     assert set(base) == set(rel._G_DEFS), (
@@ -336,11 +342,11 @@ def test_every_limit_state_moves_the_way_its_physics_says():
     assert small_wing["mtow_ceiling"] > base["mtow_ceiling"], (
         f"mtow_ceiling followed the aero constraints down ({base['mtow_ceiling']:.4f} -> "
         f"{small_wing['mtow_ceiling']:.4f}). A smaller wing is a LIGHTER aircraft "
-        "(7.69 -> 6.86 kg measured), so the regulatory margin must improve. This "
+        "(8.02 -> 6.89 kg measured at R 0.16), so the regulatory margin must improve. This "
         "opposition is the real design tension the ceiling introduced: raising aspect "
         "ratio buys mass margin and spends structural, envelope and separation margin")
     assert base["mtow_ceiling"] < 0.0 < small_wing["mtow_ceiling"], (
-        "the AR 9 -> 12.5 step no longer crosses the 7 kg line; pick a pair that does, "
+        "the AR 9 -> 14.0 step no longer crosses the 7 kg line; pick a pair that does, "
         "so this is testing a sign change and not two same-sign numbers")
 
     assert small_wing["gust_load"] > base["gust_load"], (
