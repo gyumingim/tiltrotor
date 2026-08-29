@@ -455,7 +455,7 @@ def rotor_positions_m(dv: DesignVars, fus_width_m: float, cg_mac: float | None =
     return [(x_cg - lx, by), (x_cg - lx, -by), (x_cg + lx, by), (x_cg + lx, -by)]
 
 
-def equivalent_tail(dv: DesignVars, inp: DesignInputs, lay, battery_kg=None):
+def equivalent_tail(dv: DesignVars, inp: DesignInputs, lay=None, battery_kg=None):
     """A tail-shaped object for whichever configuration this is, or None if there is none.
 
     A monoplane has `lay.tail`. A TANDEM does not -- its pitch surface is the rear wing
@@ -469,15 +469,20 @@ def equivalent_tail(dv: DesignVars, inp: DesignInputs, lay, battery_kg=None):
     from types import SimpleNamespace
     from .config import REAR_WING_X_LE_OVER_ROOT
     from .geometry import _trapezoid_chords
-    t = getattr(lay, "tail", None)
+    t = getattr(lay, "tail", None) if lay is not None else None
     if t is not None:
         return t
+    if lay is None and inp.add_tail and int(getattr(inp, "n_wings", 1) or 1) == 1:
+        return main_tail(dv, inp, battery_kg)      # no Layout needed for a monoplane
     if not (inp.add_tail and int(getattr(inp, "n_wings", 1) or 1) == 2):
         return None
     S_rear = dv.wing_area_m2 / 2.0
     c_root, _ = _trapezoid_chords(S_rear, dv.span_m, dv.taper)
     MAC = dv.mean_chord_m
-    x_cg = lay.x_cg_mm / 1000.0
+    # `lay` is optional: without one, the CG is the station this configuration is
+    # DESIGNED to, which is what `_weight_balance` then trims the battery to reach.
+    x_cg = (lay.x_cg_mm / 1000.0 if lay is not None
+            else design_cg_mac(dv, inp, battery_kg) * MAC)
     arm_h = REAR_WING_X_LE_OVER_ROOT * c_root + 0.25 * MAC - x_cg
     fin = tandem_fin(dv, inp, battery_kg)
     c_rear = S_rear / dv.span_m
@@ -486,9 +491,10 @@ def equivalent_tail(dv: DesignVars, inp: DesignInputs, lay, battery_kg=None):
         S_v_m2=fin.S_v_m2, b_v_mm=fin.b_v_mm, c_v_mm=fin.c_v_mm,
         V_H=S_rear * arm_h / (dv.wing_area_m2 * MAC),
         V_V=fin.V_V, arm_mm=arm_h * 1000.0,
-        np_mac=getattr(lay, "np_mac", X_AC_WING),
-        static_margin=getattr(lay, "static_margin_actual", inp.target_static_margin),
-        cg_mac=lay.x_cg_mm / (MAC * 1000.0))
+        np_mac=getattr(lay, "np_mac", X_AC_WING) if lay is not None else X_AC_WING,
+        static_margin=(getattr(lay, "static_margin_actual", inp.target_static_margin)
+                       if lay is not None else inp.target_static_margin),
+        cg_mac=x_cg / MAC)
 
 
 def design_cg_mac(dv: DesignVars, inp: DesignInputs,

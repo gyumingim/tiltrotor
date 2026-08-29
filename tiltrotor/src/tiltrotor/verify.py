@@ -99,11 +99,24 @@ def _full_airplane(dv: DesignVars, inp: DesignInputs, x_cg_mac: float | None = N
 
 
 def _ctrl_airplane(dv: DesignInputs, inp: DesignInputs, elev=0.0, rud=0.0):
-    """Wing + tail with elevator (H-stab) and rudder (V-stab) control surfaces."""
-    t = main_tail(dv, inp)
-    x_cg = X_AC_WING * dv.mean_chord_m
+    """Lifting surfaces + elevator and rudder, for whichever configuration this is.
+
+    This built one full-area wing plus `main_tail`'s H/V tail unconditionally. On a
+    tandem `main_tail` is None -- correctly, the pitch surface is the rear wing -- so
+    `t.arm_mm` raised AttributeError and took `control_effectiveness` down with it, and
+    with that `control_design.design_pitch_sas` and `control_schedule`. A sweep of all 28
+    dossier analyses across both configurations is what surfaced it: two raised for the
+    tandem and none for the monoplane.
+    """
+    from .layout import design_cg_mac, equivalent_tail
+    t = equivalent_tail(dv, inp)
+    if t is None:
+        return _full_airplane(dv, inp)          # nothing to hinge a control surface on
+    n_wings = int(getattr(inp, "n_wings", 1) or 1)
+    x_cg = design_cg_mac(dv, inp) * dv.mean_chord_m
     arm = t.arm_mm / 1000.0
-    wing = build_wing("Main", dv.wing_area_m2, dv)
+    # the FRONT panel for a tandem, the whole wing for a monoplane
+    wing = build_wing("Main", dv.wing_area_m2 / n_wings, dv)
     fin = asb.Airfoil(_NACA0012)
     c_h, b_h = t.c_h_mm / 1000, t.b_h_mm / 1000
     xh = x_cg + arm - 0.25 * c_h

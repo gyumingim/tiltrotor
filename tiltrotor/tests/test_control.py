@@ -192,3 +192,83 @@ def test_every_configuration_reaches_the_jsbsim_six_dof():
         assert seen[2] < seen[1], (
             f"short-period omega: monoplane {seen[1]:.3f}, tandem {seen[2]:.3f} -- the "
             "tandem's should be the lower one")
+
+
+def test_no_analysis_raises_for_one_configuration_and_not_the_other():
+    """The sweep that found the tandem's crashes, kept as a check.
+
+    Every geometry defect this session found was a tandem one, and they were found by
+    tripping over them one at a time. Running every geometry-consuming analysis across
+    BOTH configurations found the last two in one go -- `control_design.design_pitch_sas`
+    and `control_schedule`, both `'NoneType' object has no attribute 'arm_mm'` out of
+    `verify._ctrl_airplane`, which built one full-area wing plus `main_tail`'s H/V tail
+    whatever the configuration was.
+
+    An analysis that works for one configuration and raises for the other is not a
+    configuration-independent tool, so that is what this asserts -- not that any
+    particular analysis succeeds. The list is the geometry-dependent half of what
+    `dossier._gather` runs; the Monte-Carlo entries (reliability, uq) are left out
+    because they cost minutes and branch on nothing this is testing.
+    """
+    import dataclasses
+    from tiltrotor import (aeroelasticity, composite, control_design, control_schedule,
+                           fem, flight, flightdynamics, flight_envelope, joint_sizing,
+                           loadcases, machupx_analysis, mission, slipstream,
+                           stability_buildup, structures, verify, weight_statement,
+                           whirl_flutter)
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.layout import compute_layout
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
+    raised = {}
+    for n_wings, sigma in ((1, 0.11), (2, 0.12)):
+        inp = dataclasses.replace(
+            DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings), rotor_solidity=sigma)
+        res = mission.evaluate(dv, inp)
+        assert res.feasible, f"n_wings={n_wings}: {res.reason}"
+        lay = compute_layout(dv, inp, res)
+
+        checks = {
+            "structures": lambda: structures.compute_structures(dv, inp, res),
+            "composite": lambda: composite.compute_composite(dv, inp, res),
+            "fem_beam": lambda: fem.fem_beam(dv, inp, res),
+            "joint_sizing": lambda: joint_sizing.wing_joint_sizing(dv, inp, res),
+            "loadcases": lambda: loadcases.margin_of_safety_table(dv, inp, res),
+            "envelope": lambda: flight_envelope.flight_envelope(dv, inp, res),
+            "aeroelastic": lambda: aeroelasticity.aeroelastic_summary(dv, inp, res),
+            "whirl": lambda: whirl_flutter.whirl_flutter(dv, inp, res),
+            "buildup": lambda: stability_buildup.buildup(dv, lay),
+            "modes": lambda: flightdynamics.flight_modes(dv, inp, res),
+            "inertia": lambda: flightdynamics.inertia_tensor(dv, inp, res, lay),
+            "control_surfaces": lambda: flight.control_surfaces(dv, inp, res, lay),
+            "control_effectiveness": lambda: verify.control_effectiveness(dv, inp, res),
+            "pitch_sas": lambda: control_design.design_pitch_sas(dv, inp, res),
+            "gain_schedule": lambda: control_schedule.gain_schedule(dv, inp, res),
+            "slipstream_wing": lambda: slipstream.wing_effect(dv, inp, res),
+            "slipstream_tail": lambda: slipstream.tail_in_slipstream(dv, inp, res),
+            "machupx": lambda: machupx_analysis.machupx_cruise(dv, inp, res),
+            "weight_statement": lambda: weight_statement.weight_statement(dv, inp, res),
+            "verify": lambda: verify.verify(dv, inp, res),
+        }
+        errs = {}
+        for name, fn in checks.items():
+            try:
+                fn()
+            except Exception as ex:                      # noqa: BLE001
+                errs[name] = f"{type(ex).__name__}: {ex}"
+        # a sweep where everything raises for BOTH configurations would pass the
+        # difference check while testing nothing, so require most of it to work
+        assert len(errs) <= 2, (
+            f"n_wings={n_wings}: {len(errs)} of {len(checks)} analyses raised, so the "
+            f"difference below compares two broken sweeps: {errs}")
+        raised[n_wings] = errs
+
+    only_tandem = set(raised[2]) - set(raised[1])
+    only_mono = set(raised[1]) - set(raised[2])
+    assert not only_tandem, (
+        "these analyses raise for the TANDEM and not the monoplane: "
+        + "; ".join(f"{k}: {raised[2][k]}" for k in sorted(only_tandem)))
+    assert not only_mono, (
+        "these analyses raise for the MONOPLANE and not the tandem: "
+        + "; ".join(f"{k}: {raised[1][k]}" for k in sorted(only_mono)))
