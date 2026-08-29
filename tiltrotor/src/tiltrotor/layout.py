@@ -427,6 +427,37 @@ def rotor_positions_m(dv: DesignVars, fus_width_m: float, cg_mac: float | None =
     return [(x_cg - lx, by), (x_cg - lx, -by), (x_cg + lx, by), (x_cg + lx, -by)]
 
 
+def design_cg_mac(dv: DesignVars, inp: DesignInputs,
+                  battery_kg: float | None = None) -> float:
+    """The CG station this configuration is designed to, fraction of MAC.
+
+    0.25 for a monoplane (`compute_tail` puts the CG at the wing AC by construction),
+    but 0.806 for a tandem -- half the lifting area is behind. `rotor_positions_m` takes
+    this as an OPTIONAL argument and six call sites left it out, which put the tandem's
+    rotors 107 mm from where the aircraft has them.
+    """
+    t = main_tail(dv, inp, battery_kg)
+    if t is not None:
+        return t.cg_mac
+    if inp.n_wings == 2 and inp.add_tail:
+        return tandem_cg_mac(dv, inp, battery_kg)
+    return X_AC_WING
+
+
+def rotor_positions(dv: DesignVars, inp: DesignInputs,
+                    battery_kg: float | None = None) -> list:
+    """THE four rotor hubs, (x, y) in metres. Nobody invents a fuselage width or a CG.
+
+    `rotor_positions_m` needs both, and its callers were splitting three ways: a
+    hard-coded 0.5 L battery for the pod (mission, propulsion, rotor_phasing), and the
+    single-wing 0.25 MAC for the CG (six of eight sites). On a tandem that is a 107 mm
+    longitudinal error, and the rotors' longitudinal station is what decides how much of
+    the wing sits in the hover wake.
+    """
+    _, fus_w, _, _, _ = nominal_fuselage_m(dv, inp, battery_kg)
+    return rotor_positions_m(dv, fus_w, design_cg_mac(dv, inp, battery_kg))
+
+
 def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     mean_chord_mm = dv.mean_chord_m * MM
     R = dv.rotor_radius_m * MM

@@ -41,6 +41,25 @@ def build_wing(name: str, area_m2: float, dv: DesignVars, x_le: float = 0.0) -> 
     )
 
 
+def wing_panels(dv: DesignVars, n_wings: int = 1) -> list:
+    """[(area_m2, x_le_m), ...] for a configuration -- the planform, without AeroSandbox.
+
+    `build_airplane` splits the area for a tandem; anything that needs the SHAPE rather
+    than an `asb.Airplane` had to re-derive that split, and `propulsion._wing_wake_overlap`
+    simply did not: it integrated the rotor wake against a single full-area wing at x = 0
+    for BOTH configurations, so a monoplane and a tandem returned exactly the same hover
+    download, 1.0301. The tandem's rear rotors sit over its rear wing; its real overlap is
+    680.7 cm2 against the 171.7 that assumption gives, and the download is 1.1193.
+    """
+    if n_wings == 1:
+        return [(dv.wing_area_m2, 0.0)]
+    if n_wings == 2:
+        half = dv.wing_area_m2 / 2
+        c_root, _ = _trapezoid_chords(half, dv.span_m, dv.taper)
+        return [(half, 0.0), (half, REAR_WING_X_LE_OVER_ROOT * c_root)]
+    raise ValueError(f"n_wings must be 1 or 2, got {n_wings}")
+
+
 def build_airplane(dv: DesignVars, n_wings: int = 1) -> asb.Airplane:
     """Assemble the lifting surfaces.
 

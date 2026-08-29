@@ -158,14 +158,11 @@ def phasing_report(dv, inp, res, harmonics: int = 8,
     less. Reporting only the first would be quoting the favourable direction.
     """
     from .acoustics import acoustic_signature
-    from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
-                         fuselage_dims_m, rotor_positions_m)
+    from .layout import rotor_positions
 
     sig = acoustic_signature(dv, inp, res)
     bpf = float(sig["bpf_hz"])
-    v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
-    _, fus_w, _ = fuselage_dims_m((v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN)
-    positions = rotor_positions_m(dv, fus_w)
+    positions = rotor_positions(dv, inp)
     n = len(positions)
     phases = even_spread_phases(n)
     dirs = _hemisphere()
@@ -222,12 +219,9 @@ def phase_error_sensitivity(dv, inp, res, errors_deg=(0.0, 5.0, 10.0, 20.0, 40.0
     rotor's phase is perturbed by a fixed error applied in alternating sign — the
     worst-case coherent detuning for a given error magnitude, not an average.
     """
-    from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
-                         fuselage_dims_m, rotor_positions_m)
+    from .layout import rotor_positions
     opt = optimise_phasing(dv, inp, res, harmonics=harmonics)
-    v_pay = 0.0 if inp.mission.payload_external else inp.mission.payload_kg / PAYLOAD_DENSITY
-    _, fus_w, _ = fuselage_dims_m((v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN)
-    positions = rotor_positions_m(dv, fus_w)
+    positions = rotor_positions(dv, inp)
     dirs = _hemisphere()
     bpf = opt["bpf_hz"]
     base = _weighted_worst(positions, [0.0] * len(positions), bpf, harmonics, dirs)

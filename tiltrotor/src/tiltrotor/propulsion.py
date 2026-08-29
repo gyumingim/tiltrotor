@@ -111,24 +111,32 @@ def _wing_wake_overlap(dv, inp, rotors=None, fountain_band=None):
     -- the footprint of the side-by-side-rotor fountain where the two inward wall
     jets meet at the symmetry plane (see download_model)."""
     import numpy as np
+    from .geometry import _trapezoid_chords, wing_panels
     R, b2 = dv.rotor_radius_m, dv.span_m / 2
-    Cr, Ct = _root_tip_chords(dv)
     sx = b2 * np.tan(np.radians(dv.sweep_deg))
     if rotors is None:
-        from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
-                             fuselage_dims_m, rotor_positions_m)
-        v = (inp.mission.payload_kg / PAYLOAD_DENSITY + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
-        _, fus_w, _ = fuselage_dims_m(v)                 # shared fuselage sizing
-        rotors = rotor_positions_m(dv, fus_w)            # shared quad layout (no 4-hardcode)
+        from .layout import rotor_positions
+        rotors = rotor_positions(dv, inp)    # shared quad layout, at the design CG
     xr = [x for x, _ in rotors]
 
-    nx, ny = 80, 140
-    xs = np.linspace(min(xr) - R, max(xr) + R, nx)
+    # EVERY panel the configuration has. This integrated a single full-area wing at
+    # x = 0 for both configurations, so a tandem and a monoplane returned the same
+    # download (1.0301) -- while the tandem's rear rotors sit directly over its rear
+    # wing. Measured with the real planform and the real rotor stations, the tandem's
+    # overlap is 680.7 cm2 against 171.7 and its download is 1.1193.
+    panels = wing_panels(dv, int(getattr(inp, "n_wings", 1)))
+    x_hi = max(max(xr) + R,
+               max(x_le + _trapezoid_chords(a, dv.span_m, dv.taper)[0] for a, x_le in panels))
+    nx, ny = 200, 200
+    xs = np.linspace(min(min(xr) - R, 0.0), x_hi, nx)
     ys = np.linspace(-b2, b2, ny)
     X, Y = np.meshgrid(xs, ys)
-    le = (np.abs(Y) / b2) * sx
-    chord = Cr - (Cr - Ct) * (np.abs(Y) / b2)
-    in_wing = (X >= le) & (X <= le + chord)
+    in_wing = np.zeros_like(X, dtype=bool)
+    for area, x_le in panels:
+        Cr, Ct = _trapezoid_chords(area, dv.span_m, dv.taper)
+        le = x_le + (np.abs(Y) / b2) * sx
+        chord = Cr - (Cr - Ct) * (np.abs(Y) / b2)
+        in_wing |= (X >= le) & (X <= le + chord)
     under = np.zeros_like(X, dtype=bool)
     under_l = np.zeros_like(X, dtype=bool)               # immersed by a +y (left) disk
     under_r = np.zeros_like(X, dtype=bool)               # immersed by a -y (right) disk

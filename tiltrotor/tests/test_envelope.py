@@ -356,9 +356,16 @@ def test_the_tandem_configuration_is_normalised_consistently():
     dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
 
+    # sigma 0.12, not the 0.10 default: once the hover wake is integrated against the
+    # REAL tandem planform (`propulsion._wing_wake_overlap`, fixed 2026-08-29) the
+    # tandem's download is 1.119 rather than 1.030 and its blades stall in hover at 0.10.
+    # Comparing an infeasible design's numbers is how the growth factors went wrong
+    # earlier this session, so both configurations are compared where both fly.
+    import dataclasses
     out = {}
     for n_wings in (1, 2):
-        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings)
+        inp = dataclasses.replace(
+            DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings), rotor_solidity=0.12)
         res = mission.evaluate(dv, inp)
         assert res.feasible, f"n_wings={n_wings} stopped closing"
         out[n_wings] = (corner_speed_closure(dv, inp, res), res,
@@ -479,17 +486,20 @@ def test_the_tandem_declares_that_it_has_no_fin():
         "+0.060 for the monoplane -- an aircraft that cannot hold a heading, whose "
         "lateral modes still report 'stable' because that check reads eigenvalue signs")
 
-    # and the fin has to be PAID for, not just drawn
-    from tiltrotor.layout import compute_tandem_fin
-    from tiltrotor.config import REAR_WING_X_LE_OVER_ROOT
-    from tiltrotor.geometry import _trapezoid_chords
-    c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
-    fin = compute_tandem_fin(dv, 0.25 * dv.mean_chord_m,
-                             REAR_WING_X_LE_OVER_ROOT * c_root + c_root, inp.material)
+    # and the fin has to be PAID for, not just drawn. At sigma 0.12, because the
+    # tandem does not hover at the 0.10 default once the real wake overlap is charged --
+    # and an infeasible design's MTOW is not a number you may subtract.
+    import dataclasses
+    from tiltrotor.layout import tandem_fin
+    fin = tandem_fin(dv, inp)
     assert fin.fin_mass_kg + fin.boom_mass_kg > 0.05, "the fin weighs nothing"
-    no_fin = mission.evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2,
-                                               add_tail=False))
-    with_fin = mission.evaluate(dv, inp)
+    base = dataclasses.replace(DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2),
+                               rotor_solidity=0.12)
+    no_fin = mission.evaluate(dv, dataclasses.replace(base, add_tail=False))
+    with_fin = mission.evaluate(dv, base)
+    assert no_fin.feasible and with_fin.feasible, (
+        f"comparison needs two flyable designs: no_fin {no_fin.feasible}, "
+        f"with_fin {with_fin.feasible}")
     assert with_fin.mtow_kg > no_fin.mtow_kg + 0.15, (
         f"the tandem's fin costs only {(with_fin.mtow_kg-no_fin.mtow_kg)*1000:.0f} g of "
         "MTOW; it was 334 g (166 g of hardware times the ~2x growth factor), and a "
@@ -708,3 +718,62 @@ def test_the_nominal_battery_does_not_decide_the_tail():
     # the seed must sit inside that range, not at an edge
     seed = main_tail(dv, inp).S_h_m2
     assert min(areas) <= seed <= max(areas)
+
+
+def test_the_hover_wake_is_integrated_against_the_planform_that_exists():
+    """A tandem and a monoplane cannot have the same hover download. They did.
+
+    `propulsion._wing_wake_overlap` built the wing strip from `_root_tip_chords(dv)` --
+    the FULL area at x = 0 -- for both configurations, and took the rotor stations from
+    `rotor_positions_m` without a CG, so they sat at the single-wing 0.25 MAC. On a
+    tandem both are wrong together: the planform is two half-area panels, the CG is at
+    0.806 MAC, and the rear rotors (x = +426 mm) sit directly over the rear wing
+    (326-457 mm).
+
+    Measured, and the two errors are separable: the monoplane planform alone gives
+    171.7 cm2 of overlap, the real two-panel planform at the WRONG (0.25 MAC) rotor
+    stations gives 567.3, and at the design CG 679.9 -- so the planform is the dominant
+    term and the rotor station adds a further 20%. Download 1.0301 -> 1.1193. The
+    consequence is
+    not cosmetic. At the default solidity 0.10 the tandem stops hovering at all --
+    "no blade pitch hovers this thrust before the blade stalls" -- and at every solidity
+    that does hover it is over the 7 kg class-3 ceiling on this planform (7.238 kg at
+    0.11, 7.174 at 0.12, 7.196 at 0.13) while the monoplane sits at 6.85-6.99.
+
+    That reverses the configuration recommendation this planform supported, which is why
+    it is pinned here rather than described.
+    """
+    import dataclasses
+    from tiltrotor import mission, propulsion
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    mono = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1)
+    tand = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2)
+
+    d_mono = propulsion.hover_download_factor(dv, mono)
+    d_tand = propulsion.hover_download_factor(dv, tand)
+    assert d_tand > d_mono * 1.03, (
+        f"tandem download {d_tand:.4f} against monoplane {d_mono:.4f}: a tandem whose "
+        "rear rotors sit over its rear wing cannot have the monoplane's wake overlap")
+
+    # the overlap must respond to the rotor stations, i.e. to the CG
+    s_at_cg, _, _ = propulsion._wing_wake_overlap(dv, tand)
+    from tiltrotor.layout import rotor_positions_m, nominal_fuselage_m
+    _, fw, _, _, _ = nominal_fuselage_m(dv, tand)
+    s_wrong_cg, _, _ = propulsion._wing_wake_overlap(
+        dv, tand, rotors=rotor_positions_m(dv, fw))          # the old 0.25-MAC default
+    assert s_at_cg > s_wrong_cg * 1.12, (
+        f"overlap {s_at_cg*1e4:.1f} cm2 at the design CG vs {s_wrong_cg*1e4:.1f} at the "
+        "single-wing default -- the rotor station stopped mattering")
+
+    # and the consequence: the tandem needs more blade than the default to hover
+    assert not mission.evaluate(dv, tand).feasible, (
+        "the tandem hovers at sigma 0.10 again -- if that is a real improvement, "
+        "re-derive it; if the download quietly fell back to the monoplane's, it is not")
+    ok = mission.evaluate(dv, dataclasses.replace(tand, rotor_solidity=0.12))
+    assert ok.feasible and ok.mtow_kg > 7.0, (
+        f"tandem at sigma 0.12: feasible {ok.feasible}, MTOW {ok.mtow_kg:.3f} kg -- "
+        "this planform put it over the class-3 ceiling")
+    assert mission.evaluate(dv, mono).feasible

@@ -198,7 +198,7 @@ def _tandem_fin_sheet(dv, inp, res, lay, date_str, designer, parts=None):
         return fig
     if parts is None:
         parts = _solid.build_parts(dv, inp, res, lay)
-    fin = tandem_fin(dv, inp, res.battery_kg)
+    fin = tandem_fin(dv, inp)
     from .solid import TAIL_TAPER
     cvr = 2 * fin.c_v_mm / (1 + TAIL_TAPER)
     cvt = TAIL_TAPER * cvr
@@ -377,7 +377,7 @@ def assembly_3view_sheet(dv, inp, res, lay, date_str, designer, parts=None):
     _fin = None
     if t is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
         from .layout import tandem_fin
-        _fin = tandem_fin(dv, inp, res.battery_kg)
+        _fin = tandem_fin(dv, inp)
     hv = t.b_v_mm if t else (_fin.b_v_mm if _fin else 0.0)
     bh = t.b_h_mm if t else 0.0
     x_nose = xs[0] - R
