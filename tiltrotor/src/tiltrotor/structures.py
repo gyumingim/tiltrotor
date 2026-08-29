@@ -115,8 +115,9 @@ def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
     # bending stiffness -- and that EI is what `aeroelasticity`, `whirl_flutter` and
     # `flutter_modal` build divergence and flutter speeds on. The monoplane is unchanged
     # (n_panels = 1).
+    from .geometry import panel_chords, panel_half_lift_N
     n_panels = max(1, int(getattr(inp, "n_wings", 1) or 1))
-    c_root = _trapezoid_chords(dv.wing_area_m2 / n_panels, dv.span_m, dv.taper)[0]
+    c_root = panel_chords(dv, n_panels)[0]
 
     # Section: printed-PLA airfoil-shell box PLUS the carbon spar rod (composite).
     tc = _max_thickness(dv.airfoil)                        # max thickness ratio (cached)
@@ -131,7 +132,7 @@ def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
     # half-PANEL lift: the aircraft's lift split evenly between the panels, then halved
     # for one side (`geometry.build_airplane` splits the area evenly, so the tool's own
     # assumption is an even lift split -- stated in the dossier caveats).
-    L_half = load_factor * res.mtow_kg * G / (2 * n_panels)
+    L_half = panel_half_lift_N(res.mtow_kg, load_factor, n_panels, G)
     M_root = L_half * ELLIPTIC_CENTROID * half       # root bending moment (N*m)
 
     # Composite beam: shell + spar deflect together, so they share M by their EI.

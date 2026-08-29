@@ -97,10 +97,14 @@ def wing_joint_sizing(dv: DesignVars, inp: DesignInputs, res: Result,
     mat = inp.material
     b = dv.span_m
     half = b / 2.0
-    c_root = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0]
+    # ONE PANEL, not the whole planform: a tandem splits its area between two full-span
+    # wings, each carrying half the lift (see geometry.panel_chords).
+    from .geometry import panel_chords, panel_half_lift_N
+    _n_panels = max(1, int(getattr(inp, "n_wings", 1) or 1))
+    c_root = panel_chords(dv, _n_panels)[0]
 
     # --- root loads (identical relations to structures.compute_structures) ------
-    L_half = load_factor * res.mtow_kg * G / 2.0
+    L_half = panel_half_lift_N(res.mtow_kg, load_factor, _n_panels, G)
     M_root = L_half * _st.ELLIPTIC_CENTROID * half
     T_root = abs(L_half * (_st.ELASTIC_AXIS_FRAC - _st.AERO_CENTER_FRAC) * c_root)
 

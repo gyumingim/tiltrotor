@@ -85,14 +85,18 @@ def fem_beam(dv: DesignVars, inp: DesignInputs, res: Result,
     load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     mat = inp.material
     half = dv.span_m / 2
-    c_root = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0]
+    # ONE PANEL, not the whole planform: a tandem splits its area between two full-span
+    # wings, each carrying half the lift (see geometry.panel_chords).
+    from .geometry import panel_chords, panel_half_lift_N
+    _n_panels = max(1, int(getattr(inp, "n_wings", 1) or 1))
+    c_root = panel_chords(dv, _n_panels)[0]
     tc = _max_thickness(dv.airfoil)
     E = mat.youngs_modulus_GPa * 1e9
     Ec = CARBON_E_GPA * 1e9
     t_w = mat.n_walls * mat.line_width_mm / 1000.0
     d_spar = CARBON_SPAR_DIAMETER_MM / 1000.0
     I_spar = math.pi * d_spar ** 4 / 64
-    L_half = load_factor * res.mtow_kg * G / 2
+    L_half = panel_half_lift_N(res.mtow_kg, load_factor, _n_panels, G)
 
     def chord(y):
         return c_root * (1 - (1 - dv.taper) * (y / half))

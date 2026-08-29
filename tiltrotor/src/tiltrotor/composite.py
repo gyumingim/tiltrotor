@@ -172,13 +172,17 @@ def compute_composite(dv: DesignVars, inp: DesignInputs, res: Result,
     load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
     b = dv.span_m
     half = b / 2
-    c_root = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0]
+    # ONE PANEL, not the whole planform: a tandem splits its area between two full-span
+    # wings, each carrying half the lift (see geometry.panel_chords).
+    from .geometry import panel_chords, panel_half_lift_N
+    _n_panels = max(1, int(getattr(inp, "n_wings", 1) or 1))
+    c_root = panel_chords(dv, _n_panels)[0]
     tc = _max_thickness(dv.airfoil)
     h_box = tc * c_root                             # section height at root (m)
 
     # --- root bending moment: SAME load path as structures.py lines 85-86 -------
     # (elliptical spanwise lift, resultant at 4/(3*pi)*half). Reused, not reinvented.
-    L_half = load_factor * res.mtow_kg * G / 2      # half-wing lift (N)
+    L_half = panel_half_lift_N(res.mtow_kg, load_factor, _n_panels, G)
     M_root = L_half * ELLIPTIC_CENTROID * half      # root bending moment (N*m)
 
     # --- bending -> spar-cap membrane load N_x ----------------------------------

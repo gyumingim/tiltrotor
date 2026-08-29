@@ -85,7 +85,8 @@ def wing_modal_shell(dv, inp, res, n_modes: int = 10, skin_mm: float = 1.2) -> d
 
     try:
         work = Path(tempfile.mkdtemp(prefix="flutter_shell_"))
-        wing, c_root, half = fem_shell._build_shell_wing(dv)
+        wing, c_root, half = fem_shell._build_shell_wing(
+            dv, n_wings=int(getattr(inp, "n_wings", 1) or 1))
         mesh_inp = fem_shell._mesh_skin(wing, work)
         nodes, elems = fem_shell._parse_mesh(mesh_inp)
         if len(nodes) < 50 or len(elems) < 50:

@@ -325,3 +325,74 @@ def test_the_manoeuvre_limit_has_one_source():
     assert u_30 < u_35 * 0.95, (
         f"a lower manoeuvre limit must lower the survivable gust: {u_35:.3f} -> {u_30:.3f}")
     assert composite.compute_composite(dv, inp, res)["load_factor"] == original
+
+
+def test_every_structural_module_sizes_the_same_panel():
+    """Five modules opened with the FULL planform chord and half the aircraft's weight.
+
+    `structures`, `composite`, `fem`, `joint_sizing` and `fem_shell` each began with
+
+        c_root = _trapezoid_chords(dv.wing_area_m2, ...)      # the whole planform
+        L_half = load_factor * res.mtow_kg * G / 2            # half the aircraft
+
+    which is right for a monoplane and wrong for a tandem, whose area is split between
+    two full-span panels each carrying half the lift. Sizing one full-area wing under
+    half the weight is a wing the aeroplane does not have, and it is non-conservative in
+    every direction -- measured in `structures` before the fix: safety factor 1.557
+    reported against a real 1.166, tip deflection 77.9 mm against 207.9 mm, and a bending
+    stiffness 5.3x too high, which is what `aeroelasticity` and `whirl_flutter` build
+    divergence and flutter speeds on.
+
+    None of those five modules mentioned `n_wings` at all. The check is that they now
+    AGREE with each other on both configurations -- a shared `geometry.panel_chords` is
+    the fix, and agreement is what says it reached everybody.
+    """
+    import dataclasses
+    from tiltrotor import composite, fem, joint_sizing, mission, structures
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.geometry import panel_chords, panel_half_lift_N
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
+
+    # the helper itself: one panel of a tandem is half the area at the same span
+    assert abs(panel_chords(dv, 2)[0] - panel_chords(dv, 1)[0] / 2) < 1e-9
+    assert abs(panel_half_lift_N(7.0, 3.5, 2) - panel_half_lift_N(7.0, 3.5, 1) / 2) < 1e-9
+
+    for n_wings, sigma in ((1, 0.11), (2, 0.12)):
+        inp = dataclasses.replace(
+            DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings), rotor_solidity=sigma)
+        res = mission.evaluate(dv, inp)
+        assert res.feasible, f"n_wings={n_wings}: {res.reason}"
+
+        st = structures.compute_structures(dv, inp, res)
+        cp = composite.compute_composite(dv, inp, res)
+        fb = fem.fem_beam(dv, inp, res)
+        js = joint_sizing.wing_joint_sizing(dv, inp, res)
+
+        # the root bending moment is the one number all four derive independently
+        moments = {"structures(analytic via fem)": fb.analytical_moment_Nm,
+                   "composite": cp["M_root_Nm"], "fem": fb.root_bending_moment_Nm,
+                   "joint_sizing": js["M_root_Nm"]}
+        lo, hi = min(moments.values()), max(moments.values())
+        assert (hi - lo) / hi < 0.01, (
+            f"n_wings={n_wings}: the modules disagree on root bending moment by "
+            f"{(hi-lo)/hi:.1%}: { {k: round(v, 3) for k, v in moments.items()} }")
+
+        # and the safety factors follow it
+        assert abs(st.safety_factor / fb.safety_factor - 1.0) < 0.01, (
+            f"n_wings={n_wings}: structures SF {st.safety_factor:.4f} vs fem "
+            f"{fb.safety_factor:.4f}")
+
+    # the tandem panel must be the LOADED-DOWN one, not a copy of the monoplane's
+    mono = dataclasses.replace(DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1),
+                               rotor_solidity=0.11)
+    tand = dataclasses.replace(DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2),
+                               rotor_solidity=0.12)
+    st_m = structures.compute_structures(dv, mono, mission.evaluate(dv, mono))
+    st_t = structures.compute_structures(dv, tand, mission.evaluate(dv, tand))
+    assert st_t.bending_EI_Nm2 < 0.5 * st_m.bending_EI_Nm2, (
+        f"the tandem panel's bending stiffness {st_t.bending_EI_Nm2:.2f} is not much "
+        f"below the monoplane wing's {st_m.bending_EI_Nm2:.2f} -- half the chord should "
+        "cost far more than half the EI, so the panel split has stopped reaching here")
+    assert st_t.tip_deflection_mm > 2.0 * st_m.tip_deflection_mm

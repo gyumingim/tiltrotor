@@ -83,13 +83,16 @@ def _section_face(coords: np.ndarray, chord_mm: float, y_mm: float, x_le_mm: flo
     return bd.make_face(bd.Polyline(*pts, close=True))
 
 
-def _build_shell_wing(dv, n_pts: int = DECIM_PTS):
+def _build_shell_wing(dv, n_pts: int = DECIM_PTS, n_wings: int = 1):
     """Lightweight lofted wing solid (decimated airfoil) mirrored about y=0.
     Returns (compound, c_root_mm, half_span_mm). Same OML as solid._wing."""
     import build123d as bd
     from .geometry import _trapezoid_chords
     MM = 1000.0
-    c_root, c_tip = [c * MM for c in _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)]
+    # ONE PANEL (see geometry.panel_chords): a tandem's area is split between two
+    # full-span wings, so a shell built on the full-area chord is not this aeroplane's.
+    from .geometry import panel_chords
+    c_root, c_tip = [c * MM for c in panel_chords(dv, n_wings)]
     half = dv.span_m / 2 * MM
     sweep_off = half * math.tan(math.radians(dv.sweep_deg))
     coords = _decimated_coords(dv.airfoil, n_pts)
@@ -280,7 +283,8 @@ def wing_fem_shell(dv, inp, res, load_factor: float | None = None, skin_mm: floa
 
     try:
         work = Path(tempfile.mkdtemp(prefix="fem_shell_"))
-        wing, c_root, half = _build_shell_wing(dv)
+        wing, c_root, half = _build_shell_wing(
+            dv, n_wings=int(getattr(inp, "n_wings", 1) or 1))
         mesh_inp = _mesh_skin(wing, work, size_max=size_max, size_min=size_min)
         nodes, elems = _parse_mesh(mesh_inp)
         if len(nodes) < 50 or len(elems) < 50:

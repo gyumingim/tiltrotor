@@ -41,6 +41,28 @@ def build_wing(name: str, area_m2: float, dv: DesignVars, x_le: float = 0.0) -> 
     )
 
 
+def panel_chords(dv: DesignVars, n_wings: int = 1):
+    """Root/tip chord of ONE panel of this configuration.
+
+    Five structural modules opened with `_trapezoid_chords(dv.wing_area_m2, ...)` -- the
+    FULL planform -- and then loaded that section with half the aircraft's weight. On a
+    monoplane that is right. On a tandem the area is split between two full-span panels,
+    so each panel's root chord is half (130.4 mm against 260.9 on the reference design)
+    and each carries half the lift: sizing one full-area wing under half the weight is a
+    wing the aeroplane does not have, and it is non-conservative in every direction
+    (measured in `structures`: safety factor 1.557 reported against a real 1.166, tip
+    deflection 77.9 mm against 207.9, bending stiffness 5.3x too high).
+    """
+    n = max(1, int(n_wings or 1))
+    return _trapezoid_chords(dv.wing_area_m2 / n, dv.span_m, dv.taper)
+
+
+def panel_half_lift_N(mtow_kg: float, load_factor: float, n_wings: int = 1,
+                      g: float = 9.81) -> float:
+    """Lift on ONE SIDE of ONE panel: the aircraft's limit lift split evenly."""
+    return load_factor * float(mtow_kg) * g / (2.0 * max(1, int(n_wings or 1)))
+
+
 def wing_panels(dv: DesignVars, n_wings: int = 1) -> list:
     """[(area_m2, x_le_m), ...] for a configuration -- the planform, without AeroSandbox.
 
