@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
 
-from tiltrotor.config import DesignInputs, DesignVars
+from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
 from tiltrotor.mission import evaluate
 from tiltrotor import loadcases
 from tiltrotor.flight_envelope import flight_envelope
@@ -26,9 +26,30 @@ DV = DesignVars(span_m=2.0, aspect_ratio=9.0, taper=0.7, sweep_deg=3.0,
                 twist_deg=-2.0, rotor_radius_m=0.16, airfoil="naca4412")
 
 
+# The V-n envelope tests below need a design that CLOSES it. The old reference
+# (AR 10.43, R 0.1507, clarky, sigma 0.10) stopped closing on 2026-08-29 when the mass
+# accounting was corrected -- the unweighed carbon spar, a pod sized for the battery it
+# carries, the fuselage-sized tail and the VLM-calibrated tail term together added about
+# 350 g, and V_stall goes with the square root of weight. Searched over R 0.14-0.17,
+# AR 7-11, taper 0.47/0.55, sigma 0.10-0.12 and both airfoils, this is the design that
+# closes with margin (V_A 27.78 against V_D 28.0, +0.78%) and satisfies every other
+# constraint: the ONLY term left in its penalty is the 7 kg ceiling, which it exceeds by
+# 173 g. Span stays pinned at 2.0 m.
+ENV_DV = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
+ENV_SIGMA = 0.11
+
+
 def _env():
-    inp = DesignInputs()
-    return flight_envelope(DV, inp, evaluate(DV, inp)), DV, inp
+    # FRONT2 explicitly, not the ALL4 default this used to inherit. ALL4 powers all four
+    # rotors in cruise and lands at 7.9-8.8 kg on every design searched, so it closes
+    # nothing under the class ceiling; FRONT2 is the project's configuration and the one
+    # STATUS reports. Making the tilt explicit is also what stops the envelope tests
+    # silently covering a configuration nobody is building.
+    import dataclasses
+    inp = dataclasses.replace(DesignInputs(tilt=TiltConfig.FRONT2),
+                              rotor_solidity=ENV_SIGMA)
+    return flight_envelope(ENV_DV, inp, evaluate(ENV_DV, inp)), ENV_DV, inp
 
 
 def test_speeds_ordered():

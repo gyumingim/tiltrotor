@@ -150,6 +150,37 @@ TANDEM_DOWNWASH_VLM_P_ARM = -0.2766
 TANDEM_DOWNWASH_RATIO_BOUNDS = (1.70, 2.60)
 
 
+# --- VLM calibration of the MONOPLANE's tail term -----------------------------------
+# `compute_tail` sizes the tail so that V_H * eta_t * (1 - de/da) equals the target static
+# margin -- so that product is a TARGET, not a prediction, and whether the tail actually
+# delivers it is a separate question nobody had asked. Measured against AVL on 9
+# monoplane geometries (AR 8-13, taper 0.35-0.70), the VLM delivers 0.80-0.99 of it:
+#
+#     ratio = 1.6760 * AR^-0.3073 * taper^-0.0937        max err 1.8%, rms 0.9%
+#
+# i.e. the DATCOM downwash is under-read here too, by less than for a tandem (the tail is
+# small and far) but enough to matter: on the reference monoplane the achieved margin was
+# 0.867 of the 0.150 designed, and the shortfall was hidden because the analytic Munk
+# fuselage shift (-0.028 MAC) happened to offset it almost exactly against AVL's
+# body-less neutral point. Two errors cancelling is not two errors absent.
+#
+# Sizing now uses the calibrated term, so the tail is built to deliver the margin it is
+# designed to. Outside the sampled box the ratio is clamped, not extrapolated.
+TAIL_TERM_VLM_A = 1.6760
+TAIL_TERM_VLM_P_AR = -0.3073
+TAIL_TERM_VLM_P_TAPER = -0.0937
+TAIL_TERM_RATIO_BOUNDS = (0.78, 1.00)
+
+
+def tail_term_vlm_ratio(aspect_ratio: float, taper: float) -> float:
+    """VLM/analytic ratio of the horizontal-tail stability term (see above)."""
+    ar = max(1e-6, float(aspect_ratio))
+    lam = min(1.0, max(1e-6, float(taper)))
+    r = TAIL_TERM_VLM_A * ar ** TAIL_TERM_VLM_P_AR * lam ** TAIL_TERM_VLM_P_TAPER
+    lo, hi = TAIL_TERM_RATIO_BOUNDS
+    return min(hi, max(lo, r))
+
+
 def tandem_downwash_ratio(ar_panel: float, arm_over_span: float) -> float:
     """VLM/DATCOM effective-downwash ratio for a tandem's rear panel (see above)."""
     ar = max(1e-6, float(ar_panel))

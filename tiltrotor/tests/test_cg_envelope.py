@@ -149,12 +149,19 @@ def test_the_tandem_fin_mass_reaches_the_balance_not_just_the_total():
     from tiltrotor import layout, mission
     from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
 
-    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
-                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+    # AR 10.0 / R 0.150 / naca4412 at sigma 0.12: the tandem stopped hovering at the
+    # old reference once the corrected hover download and mass accounting landed, and a
+    # balance computed from an infeasible design's masses is not a balance.
+    import dataclasses
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
 
     def lay_for(add_tail):
-        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2, add_tail=add_tail)
+        inp = dataclasses.replace(
+            DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2, add_tail=add_tail),
+            rotor_solidity=0.12)
         res = mission.evaluate(dv, inp)
+        assert res.feasible, f"add_tail={add_tail}: {res.reason}"
         return layout.compute_layout(dv, inp, res), res
 
     with_fin, res_fin = lay_for(True)

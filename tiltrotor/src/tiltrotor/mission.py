@@ -616,7 +616,9 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     OUTER_MAX = 12
     OUTER_MTOW_TOL = 5e-3           # kg; tighter than any decision made downstream
     OUTER_ROTOR_STEP = 0.45         # max fractional rotor-group change per outer pass
+    OUTER_ROTOR_TOL = 2e-3          # kg; the sized rotor group must have settled too
     mtow_prev_outer = None
+    rotor_prev_outer = None
     outer_settled = False
     _outer_step = float("inf")
     for _outer in range(OUTER_MAX):
@@ -747,9 +749,18 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
       _outer_step = (abs(mtow - mtow_prev_outer) if mtow_prev_outer is not None
                      else float("inf"))
       mass_settled = _outer_step < OUTER_MTOW_TOL
+      # The ROTOR GROUP has to have settled too. `rotor_kg` is updated just above, after
+      # the inner loop that produced `mtow`, so breaking on MTOW alone returns a weight
+      # computed with the PREVIOUS pass's rotor group -- and while the trust region is
+      # still clamping, that lags badly: measured on the R-0.160 candidate the loop
+      # stopped with 0.646 kg charged against a sized 0.911, a 265 g under-charge that
+      # showed up as the BOM out-totalling MTOW by 3.8%.
+      rotor_settled = (rotor_prev_outer is not None
+                       and abs(rotor_kg - rotor_prev_outer) < OUTER_ROTOR_TOL)
       mtow_prev_outer = mtow
+      rotor_prev_outer = rotor_kg
       eta_prop = new_eta
-      if eta_settled and mass_settled:
+      if eta_settled and mass_settled and rotor_settled:
           outer_settled = True
           break
     else:

@@ -231,6 +231,19 @@ def tandem_np_mac(dv: DesignVars, inp: DesignInputs, battery_kg: float | None = 
         fus_volume_m3=vol, fus_fineness=fine)["np_mac"]
 
 
+def tandem_np_full(dv: DesignVars, inp: DesignInputs,
+                   battery_kg: float | None = None) -> dict:
+    """The whole `tandem_neutral_point` result, not just its `np_mac`."""
+    from .config import REAR_WING_X_LE_OVER_ROOT
+    from .geometry import _trapezoid_chords
+    from .stability_buildup import tandem_neutral_point
+    _, _, _, vol, fine = nominal_fuselage_m(dv, inp, battery_kg)
+    c_root_half, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+    return tandem_neutral_point(
+        dv, x_le_rear_over_mac=REAR_WING_X_LE_OVER_ROOT * c_root_half / dv.mean_chord_m,
+        fus_volume_m3=vol, fus_fineness=fine)
+
+
 def tandem_cg_mac(dv: DesignVars, inp: DesignInputs, battery_kg: float | None = None) -> float:
     """The CG a tandem is designed to, fraction of MAC: neutral point minus the margin."""
     return tandem_np_mac(dv, inp, battery_kg) - inp.target_static_margin
@@ -325,10 +338,16 @@ def compute_tail(dv: DesignVars, sm_target: float,
     # 2*CL_alpha/(pi*AR). The old form did not know where the tail was, so moving
     # the tail could not change the downwash it flew in — which is the one thing
     # tail placement is for. See stability_buildup.downwash_gradient.
-    from .stability_buildup import downwash_gradient, fuselage_Cm_alpha
+    from .stability_buildup import (downwash_gradient, fuselage_Cm_alpha,
+                                    tail_term_vlm_ratio)
     de_da = downwash_gradient(AR, dv.taper, L, b, tail_height_m=0.0,
                               sweep_c4_deg=dv.sweep_deg)
-    k = TAIL_EFF * (1 - de_da)
+    # ... times what the VLM says the tail ACTUALLY delivers of that term. The product
+    # below is a design TARGET; AVL delivers 0.80-0.99 of it over AR 8-13 / taper
+    # 0.35-0.70, so a tail sized against the uncalibrated k comes up short of the margin
+    # it was sized for (0.867 of it on the reference design). See
+    # `stability_buildup.tail_term_vlm_ratio`.
+    k = TAIL_EFF * (1 - de_da) * tail_term_vlm_ratio(AR, dv.taper)
 
     # [2026-08-28] The FUSELAGE is now in the balance. A body at incidence carries
     # a destabilising couple (Munk, NACA TR-184) that moves the neutral point
@@ -385,6 +404,11 @@ class Layout:
     # Neutral point of THIS configuration (monoplane tail-sized, or tandem). Carried
     # so `cg_envelope` does not have to re-derive it and get 0.25 for a tandem.
     np_mac: float = X_AC_MAC_FRAC
+    # The Munk fuselage couple's share of `np_mac` (negative = forward = destabilising).
+    # Carried so a VLM cross-check can compare LIKE FOR LIKE: AVL is given no body, so
+    # its neutral point is the lifting-surface one and the analytic result has to have
+    # this added back before the two are differenced.
+    np_fuselage_shift_mac: float = 0.0
 
 
 
@@ -489,7 +513,7 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     # area-weighted result and `stability_buildup` already had every piece of it.
     tandem_np = None
     if tail is None and inp.n_wings == 2:
-        tandem_np = {"np_mac": tandem_np_mac(dv, inp)}
+        tandem_np = tandem_np_full(dv, inp)
 
     if tail is not None:
         cg_mac = tail.cg_mac
@@ -518,6 +542,15 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
     # --- weight & balance: real CG from component masses; place battery to trim ---
     np_mac_cfg = (tail.np_mac if tail is not None
                   else (tandem_np["np_mac"] if tandem_np is not None else X_AC_WING))
+    if tandem_np is not None:
+        _fus_shift = float(tandem_np.get("fuselage_shift_mac", 0.0))
+    elif tail is not None:
+        from .stability_buildup import fuselage_Cm_alpha
+        _, _, _, _v, _f = nominal_fuselage_m(dv, inp)
+        _cla = 2 * math.pi * dv.aspect_ratio / (dv.aspect_ratio + 2.0)
+        _fus_shift = -fuselage_Cm_alpha(_v, dv.wing_area_m2, dv.mean_chord_m, _f) / _cla
+    else:
+        _fus_shift = 0.0
     wb = _weight_balance(dv, inp, res, mean_chord_mm, x_cg, fus_len,
                          rotors, tail, tail_x_ac, np_mac=np_mac_cfg)
 
@@ -528,6 +561,7 @@ def compute_layout(dv: DesignVars, inp: DesignInputs, res: Result) -> Layout:
         total_length_mm=total_len, tail=tail, tail_x_ac_mm=tail_x_ac,
         cg_target_mm=x_cg, cg_actual_mm=wb["cg_actual"], battery_x_mm=wb["battery_x"],
         np_mac=np_mac_cfg,
+        np_fuselage_shift_mac=_fus_shift,
         balance_ok=wb["ok"], static_margin_actual=wb["sm_actual"],
     )
 

@@ -25,6 +25,11 @@ import aerosandbox.numpy as np
 from .config import DesignInputs, DesignVars
 from .geometry import build_airplane, build_wing
 from .layout import X_AC_WING, design_cg_mac, main_tail
+
+# How far the analytic neutral point may sit from the VLM's before the two are not
+# describing the same aeroplane. 0.02 MAC is under 4 mm on this design and well inside
+# the 0.15 static margin it is used to set.
+NP_CROSSCHECK_TOL_MAC = 0.02
 from .mission import Result
 
 _BIN = Path(__file__).resolve().parents[2] / "bin"
@@ -207,9 +212,45 @@ def verify(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
         "CD_ind_at_cruiseCL": _interp_at(target_CL, CLs, CDs),
         "Xnp_m": xnp_mean,
         "static_margin": (xnp_mean - x_cg) / MAC,
+        "cg_mac_used": _cg_mac,
     }
 
+    # SUBTRACT the two neutral points. This module computed the VLM one and the tool
+    # computed the analytic one, and nothing ever differenced them -- so a tandem whose
+    # analytic neutral point sat 0.139 MAC AFT of AVL's (a 0.150 static margin designed
+    # against a real 0.011) read as two unremarkable numbers in two dicts. A cross-check
+    # that is not differenced is not a cross-check.
+    #
+    # AVL is given no fuselage body, so the like-for-like comparison is against the
+    # analytic result BEFORE its Munk shift; the shift is reported separately so the
+    # reader can see which part of any gap is the body and which is the lifting surfaces.
+    np_check = {"vlm_np_mac": xnp_mean / MAC}
+    try:
+        from .layout import compute_layout
+        _lay = compute_layout(dv, inp, res)
+        np_check["analytic_np_mac"] = float(_lay.np_mac)
+        np_check["fuselage_shift_mac"] = float(_lay.np_fuselage_shift_mac)
+        # like for like: add the body term back, because AVL has no body
+        np_check["analytic_np_clean_mac"] = (np_check["analytic_np_mac"]
+                                             - np_check["fuselage_shift_mac"])
+        np_check["gap_mac"] = (np_check["analytic_np_clean_mac"]
+                               - np_check["vlm_np_mac"])
+        np_check["gap_mm"] = np_check["gap_mac"] * MAC * 1000.0
+        np_check["gap_with_fuselage_mac"] = (np_check["analytic_np_mac"]
+                                             - np_check["vlm_np_mac"])
+        np_check["agrees"] = abs(np_check["gap_mac"]) < NP_CROSSCHECK_TOL_MAC
+        np_check["optimistic"] = np_check["gap_mac"] > NP_CROSSCHECK_TOL_MAC
+        np_check["tolerance_mac"] = NP_CROSSCHECK_TOL_MAC
+        np_check["note"] = (
+            "analytic minus VLM neutral point, fractions of MAC. POSITIVE means the "
+            "analytic model puts the neutral point further aft than the VLM does, i.e. "
+            "it OVERSTATES the static margin by that much. AVL carries no fuselage, so "
+            "the analytic Munk shift is inside this number.")
+    except Exception as _e:
+        np_check["error"] = f"{type(_e).__name__}: {_e}"
+
     return {"available": True, "xfoil": xfoil, "avl": avl,
+            "neutral_point_crosscheck": np_check,
             "stability": _dynamic_stability(mid, res.cruise_LD),
             "fast": {"L_over_D": res.cruise_LD, "static_margin": res.static_margin,
                      "cruise_CL": target_CL}}
