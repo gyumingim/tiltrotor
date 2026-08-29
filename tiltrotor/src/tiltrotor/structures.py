@@ -107,10 +107,23 @@ class StructResult:
 #
 # (0.4 mm lines at 5% -> ~25 mm, which is the cell size slicers actually produce.)
 #
-# Conservative on three counts, all deliberate: k_c = 4.0 is the simply-supported value
-# where the real skin is closer to clamped (up to 6.97); the plate formula ignores the
-# skin's CURVATURE, which raises the critical stress; and the applied stress is the root
-# bending stress, the highest anywhere on the panel.
+# Conservative on FOUR counts, all deliberate and all in the same direction:
+#
+#   1. k_c = 4.0 is the simply-supported value; the real skin is closer to clamped
+#      (k_c up to 6.97, a factor 1.74 on sigma_cr). Reported as `margin_clamped`, so the
+#      truth is inside the band rather than at either end.
+#   2. The unsupported width is taken as the FULL cell period L. A plane through a
+#      gyroid is crossed more often than once per period, so the real supported spacing
+#      is between L/2 and L -- and sigma_cr goes as (t/b)^2, so that alone is up to a
+#      factor of 4. This is the biggest single uncertainty in the model and it is taken
+#      at its pessimistic end.
+#   3. The plate formula ignores the skin's CURVATURE, which raises sigma_cr further.
+#   4. The applied stress is the ROOT bending stress, the highest anywhere on the panel.
+#
+# So a design that passes here passes; one that fails may still be fine. What would
+# settle 2 and 3 -- and with them whether 4% infill is usable, which is 60 g and the
+# class ceiling -- is a printed coupon buckling test or a shell FEA with the infill in
+# it. Neither needs CFD.
 SKIN_BUCKLING_KC = 4.0          # simply-supported long plate in uniform compression
 SKIN_BUCKLING_KC_CLAMPED = 6.97  # the same plate with clamped edges -- the other bound
 GYROID_AREA_CONST = 3.09        # gyroid specific surface area x cell period

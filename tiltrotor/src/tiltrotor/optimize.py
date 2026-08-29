@@ -276,6 +276,25 @@ def robust_shortfall(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     # Whirl flutter, both floors. Leaving these out would have made this report the very
     # thing it exists to prevent -- a summary of what was missed that itself misses some.
     from .whirl_flutter_flap import whirl_flutter_flap
+    # SKIN BUCKLING -- reported, deliberately NOT charged. `structures.skin_buckling_
+    # margin` prices what the gyroid infill is carried for, and at the 5% default it
+    # clears by 8% while 27 of 64 designs in the searched box do not. Charging it would
+    # re-carve the optimum (it pushes hard toward low aspect ratio, because a thinner
+    # chord raises skin stress against a fixed gyroid cell) on the strength of a model
+    # that has been calibrated against nothing. It is reported here so no design is
+    # judged without it, and a coupon buckling test or a shell FEA is what would justify
+    # promoting it to a constraint. See STATUS.md.
+    try:
+        from .structures import skin_buckling_margin
+        _sb = skin_buckling_margin(dv, inp, res)
+        if not _sb["ok"]:
+            out["skin_buckling_margin"] = 1.0 - _sb["margin"]
+            out["skin_buckling_note"] = (
+                f"margin {_sb['margin']:.3f} simply-supported, "
+                f"{_sb['margin_clamped']:.3f} clamped -- REPORTED, not charged")
+    except Exception:
+        pass
+
     # the SAME gimbal ratio `_robust_penalty` enforces (the assumed one -- see the note
     # there on why the computed value is not used). A report that names a shortfall the
     # optimiser is not charging, or misses one it is, is the reported-vs-enforced split

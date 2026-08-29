@@ -172,6 +172,7 @@ def _gather(dv, inp, res) -> tuple[dict, dict]:
     # --- structures / loads / composite ---
     run("struct", lambda: structures.compute_structures(dv, inp, res))
     run("loads", lambda: loadcases.margin_of_safety_table(dv, inp, res))
+    run("skin_buckling", lambda: structures.skin_buckling_margin(dv, inp, res))
     run("composite", lambda: composite.compute_composite(dv, inp, res))
 
     # --- aeroelasticity (whirl flutter featured) ---
