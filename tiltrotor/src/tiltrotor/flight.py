@@ -11,7 +11,7 @@ import math
 
 G = 9.81
 TW_CONTROL_TARGET = 2.0        # each rotor should make ~2x its hover share (control authority)
-A_SOUND_MS = 340.0             # speed of sound (ISA sea level) for the tip-Mach ceiling
+from .config import A_SOUND_MS   # single source in config             # speed of sound (ISA sea level) for the tip-Mach ceiling
 CORRIDOR_BEMT_STATIONS = 14    # blade stations for the corridor's availability sweep;
 #   the corridor runs inside optimize.py's constraint path, and 14 vs 40 stations moves
 #   thrust well under a percent -- far below the blade model's own validated accuracy.

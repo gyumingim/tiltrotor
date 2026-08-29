@@ -817,7 +817,7 @@ def hover_performance(inp, radius_m: float, thrust_per_rotor_N: float,
 
 def fixed_pitch_hover(inp, radius_m: float, thrust_per_rotor_N: float,
                       chord_over_R, pitch_rad, rho: float = 1.225,
-                      max_tip_mach: float = 0.60, a_sound_ms: float = 340.0) -> dict:
+                      max_tip_mach: float = 0.60, a_sound_ms: float | None = None) -> dict:
     """Hover point of a FIXED-pitch blade: the rotor SPEED trims the thrust.
 
     A fixed-pitch multirotor has no collective, so trimming hover with a collective
@@ -826,6 +826,8 @@ def fixed_pitch_hover(inp, radius_m: float, thrust_per_rotor_N: float,
     to be and the rpm moves instead — which also means a low-pitch blade must spin
     FASTER to hover, so the hover tip Mach is an output, not an assumption.
     """
+    from .config import A_SOUND_MS
+    a_sound_ms = A_SOUND_MS if a_sound_ms is None else float(a_sound_ms)
     lo, hi = 0.2, 2.0                     # multiples of the nominal hover tip speed
     omega_nom = inp.rotor_tip_speed_ms / radius_m
     out = None
@@ -924,7 +926,7 @@ TIP_MACH_LIMIT = 0.75       # helical tip Mach ceiling (compressibility + noise)
 
 
 def cruise_rpm_schedule(dv, inp, thrust_required_N: float, V_ms: float,
-                        rho: float = 1.225, a_sound_ms: float = 340.0,
+                        rho: float = 1.225, a_sound_ms: float | None = None,
                         collective_trim: bool = True, n_stations: int = 24) -> dict:
     """Choose the cruise rotor speed that maximises propulsive efficiency.
 
@@ -935,6 +937,8 @@ def cruise_rpm_schedule(dv, inp, thrust_required_N: float, V_ms: float,
     the helical tip Mach number is checked. Returns the best point plus the whole
     sweep so the caller can see the shape of the curve rather than a bare number.
     """
+    from .config import A_SOUND_MS
+    a_sound_ms = A_SOUND_MS if a_sound_ms is None else float(a_sound_ms)
     R = dv.rotor_radius_m
     omega_hover = inp.rotor_tip_speed_ms / R
     chord, pitch0 = design_blade(inp)

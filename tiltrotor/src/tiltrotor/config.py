@@ -26,6 +26,11 @@ OSWALD_E = 0.80
 # `slipstream` now computes a POWERED value against it, so they have to share a baseline
 # or that comparison means nothing.
 ETA_TAIL_CLEAN = 0.9
+# Speed of sound at sea level, m/s. Four copies before this: `flight.A_SOUND_MS` 340.0,
+# `rotor_phasing.C_SOUND` 340.0, the `a_sound_ms` defaults in prop_forward (x2) and
+# propulsion, and `oas_mdo`'s local 340.3 -- and tip Mach is a design LIMIT
+# (TIP_MACH_LIMIT), so two aircraft with different sound speeds have different limits.
+A_SOUND_MS = 340.0
 # V_dive / V_cruise (FAR/CS-23.629). Was defined three times: conversion_corridor,
 # flight_envelope and optimize, two of them commented "matches aeroelasticity.py",
 # which does not define it.

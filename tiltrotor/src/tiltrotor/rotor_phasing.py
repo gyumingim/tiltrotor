@@ -56,7 +56,7 @@ from __future__ import annotations
 
 import math
 
-C_SOUND = 340.0
+from .config import A_SOUND_MS as C_SOUND   # single source in config
 
 
 def _hemisphere(n_theta: int = 7, n_psi: int = 12):

@@ -69,14 +69,21 @@ def aerostructural_optimize(dv, inp, res, n_y=11) -> dict:
         "exact_failure_constraint": False,
     }
 
-    rho, a = 1.225, 340.3
+    from .config import A_SOUND_MS as a
+    from . import aero as _aero
+    rho = float(_aero._atmosphere(inp.mission.altitude_m).density())
     V = float(inp.mission.cruise_speed_ms)
     # W0 must be "everything EXCEPT the wing structure" — OpenAeroStruct adds its OWN
     # computed spar/wing mass to form the total for the L=W constraint. Subtract the
     # tool's wing structural estimate so the wing mass is not double-counted.
     from . import weights
     try:
-        wing_struct_kg = float(weights.wing_mass_kg(dv))
+        # the tool's REAL estimate -- printed, and per panel. Without the material this
+        # fell back to the areal-density figure (959 g against the printed 1124 g), so
+        # 165 g of wing was left in W0 and counted twice against the L=W constraint,
+        # which is exactly what the comment above says must not happen.
+        wing_struct_kg = float(weights.wing_mass_kg(
+            dv, inp.material, int(getattr(inp, "n_wings", 1))))
     except Exception:
         wing_struct_kg = 0.0
     W0 = max(float(res.mtow_kg) - wing_struct_kg, 0.5 * float(res.mtow_kg))

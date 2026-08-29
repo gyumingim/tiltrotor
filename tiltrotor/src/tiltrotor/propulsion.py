@@ -190,12 +190,14 @@ def _root_tip_chords(dv):
     return _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)
 
 
-def rotor_acoustics(dv, inp, a_sound_ms: float = 340.0) -> dict:
+def rotor_acoustics(dv, inp, a_sound_ms: float | None = None) -> dict:
     """Rotor noise indicators (tip Mach, RPM, blade-passing frequency).
 
     Tip Mach dominates rotor noise: keep it low for a quiet (low acoustic
     signature) aircraft — militarily valuable. M_tip < ~0.5 is quiet.
     """
+    from .config import A_SOUND_MS
+    a_sound_ms = A_SOUND_MS if a_sound_ms is None else float(a_sound_ms)
     R = dv.rotor_radius_m
     v_tip = inp.rotor_tip_speed_ms
     m_tip = v_tip / a_sound_ms
