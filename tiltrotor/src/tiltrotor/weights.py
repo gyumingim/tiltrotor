@@ -135,13 +135,35 @@ def printed_wing_mass_kg(dv: DesignVars, mat: MaterialSpec, area_m2: float | Non
     return (shell_vol + infill_vol) * mat.density_kg_m3
 
 
-def wing_mass_kg(dv: DesignVars, mat: MaterialSpec | None = None) -> float:
-    """Printed estimate when a material is given (and enabled), else areal density."""
+# 8 mm pultruded carbon rod. The BOM has listed this at 40 g/m since it existed and
+# `solid` threads one through every wing -- but `mtow_kg` never charged it, so 80 g per
+# wing was drawn, listed and built and never weighed. On a 7 kg aircraft with 136 g of
+# ceiling headroom that is most of the margin.
+CARBON_SPAR_LINEAR_DENSITY_KG_M = 0.040
+
+
+def spar_mass_kg(dv: DesignVars, n_wings: int = 1) -> float:
+    """Spanwise carbon rod(s): one per wing panel, full span each."""
+    return CARBON_SPAR_LINEAR_DENSITY_KG_M * dv.span_m * max(1, int(n_wings or 1))
+
+
+def wing_mass_kg(dv: DesignVars, mat: MaterialSpec | None = None,
+                 n_wings: int = 1) -> float:
+    """PRINTED panel mass for the whole wing group (all panels), no spar.
+
+    The comment here used to say the area was "split across wings the same way geometry
+    does (tandem = 2 x half-area)". It was not -- the function called
+    `printed_wing_mass_kg` once on the FULL area for both configurations. That is not the
+    same number: a printed wing is shell plus infill, the shell scales with area but the
+    infill scales with the integral of c^2, so halving the chord at the same span cuts it.
+    Measured on the reference planform: one full-area wing 1123.8 g, two half-area panels
+    931.3 g -- the tandem was being charged 192.5 g it does not have.
+    """
+    n = max(1, int(n_wings or 1))
     if mat is not None and mat.use_printed:
         if dv.wing_area_m2 <= 0:
             return 0.0
-        # split across wings the same way geometry does (tandem = 2 x half-area)
-        return printed_wing_mass_kg(dv, mat)
+        return n * printed_wing_mass_kg(dv, mat, area_m2=dv.wing_area_m2 / n)
     return WING_AREAL_DENSITY * dv.wing_area_m2
 
 
@@ -156,7 +178,7 @@ def tail_mass_kg(tail_area_m2: float) -> float:
 def mtow_kg(dv: DesignVars, payload_kg: float, battery_kg: float,
             rotor_mass_kg: float, mat: MaterialSpec | None = None,
             tail_kg: float = 0.0, calibration: float = 1.0,
-            fuselage_kg: float | None = None) -> float:
+            fuselage_kg: float | None = None, n_wings: int = 1) -> float:
     """Close the weight buildup.
 
     When ``fuselage_kg`` is given (the physical printed pod+boom group from
@@ -166,7 +188,10 @@ def mtow_kg(dv: DesignVars, payload_kg: float, battery_kg: float,
     where the fuselage scales with MTOW (``FUSELAGE_MASS_FRACTION``).
     `calibration` scales printed structure to match a weighed build (see VALIDATION.md).
     """
-    struct = calibration * (wing_mass_kg(dv, mat) + tail_kg)
+    # The carbon spar is part of the airframe: `solid` threads one through every panel
+    # and the BOM lists it. It is NOT scaled by `calibration`, which calibrates printed
+    # structure against a weighed build; a pultruded rod is bought at its catalogue mass.
+    struct = calibration * (wing_mass_kg(dv, mat, n_wings) + tail_kg) + spar_mass_kg(dv, n_wings)
     fixed = payload_kg + battery_kg + struct + rotor_mass_kg + AVIONICS_MASS_KG
     if fuselage_kg is not None:
         return fixed + calibration * fuselage_kg          # physical pod+boom, no circularity

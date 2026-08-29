@@ -104,8 +104,9 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
     rows.append(BomRow("Avionics", "Receiver", 1, RX_MASS_G, ""))
 
     # Structure (printed)
-    rows.append(BomRow("Structure", "Wing (printed)", 1,
-                       weights.wing_mass_kg(dv, inp.material) * 1000,
+    _n_panels = max(1, int(getattr(inp, "n_wings", 1) or 1))
+    rows.append(BomRow("Structure", "Wing (printed)", _n_panels,
+                       weights.wing_mass_kg(dv, inp.material, _n_panels) / _n_panels * 1000,
                        f"{inp.material.name} walls{inp.material.n_walls} infill{inp.material.infill_fraction*100:.0f}%"))
     tail = main_tail(dv, inp)
     if tail is not None:
@@ -125,13 +126,38 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
                            _fin.boom_mass_kg * 1000,
                            f"{_fin.boom_len_mm:.0f}mm x OD"
                            f"{weights.BOOM_CARBON_OD_MM:.0f}mm"))
-    fus_boom_g = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * 1000
+    # The PHYSICAL pod+boom group `mission` charges, not the legacy 12%-of-MTOW
+    # fraction. They are not the same number: measured on the reference monoplane the
+    # fraction gives 841.6 g and the physical group 943.0 g, so the builder was told to
+    # make a fuselage 101 g lighter than the one the aircraft flies with.
+    try:
+        from .layout import nominal_fuselage_m, rotor_positions
+        _fL, _fW, _fH, _, _ = nominal_fuselage_m(dv, inp, res.battery_kg)
+        _rx = [x for x, _ in rotor_positions(dv, inp, res.battery_kg)]
+        _boom = (max(_rx) - min(_rx)) + 0.10 if len(_rx) > 1 else _fL
+        fus_boom_g = weights.fuselage_group_mass_kg(_fL, _fW, _fH, _boom, 2,
+                                                    inp.material) * 1000
+    except Exception:
+        fus_boom_g = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * 1000
     rows.append(BomRow("Structure", "Fuselage+booms (printed)", 1, fus_boom_g, ""))
     # Carbon spar rod threaded through the printed wing segments (align + strength).
     from .solid import SPAR_TUBE_DIAMETER_MM
-    spar_g = dv.span_m * 40.0   # ~40 g/m for an 8 mm carbon rod
-    rows.append(BomRow("Structure", "Carbon spar rod", 1, spar_g,
+    spar_g = weights.spar_mass_kg(dv, 1) * 1000      # one rod, per panel
+    rows.append(BomRow("Structure", "Carbon spar rod", _n_panels, spar_g,
                        f"D{SPAR_TUBE_DIAMETER_MM:.0f} x {dv.span_m*1000:.0f}mm (through wing)"))
+
+    # What `AVIONICS_MASS_KG` covers beyond the parts above. The mass model charges a
+    # single 300 g "FC, GPS, radio, wiring" allowance; the rows above itemise 213 g of it
+    # (avionics 45 + ESCs 48 + tilt servos 60 + control servos 60). The remainder is real
+    # mass the aircraft carries -- harness, connectors, fasteners, mounts -- and leaving
+    # it off the parts list is what made the BOM 1.9% lighter than the aeroplane.
+    _av_itemised_g = sum(r.qty * r.unit_mass_g for r in rows
+                         if r.category in ("Avionics", "Control")
+                         or r.item in ("ESC", "Tilt servo"))
+    _misc_g = max(0.0, weights.AVIONICS_MASS_KG * 1000 - _av_itemised_g)
+    if _misc_g > 0:
+        rows.append(BomRow("Avionics", "Wiring, connectors, fasteners", 1, _misc_g,
+                           "balance of the avionics/wiring allowance the mass model charges"))
 
     # Payload
     rows.append(BomRow("Payload", "Payload", 1, inp.mission.payload_kg * 1000, ""))

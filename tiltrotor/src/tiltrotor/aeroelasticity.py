@@ -49,7 +49,7 @@ def _wing_props(dv, inp, res):
     c = dv.mean_chord_m
     L = dv.span_m / 2                                   # semi-span
     rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
-    m_wing = wing_mass_kg(dv, inp.material)             # structural wing mass (kg)
+    m_wing = wing_mass_kg(dv, inp.material, inp.n_wings)   # structural wing mass (kg)
     m_line = m_wing / dv.span_m                         # mass per unit span (kg/m)
     b = c / 2                                           # semichord
     I_theta = m_line * b * b * R_ALPHA2                 # pitch inertia per span (kg*m)

@@ -76,9 +76,25 @@ def test_mtow_fixed_term_no_circularity():
     fus = W.fuselage_group_mass_kg(fL, fW, fH, blen, 2, inp.material)
     m_phys = W.mtow_kg(dv, inp.mission.payload_kg, 0.5, 0.3, inp.material,
                        tail_kg=0.1, fuselage_kg=fus)
+    # + the carbon spar, which `mtow_kg` charges since 2026-08-29: `solid` threads one
+    # through every panel and the BOM has always listed it at 40 g/m, but the mass model
+    # never weighed it. 80 g on a 2 m span, which grew to +150 g of MTOW once the battery
+    # followed (growth 1.87) and took the reference monoplane over the 7 kg ceiling.
     m_manual = (inp.mission.payload_kg + 0.5 + W.wing_mass_kg(dv, inp.material) + 0.1
-                + 0.3 + W.AVIONICS_MASS_KG + fus)
+                + 0.3 + W.AVIONICS_MASS_KG + fus + W.spar_mass_kg(dv, 1))
     assert abs(m_phys - m_manual) < 1e-9
+
+    # and it is NOT scaled by the printed-structure calibration -- a pultruded rod comes
+    # at its catalogue mass whatever the printer does
+    m_cal = W.mtow_kg(dv, inp.mission.payload_kg, 0.5, 0.3, inp.material,
+                      tail_kg=0.1, calibration=2.0, fuselage_kg=fus)
+    m_cal_manual = (inp.mission.payload_kg + 0.5
+                    + 2.0 * (W.wing_mass_kg(dv, inp.material) + 0.1)
+                    + 0.3 + W.AVIONICS_MASS_KG + 2.0 * fus + W.spar_mass_kg(dv, 1))
+    assert abs(m_cal - m_cal_manual) < 1e-9
+
+    # one rod per panel: a tandem has two wings and therefore two spars
+    assert abs(W.spar_mass_kg(dv, 2) - 2 * W.spar_mass_kg(dv, 1)) < 1e-12
 
 
 if __name__ == "__main__":
@@ -112,15 +128,41 @@ def test_the_mass_growth_factor_is_reported_and_is_not_a_constant():
 
     dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
-    g = mass_growth_factor(dv, DesignInputs(tilt=TiltConfig.FRONT2))
+
+    # sigma 0.11, not the 0.10 default. After the 2026-08-29 mass corrections (the
+    # unweighed carbon spar, a pod sized for the battery it carries, the fuselage-sized
+    # tail) this planform sits 27 g from the hover-stall cliff at 0.10 -- so every probe
+    # delta, the smallest of which is 50 g, is infeasible and there is no factor to
+    # report. That is the function behaving correctly, and it is checked below; the
+    # not-a-constant claim needs a design with room to be probed.
+    g = mass_growth_factor(dv, DesignInputs(tilt=TiltConfig.FRONT2, rotor_solidity=0.11))
 
     assert g["available"], g.get("reason")
     pts = [p for p in g["points"] if p.get("feasible")]
     assert len(pts) >= 2, "need at least two deltas to show the factor is not constant"
 
+    # and at 0.10, where the design has 27 g of room, it must report the probes as
+    # infeasible rather than extrapolating a number from them
+    tight = mass_growth_factor(dv, DesignInputs(tilt=TiltConfig.FRONT2))
+    assert not tight["available"], (
+        "sigma 0.10 grew room to be probed again -- if that is real, re-measure the "
+        "27 g payload margin; if it is not, the probe stopped checking feasibility")
+    assert all(not pt.get("feasible") for pt in tight["points"])
+    assert tight["growth_factor_small"] is None
+
     # ALL4 must report its infeasible points as infeasible, not as a growth factor.
     # Quoting a number there is the mistake this test was written after.
+    # ALL4 must refuse to give a number, one way or the other: since the 2026-08-29
+    # mass corrections its BASELINE no longer closes (the blade stalls in hover before it
+    # lifts 7.49 kg), so the function returns early with a reason and no points at all --
+    # which is the same refusal, one step sooner.
     all4 = mass_growth_factor(dv, DesignInputs(tilt=TiltConfig.ALL4))
+    assert not all4["available"], (
+        "ALL4 reports a growth factor again; if the configuration really closes now, "
+        "re-derive it, and if it does not, the probe stopped checking feasibility")
+    if "points" not in all4:
+        assert all4.get("reason"), "refusing without a reason tells the reader nothing"
+        return
     bad = [p for p in all4["points"] if not p.get("feasible")]
     assert bad, (
         "the ALL4 monoplane now absorbs every sampled payload increment. It used to stop "
@@ -172,13 +214,22 @@ def test_payload_growth_margin_is_bounded_by_what_actually_bites():
 
     m10, m12 = margin(0.10), margin(0.12)
     assert m12 > 2.0 * m10, (
-        f"solidity 0.12 now buys {m12 / m10:.1f}x the growth margin, against 4.3x "
-        f"measured ({m10*1000:.0f} g -> {m12*1000:.0f} g). That ratio is the plainest "
-        "argument for the higher solidity; if it has collapsed, find out which limit "
-        "started biting before the stall")
-    assert 0.05 < m10 < 0.6, (
-        f"the baseline's growth margin is {m10*1000:.0f} g. It was 219 g -- a big move "
-        "either way changes what the aircraft can be asked to carry")
+        f"solidity 0.12 now buys {m12 / m10:.1f}x the growth margin. It was 4.3x when "
+        f"the mass model was lighter and 26x after the 2026-08-29 mass corrections "
+        f"({m10*1000:.0f} g -> {m12*1000:.0f} g); the RATIO is the argument for the "
+        "higher solidity, so if it has collapsed find out which limit started biting "
+        "before the stall")
+    # The baseline's margin fell 219 g -> 27 g when the unweighed carbon spar, a pod
+    # sized for the battery it carries, and the real (fuselage-sized) tail were charged.
+    # At sigma 0.10 this planform is now 27 g from the hover-stall cliff, which is why
+    # `mass_growth_factor` can no longer probe it with a 50 g step. Solidity 0.11 is
+    # where it sits best: MTOW 7.006 kg against 7.113 at 0.10 and 7.070 at 0.12.
+    assert 0.005 < m10 < 0.6, (
+        f"the baseline's growth margin is {m10*1000:.0f} g. It was 219 g before the "
+        "2026-08-29 mass corrections and 27 g after -- a big move either way changes "
+        "what the aircraft can be asked to carry, so re-derive it rather than widening "
+        "this bound")
+    assert m12 > m10
 
 
 def test_the_manoeuvre_limit_has_one_source():

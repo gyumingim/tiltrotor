@@ -44,7 +44,7 @@ def adjoint_wing_optimize(dv: DesignVars, inp: DesignInputs, res: Result) -> dic
     # Calibrate the wing-weight model to the baseline so the AR trade-off is real:
     # W_wing(AR) = W_wing0 * (AR/AR0)^0.6 (bending-driven growth), rest of the mass fixed.
     AR0 = dv.aspect_ratio
-    w_wing0 = weights.wing_mass_kg(dv, inp.material) * inp.structure_calibration
+    w_wing0 = weights.wing_mass_kg(dv, inp.material, inp.n_wings) * inp.structure_calibration
     w_fixed = max(res.mtow_kg - w_wing0, 0.1)          # everything except the wing
 
     def drag_of(AR, taper):

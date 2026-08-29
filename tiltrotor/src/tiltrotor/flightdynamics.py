@@ -36,7 +36,7 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
     MM = 1000.0
     x_cg = lay.cg_actual_mm / MM                       # m, aft of wing LE
 
-    m_wing = weights.wing_mass_kg(dv, mat) * cal
+    m_wing = weights.wing_mass_kg(dv, mat, int(getattr(inp, 'n_wings', 1))) * cal
     # Tail mass, or -- for a TANDEM -- the fin and its boom, which `mission` charges and
     # `_weight_balance` places. Leaving them out here would put 165 g at zero arm on the
     # one axis (pitch) where they have the LONGEST arm on the aircraft: the fin sits

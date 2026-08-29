@@ -539,7 +539,7 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     """
     from . import propulsion, weights
     mat, cal = inp.material, inp.structure_calibration
-    m_wing = weights.wing_mass_kg(dv, mat) * cal
+    m_wing = weights.wing_mass_kg(dv, mat, int(getattr(inp, 'n_wings', 1))) * cal
     # Tail mass, or -- for a TANDEM -- the fin and its boom. `mission` charges those to
     # MTOW, and until 2026-08-29 the balance did not place them: 165 g sitting 690-990 mm
     # aft of a CG at 155 mm is a large moment, and leaving it out puts the trimming

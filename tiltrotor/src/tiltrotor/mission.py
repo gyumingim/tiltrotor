@@ -579,12 +579,9 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     # so it breaks the old circular FUSELAGE_MASS_FRACTION*MTOW closure. Falls back to
     # the statistical fraction if the geometry can't be sized.
     try:
-        from .layout import (AVIONICS_VOLUME_M3, PACKING_MARGIN, PAYLOAD_DENSITY,
-                             fuselage_dims_m, rotor_positions_m)
-        v_pay = 0.0 if m.payload_external else m.payload_kg / PAYLOAD_DENSITY
-        v_int = (v_pay + 5e-4 + AVIONICS_VOLUME_M3) * PACKING_MARGIN
-        fL, fW, fH = fuselage_dims_m(v_int)
-        rx = [x for x, _ in rotor_positions_m(dv, fW)]
+        from .layout import nominal_fuselage_m, rotor_positions
+        fL, fW, fH, _, _ = nominal_fuselage_m(dv, inp)   # the SAME pod the tail is sized to
+        rx = [x for x, _ in rotor_positions(dv, inp)]
         boom_len_m = (max(rx) - min(rx)) + 0.10 if len(rx) > 1 else fL
         fuselage_kg = weights.fuselage_group_mass_kg(fL, fW, fH, boom_len_m, 2, inp.material)
     except Exception:
@@ -607,7 +604,22 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
     blade_FM = None
     prop_info: dict = {}
     converged = False
-    for _outer in range(4):
+    # The outer loop used to exit on ETA alone, over at most 4 passes -- but the big
+    # mover across passes is the SIZED ROTOR GROUP, and eta can settle while that is
+    # still climbing. Traced on the AR-9 / R-0.18 design the passes ran
+    # 0.389 -> 0.855 -> 1.243 kg of rotor group with MTOW 6.36 -> 9.97 -> 8.14 kg: the
+    # sequence OSCILLATES, so the answer depended on which pass the eta test happened to
+    # stop on. A 100 g change in pod mass moved the stop from pass 3 to pass 2 and the
+    # reported MTOW from 8.14 kg to 10.61 kg -- a 30% swing with no physics in it.
+    # Both eta AND MTOW must settle now, and a design that will not settle is reported
+    # as such instead of returning whichever pass we stopped on.
+    OUTER_MAX = 12
+    OUTER_MTOW_TOL = 5e-3           # kg; tighter than any decision made downstream
+    OUTER_ROTOR_STEP = 0.45         # max fractional rotor-group change per outer pass
+    mtow_prev_outer = None
+    outer_settled = False
+    _outer_step = float("inf")
+    for _outer in range(OUTER_MAX):
       for _ in range(max_iter):
           weight_N = mtow * G
           cruise_CL = weight_N / (q * s_ref)
@@ -652,9 +664,25 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
           energy_Wh = (cruise_P * endurance_h + hover_P * hover_h
                        + trans_P * trans_h + climb_P * climb_h)
           batt_kg = weights.battery_mass_kg(energy_Wh / (1 - m.reserve_fraction))  # (8) reserve
+          # The pod has to hold the battery it actually carries, so its group mass is
+          # part of THIS fixed point rather than a number chosen before it. It used to
+          # be sized once, from a hard-coded 0.5 L battery volume -- a pod far too small
+          # for the 1.37 kg pack this aircraft converges to. (The tail and the tandem CG
+          # genuinely cannot wait for the battery -- they set the drag that sizes it --
+          # so those keep the nominal seed; the fuselage group has no such excuse.)
+          if fuselage_kg is not None:
+              try:
+                  from .layout import nominal_fuselage_m, rotor_positions
+                  _fL, _fW, _fH, _, _ = nominal_fuselage_m(dv, inp, batt_kg)
+                  _rx = [x for x, _ in rotor_positions(dv, inp, batt_kg)]
+                  _bl = (max(_rx) - min(_rx)) + 0.10 if len(_rx) > 1 else _fL
+                  fuselage_kg = weights.fuselage_group_mass_kg(_fL, _fW, _fH, _bl, 2,
+                                                               inp.material)
+              except Exception:
+                  pass
           new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg,
                                      inp.material, tail_kg, inp.structure_calibration,
-                                     fuselage_kg=fuselage_kg)
+                                     fuselage_kg=fuselage_kg, n_wings=inp.n_wings)
 
           if abs(new_mtow - mtow) < tol:
               mtow = new_mtow
@@ -690,18 +718,52 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
       blade_FM = info.get("hover_FM")
       _mot = info.get("motor") or {}
       if _mot.get("group_mass_kg"):
-          rotor_kg = propulsion.rotor_mass_kg(
+          _rk_new = propulsion.rotor_mass_kg(
               dv.rotor_radius_m, inp.n_rotors,
               group_mass_kg=_mot["group_mass_kg"])
+          # UNDER-RELAX the rotor group. It is the term that moves most between outer
+          # passes and the undamped sequence overshoots hard: traced on the AR-9/R-0.18
+          # design it went 0.389 -> 0.851 -> 1.757 -> 1.247 -> 1.208 -> 1.215 kg, and the
+          # 1.757 overshoot is enough to push an intermediate pass past what the blade can
+          # hover -- so a design that settles at 8.29 kg was being reported infeasible on
+          # the strength of a pass it never had to visit. Damping keeps the path inside
+          # the flyable region; the fixed point is unchanged because at convergence
+          # new == old and the relaxation term vanishes.
+          # TRUST REGION rather than a fixed relaxation: cap how far the sized rotor
+          # group may move in one pass. Near the fixed point the cap is inactive, so
+          # convergence keeps its undamped rate (this runs inside the optimiser's inner
+          # loop and a blanket 0.5 relaxation tripled the pass count); far from it the
+          # cap is what stops the 0.389 -> 1.757 kg overshoot that pushed intermediate
+          # passes past what the blade can hover.
+          rotor_kg = min(max(_rk_new, rotor_kg * (1.0 - OUTER_ROTOR_STEP)),
+                         rotor_kg * (1.0 + OUTER_ROTOR_STEP))
           eta_motor = _mot.get("efficiency")
           eta_motor_cruise = (info.get("motor_cruise") or {}).get("efficiency")
       elif info.get("peak_torque_Nm"):
           rotor_kg = propulsion.rotor_mass_kg(dv.rotor_radius_m, inp.n_rotors,
                                               info["peak_torque_Nm"])
-      if eta_prop is not None and abs(new_eta - eta_prop) < ETA_OUTER_TOL:
-          eta_prop = new_eta
-          break
+      eta_settled = (eta_prop is not None
+                     and abs(new_eta - eta_prop) < ETA_OUTER_TOL)
+      _outer_step = (abs(mtow - mtow_prev_outer) if mtow_prev_outer is not None
+                     else float("inf"))
+      mass_settled = _outer_step < OUTER_MTOW_TOL
+      mtow_prev_outer = mtow
       eta_prop = new_eta
+      if eta_settled and mass_settled:
+          outer_settled = True
+          break
+    else:
+      if not converged:
+          pass
+      elif not outer_settled:
+          return Result(False, mtow, hover_P, cruise_P,
+                        cruise_CL / cruise_CD if cruise_CD else 0.0,
+                        batt_kg, cruise_CL,
+                        reason=(f"weight/efficiency outer loop did not settle in "
+                                f"{OUTER_MAX} passes (last MTOW step "
+                                f"{_outer_step*1000:.0f} g) -- "
+                                "the sized rotor group and the battery are chasing each "
+                                "other, which is a design that does not close"))
 
     return Result(
         feasible=True,

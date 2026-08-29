@@ -100,7 +100,23 @@ def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
     mat = inp.material
     b = dv.span_m
     half = b / 2
-    c_root = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)[0]
+    # ONE PANEL of this configuration, not the whole planform. A tandem's area is split
+    # between two full-span panels, so each panel's root chord is half the monoplane's
+    # (130.4 mm against 260.9) and each carries half the aircraft's lift. This module had
+    # no `n_wings` at all, so it sized a tandem as a single full-area wing under half the
+    # aircraft weight -- a wing the aeroplane does not have, and non-conservative in every
+    # direction. Measured on the reference tandem at sigma 0.12:
+    #
+    #                          c_root   sigma      SF   tip defl   EI
+    #   as coded (one wing)    260.9   14.13   1.557     77.9 mm   197.7
+    #   one real panel         130.4   18.86   1.166    207.9 mm    37.0
+    #
+    # 33% too much safety factor, a third of the true tip deflection, and 5.3x the real
+    # bending stiffness -- and that EI is what `aeroelasticity`, `whirl_flutter` and
+    # `flutter_modal` build divergence and flutter speeds on. The monoplane is unchanged
+    # (n_panels = 1).
+    n_panels = max(1, int(getattr(inp, "n_wings", 1) or 1))
+    c_root = _trapezoid_chords(dv.wing_area_m2 / n_panels, dv.span_m, dv.taper)[0]
 
     # Section: printed-PLA airfoil-shell box PLUS the carbon spar rod (composite).
     tc = _max_thickness(dv.airfoil)                        # max thickness ratio (cached)
@@ -112,7 +128,10 @@ def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
     I_spar = math.pi * d_spar ** 4 / 64              # carbon rod 2nd moment (m^4)
 
     # Loads
-    L_half = load_factor * res.mtow_kg * G / 2       # half-wing lift (N)
+    # half-PANEL lift: the aircraft's lift split evenly between the panels, then halved
+    # for one side (`geometry.build_airplane` splits the area evenly, so the tool's own
+    # assumption is an even lift split -- stated in the dossier caveats).
+    L_half = load_factor * res.mtow_kg * G / (2 * n_panels)
     M_root = L_half * ELLIPTIC_CENTROID * half       # root bending moment (N*m)
 
     # Composite beam: shell + spar deflect together, so they share M by their EI.
