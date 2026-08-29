@@ -84,6 +84,104 @@ class StructResult:
     torsional_GJ_Nm2: float = 0.0      # torsional stiffness (for divergence/flutter)
 
 
+# --- SKIN BUCKLING: what the infill is actually carried for --------------------------
+# The bending section above is the shell walls plus the carbon spar; the gyroid infill is
+# not in it, and measured it does not belong there either -- EI comes out identical for
+# infill 0% through 8% while the wing mass runs 812 g to 1431 g. That made 5% infill look
+# like 386 g of dead weight, and deleting it took the searched optimum from 7.173 kg to
+# 6.735 kg with a HIGHER safety factor. It is not dead weight: it is what stops the
+# printed skin BUCKLING, and until this function existed nothing in the tool priced that,
+# so the saving was a saving against an unmodelled failure mode.
+#
+# Classical flat-plate compression buckling (Timoshenko & Gere, *Theory of Elastic
+# Stability*, ch.9; Bruhn C5):
+#
+#     sigma_cr = k_c * pi^2 * E / (12 (1 - nu^2)) * (t / b)^2
+#
+# with t the printed skin (n_walls * line_width) and b the UNSUPPORTED width. b is what
+# the infill buys: without it the skin spans the whole structural box; with a gyroid at
+# volume fraction f it spans one cell. A gyroid's specific surface area is ~3.09/L for
+# cell period L, so f = t_wall * 3.09 / L gives
+#
+#     L = GYROID_AREA_CONST * line_width / f
+#
+# (0.4 mm lines at 5% -> ~25 mm, which is the cell size slicers actually produce.)
+#
+# Conservative on three counts, all deliberate: k_c = 4.0 is the simply-supported value
+# where the real skin is closer to clamped (up to 6.97); the plate formula ignores the
+# skin's CURVATURE, which raises the critical stress; and the applied stress is the root
+# bending stress, the highest anywhere on the panel.
+SKIN_BUCKLING_KC = 4.0          # simply-supported long plate in uniform compression
+SKIN_BUCKLING_KC_CLAMPED = 6.97  # the same plate with clamped edges -- the other bound
+GYROID_AREA_CONST = 3.09        # gyroid specific surface area x cell period
+SKIN_BUCKLING_MIN_MARGIN = 1.0  # sigma_cr / sigma_applied at LIMIT load
+
+
+def gyroid_cell_size_m(mat, infill_fraction: float | None = None) -> float:
+    """Gyroid cell period for a printed infill fraction (see the note above)."""
+    f = mat.infill_fraction if infill_fraction is None else float(infill_fraction)
+    if f <= 1e-6:
+        return float("inf")                      # no infill: the skin is unsupported
+    return GYROID_AREA_CONST * (mat.line_width_mm / 1000.0) / f
+
+
+def skin_buckling_margin(dv: DesignVars, inp: DesignInputs, res: Result,
+                         load_factor: float | None = None) -> dict:
+    """Does the printed skin buckle before the wing yields?
+
+    Returns the critical stress, the applied compressive stress at the root, their ratio
+    and the unsupported width that set it. `ok` is the ratio at or above
+    `SKIN_BUCKLING_MIN_MARGIN`.
+    """
+    from .loadcases import MANOEUVRE_LIMIT_N
+    load_factor = MANOEUVRE_LIMIT_N if load_factor is None else float(load_factor)
+    mat = inp.material
+    st = compute_structures(dv, inp, res, load_factor=load_factor)
+
+    n_panels = max(1, int(getattr(inp, "n_wings", 1) or 1))
+    from .geometry import panel_chords
+    c_root = panel_chords(dv, n_panels)[0]
+    box_w = STRUCT_BOX_CHORD_FRAC * c_root                  # skin span with no infill
+    cell = gyroid_cell_size_m(mat)
+    b = min(box_w, cell)
+
+    t = mat.n_walls * mat.line_width_mm / 1000.0
+    E = mat.youngs_modulus_GPa * 1e9
+    def _cr(k_c):
+        return k_c * math.pi ** 2 * E / (12.0 * (1.0 - POISSON ** 2)) * (t / b) ** 2
+
+    sigma_cr = _cr(SKIN_BUCKLING_KC)
+    sigma_cr_clamped = _cr(SKIN_BUCKLING_KC_CLAMPED)
+    sigma_applied = st.root_bending_stress_MPa * 1e6
+    margin = sigma_cr / sigma_applied if sigma_applied > 0 else float("inf")
+    margin_clamped = (sigma_cr_clamped / sigma_applied
+                      if sigma_applied > 0 else float("inf"))
+    return {
+        "sigma_cr_MPa": sigma_cr / 1e6,
+        "sigma_cr_clamped_MPa": sigma_cr_clamped / 1e6,
+        "sigma_applied_MPa": sigma_applied / 1e6,
+        "margin": margin,
+        # The real edge fixity is between simply-supported and clamped, so the true
+        # margin is between these two. Reported as a BAND rather than a number because
+        # which end you are at decides whether a lighter infill is available: measured
+        # on the searched optimum, 4% infill has 0.712 simply-supported and 1.24 clamped.
+        "margin_clamped": margin_clamped,
+        "margin_band": (margin, margin_clamped),
+        "ok": bool(margin >= SKIN_BUCKLING_MIN_MARGIN),
+        "ok_if_clamped": bool(margin_clamped >= SKIN_BUCKLING_MIN_MARGIN),
+        "unsupported_width_mm": b * 1000.0,
+        "gyroid_cell_mm": cell * 1000.0 if math.isfinite(cell) else float("inf"),
+        "structural_box_width_mm": box_w * 1000.0,
+        "skin_thickness_mm": t * 1000.0,
+        "infill_fraction": mat.infill_fraction,
+        "load_factor": load_factor,
+        "method": ("flat-plate compression buckling, k_c=4 simply-supported "
+                   "(Timoshenko & Gere ch.9; Bruhn C5), unsupported width = min(box, "
+                   "gyroid cell). Conservative: real edges are closer to clamped "
+                   "(k_c up to 6.97) and skin curvature raises sigma_cr further."),
+    }
+
+
 def compute_structures(dv: DesignVars, inp: DesignInputs, res: Result,
                        load_factor: float | None = None) -> StructResult:
     """`load_factor` defaults to `loadcases.MANOEUVRE_LIMIT_N`, read at CALL time.

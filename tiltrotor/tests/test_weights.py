@@ -455,3 +455,69 @@ def test_the_structural_model_does_not_price_the_infill():
         "the infill default moved. If that is because a buckling model now justifies "
         "it, good -- say so here; if it is because the mass saving looked free, it is "
         "not: nothing in this tool evaluates what the infill is carried for")
+
+
+def test_skin_buckling_is_what_the_infill_buys_and_5_percent_is_the_first_that_passes():
+    """The infill's job, priced. It was unpriced, and that made 386 g look free.
+
+    `compute_structures`' section is shell + spar, so infill contributes nothing to EI
+    and deleting it looked like a 438 g MTOW saving with a HIGHER safety factor. Infill
+    is not carried for bending: it supports the printed skin against COMPRESSION
+    BUCKLING, by cutting the unsupported width from the structural box (136 mm) to one
+    gyroid cell.
+
+    Flat-plate buckling with the gyroid cell as the unsupported width settles it:
+
+        infill   MTOW      7 kg      margin (simply-supported - clamped)
+        0.03    6.735 kg   +265 g    0.41 - 0.72     buckles either way
+        0.04    6.940 kg    +60 g    0.71 - 1.24     depends on edge fixity
+        0.05    7.173 kg   -173 g    1.08 - 1.87     passes either way
+
+    So the 5% default is the FIRST infill that survives at the conservative end, and it
+    survives by 8%. The design sits on the buckling knee.
+
+    4% is the point worth deciding: it takes the aircraft 60 g UNDER the class ceiling
+    and passes with clamped skin edges but not simply-supported ones. That is a modelling
+    question a coupon test or a shell FEA can settle -- which is why the margin is
+    reported as a BAND and not a number.
+    """
+    import dataclasses
+    from tiltrotor import mission, structures
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
+    base = dataclasses.replace(DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1),
+                               rotor_solidity=0.11)
+
+    got = {}
+    for infill in (0.03, 0.04, 0.05):
+        mat = dataclasses.replace(base.material, infill_fraction=infill)
+        inp = dataclasses.replace(base, material=mat)
+        res = mission.evaluate(dv, inp)
+        assert res.feasible, f"infill {infill}: {res.reason}"
+        got[infill] = (structures.skin_buckling_margin(dv, inp, res), res.mtow_kg)
+
+    # the mechanism: less infill -> a bigger unsupported cell -> a lower critical stress
+    cells = [got[f][0]["gyroid_cell_mm"] for f in (0.03, 0.04, 0.05)]
+    assert cells[0] > cells[1] > cells[2], f"cell size stopped falling with infill: {cells}"
+    crs = [got[f][0]["sigma_cr_MPa"] for f in (0.03, 0.04, 0.05)]
+    assert crs[0] < crs[1] < crs[2], f"critical stress stopped rising with infill: {crs}"
+
+    # the default is the first that passes at the conservative (simply-supported) end
+    assert not got[0.03][0]["ok"] and not got[0.04][0]["ok"], (
+        "3% or 4% infill now passes simply-supported. If the skin got thicker or the "
+        "aircraft lighter that is real -- re-derive the trade; the mass at stake is "
+        "265 g and it decides whether this design fits the class limit")
+    assert got[0.05][0]["ok"], (
+        f"the 5% DEFAULT no longer clears skin buckling "
+        f"(margin {got[0.05][0]['margin']:.3f}) -- the wing as specified would buckle "
+        "before it yields")
+
+    # and 4% is the band that a fixity decision would open
+    assert got[0.04][0]["ok_if_clamped"] and not got[0.04][0]["ok"], (
+        f"4% infill margin band {got[0.04][0]['margin_band']} no longer straddles 1.0, "
+        "so it is no longer the point where edge fixity decides")
+    assert got[0.04][1] < 7.0 < got[0.05][1], (
+        f"4% is {got[0.04][1]:.3f} kg and 5% is {got[0.05][1]:.3f} kg -- the class "
+        "ceiling no longer sits between them, so the trade has moved")
