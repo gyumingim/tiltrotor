@@ -165,6 +165,34 @@ def control_surfaces(dv, inp, res, lay) -> dict:
                        "cut_width_mm": ail_cfc * mac * 1000,
                        "servo_kgcm": _servo_torque_kgcm(q, ail_span * ail_chord, ail_chord),
                        **aileron_roll_check(dv, ail_cfc)}}
+    # A TANDEM has no `lay.tail`, but since 2026-08-29 it does have surfaces to size:
+    # its REAR WING is the pitch surface (equivalent V_H 0.572, 1.9x the monoplane's
+    # tail) and it carries a real fin on an aft boom. Both checks below only need a few
+    # numbers off a tail-shaped object, so build one from those two surfaces rather than
+    # leaving the tandem with no pitch or yaw control sized at all.
+    if lay.tail is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
+        from types import SimpleNamespace
+        from .config import REAR_WING_X_LE_OVER_ROOT
+        from .geometry import _trapezoid_chords
+        from .layout import compute_tandem_fin
+        S_rear = dv.wing_area_m2 / 2.0
+        c_root, _ = _trapezoid_chords(S_rear, dv.span_m, dv.taper)
+        MAC = dv.mean_chord_m
+        x_cg = lay.x_cg_mm / 1000.0
+        x_ac_rear = REAR_WING_X_LE_OVER_ROOT * c_root + 0.25 * MAC
+        arm_h = x_ac_rear - x_cg
+        fin = compute_tandem_fin(dv, x_cg, REAR_WING_X_LE_OVER_ROOT * c_root + c_root,
+                                 inp.material)
+        c_rear = S_rear / dv.span_m
+        lay = SimpleNamespace(**{**vars(lay), "tail": SimpleNamespace(
+            S_h_m2=S_rear, b_h_mm=dv.span_m * 1000.0, c_h_mm=c_rear * 1000.0,
+            S_v_m2=fin.S_v_m2, b_v_mm=fin.b_v_mm, c_v_mm=fin.c_v_mm,
+            V_H=S_rear * arm_h / (dv.wing_area_m2 * MAC),
+            V_V=fin.V_V, arm_mm=arm_h * 1000.0,
+            np_mac=getattr(lay, "np_mac", 0.25),
+            static_margin=getattr(lay, "static_margin_actual", 0.15),
+            cg_mac=lay.x_cg_mm / (MAC * 1000.0))})
+
     if lay.tail is None:
         # A TANDEM has no tail, so this block sizes nothing: its pitch control lives on
         # the rear wing and its yaw control on a fin, and neither is modelled. The keys

@@ -112,16 +112,21 @@ def test_avl_control_verdicts_reach_the_dossier():
         "the AVL call must stay gated; without the binaries it has to skip, not fail")
 
 
-def test_a_tandem_says_which_control_surfaces_it_did_not_size():
-    """An absent key is honest, and easy to walk past. Say it out loud instead.
+def test_a_tandem_gets_all_three_control_surfaces_sized():
+    """This test used to lock the OPPOSITE, and the gap it described is now closed.
 
-    `control_surfaces` sizes the elevator and rudder inside `if lay.tail is not None`,
-    so a tandem gets neither -- correctly, because its pitch surfaces belong on the rear
-    wing and its yaw surface on a fin, and neither is modelled. `bom` guards with
-    `if "elevator" in cs`, so nothing crashes; it just quietly omits the pitch and yaw
-    servos from the parts list, and a builder finds out late.
+    `control_surfaces` sized the elevator and rudder inside `if lay.tail is not None`,
+    so a tandem got neither -- correctly at the time, because it had no fin at all and
+    nothing was treating its rear wing as the pitch surface. `bom` guards with
+    `if "elevator" in cs`, so nothing crashed; it just omitted the pitch and yaw servos
+    and a builder found out late.
 
-    Seventh instance of `lay.tail is None` meaning something the reader was never told.
+    Both surfaces exist now. The rear wing is the pitch surface (equivalent V_H 0.572,
+    1.9x the monoplane tail's) and the fin sits on an aft boom sized to the same V_V the
+    monoplane's fin gets. Measured: elevator 1800 mm span at 0.35 chord (the rear wing is
+    a full-span elevon), rudder 216 mm at 0.40.
+
+    What stays asserted is that a tandem is not silently short of a control axis.
     """
     from tiltrotor import layout, mission
     from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
@@ -130,22 +135,26 @@ def test_a_tandem_says_which_control_surfaces_it_did_not_size():
     dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
 
-    def surfaces(n_wings):
-        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings)
+    def surfaces(n_wings, add_tail=True):
+        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings, add_tail=add_tail)
         res = mission.evaluate(dv, inp)
         return control_surfaces(dv, inp, res, layout.compute_layout(dv, inp, res))
 
     mono, tandem = surfaces(1), surfaces(2)
+    for name, cs in (("monoplane", mono), ("tandem", tandem)):
+        assert {"aileron", "elevator", "rudder"} <= set(cs), (
+            f"{name} is missing a control axis: has {sorted(cs)}. A tandem without a "
+            "sized elevator or rudder ships a BOM with no pitch or yaw servo")
+        assert "not_sized" not in cs, f"{name} declares something unsized: {cs.get('not_sized')}"
+        for k in ("elevator", "rudder"):
+            assert cs[k]["span_mm"] > 50.0 and cs[k]["servo_kgcm"] > 0.0
 
-    assert {"aileron", "elevator", "rudder"} <= set(mono), (
-        "the monoplane must still get all three surfaces sized")
-    assert "not_sized" not in mono, "a monoplane sizes everything; nothing to declare"
+    # the tandem's elevator lives on the rear WING, so it is far bigger than a tail's
+    assert tandem["elevator"]["span_mm"] > 3.0 * mono["elevator"]["span_mm"], (
+        "the tandem elevator is tail-sized; it should span the rear wing")
 
-    assert "aileron" in tandem, "roll control is on the wing and is sized either way"
-    assert set(tandem.get("not_sized", [])) == {"elevator", "rudder"}, (
-        f"the tandem declares {tandem.get('not_sized')} unsized. If pitch and yaw "
-        "surfaces are now sized for it, assert them instead; if the declaration was "
-        "dropped, the omission is invisible again and the BOM ships without those servos")
-    assert "rear wing" in tandem.get("not_sized_reason", ""), (
-        "the reason must say WHERE those surfaces belong, or the note is just a hole "
-        "with a label on it")
+    # with the tail switched off entirely, the declaration must come back
+    bare = surfaces(2, add_tail=False)
+    assert set(bare.get("not_sized", [])) == {"elevator", "rudder"}, (
+        "with add_tail=False a tandem has no fin and no sized surfaces, and it must say "
+        "so rather than leaving the keys quietly absent")
