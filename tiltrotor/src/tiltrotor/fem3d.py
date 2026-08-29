@@ -30,7 +30,11 @@ def _mesh_wing_inp(dv, inp, res, out_dir: Path, size_max=14.0):
     import build123d as bd
     import gmsh
     from . import solid
-    wing = solid._wing(dv, dv.wing_area_m2, 0.0, spar_channel=False)
+    # ONE PANEL: a tandem's area is split between two full-span wings, so meshing the
+    # full-area planform models a wing this aeroplane does not have (see
+    # geometry.panel_chords -- the same defect the beam/shell/composite modules had).
+    _n_panels = max(1, int(getattr(inp, "n_wings", 1) or 1))
+    wing = solid._wing(dv, dv.wing_area_m2 / _n_panels, 0.0, spar_channel=False)
     V_mm3 = float(wing.volume)
     step = out_dir / "wing.step"
     bd.export_step(wing, str(step))

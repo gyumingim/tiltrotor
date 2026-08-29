@@ -17,7 +17,6 @@ from __future__ import annotations
 import numpy as np
 
 from .config import DesignInputs, DesignVars
-from .geometry import _trapezoid_chords
 from .mission import Result
 
 
@@ -43,22 +42,41 @@ def _airfoil_linear_model(airfoil_name: str, Re: float, mach: float) -> dict:
     }
 
 
-def _airplane_dict(dv: DesignVars, af_model: dict, mtow_kg: float) -> dict:
-    c_root, c_tip = _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)
+def _airplane_dict(dv: DesignVars, af_model: dict, mtow_kg: float,
+                   n_wings: int = 1) -> dict:
+    """The lifting surfaces this configuration HAS.
+
+    This built one full-area `main_wing` whatever `n_wings` said, so for a tandem the
+    higher-fidelity lifting-line cross-check ran on a different aeroplane from the one
+    the tool designs -- one wing where there are two, at twice the chord. A cross-check
+    of the wrong configuration is worse than none, because it agrees.
+    """
+    from .config import REAR_WING_X_LE_OVER_ROOT
+    from .geometry import panel_chords
+    n = max(1, int(n_wings or 1))
+    c_root, c_tip = panel_chords(dv, n)
+
+    def _panel(ident, dx=0.0, is_main=True):
+        w = {"ID": ident, "side": "both", "is_main": is_main,
+             "semispan": dv.span_m / 2,
+             "chord": [[0.0, c_root], [1.0, c_tip]],
+             "sweep": dv.sweep_deg,
+             "twist": [[0.0, 0.0], [1.0, dv.twist_deg]],
+             "airfoil": "section",
+             "grid": {"N": 60}}
+        if dx:
+            w["connect_to"] = {"dx": dx}
+        return w
+
+    wings = {"main_wing": _panel(1)}
+    if n == 2:
+        # MachUpX's dx is positive FORWARD, so the rear wing sits at a negative offset.
+        wings["rear_wing"] = _panel(2, dx=-REAR_WING_X_LE_OVER_ROOT * c_root,
+                                    is_main=False)
     return {
         "weight": mtow_kg * 9.81,
         "airfoils": {"section": af_model},
-        "wings": {
-            "main_wing": {
-                "ID": 1, "side": "both", "is_main": True,
-                "semispan": dv.span_m / 2,
-                "chord": [[0.0, c_root], [1.0, c_tip]],
-                "sweep": dv.sweep_deg,
-                "twist": [[0.0, 0.0], [1.0, dv.twist_deg]],
-                "airfoil": "section",
-                "grid": {"N": 60},
-            }
-        },
+        "wings": wings,
     }
 
 
@@ -74,7 +92,8 @@ def machupx_cruise(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     Re = rho * V * MAC / mu
     mach = V / a_snd
     af_model = _airfoil_linear_model(dv.airfoil, Re, mach)
-    airplane = _airplane_dict(dv, af_model, res.mtow_kg)
+    airplane = _airplane_dict(dv, af_model, res.mtow_kg,
+                              int(getattr(inp, "n_wings", 1) or 1))
 
     alphas = [0.0, 2.0, 4.0, 6.0, 8.0]
     CLs, CDs = [], []
