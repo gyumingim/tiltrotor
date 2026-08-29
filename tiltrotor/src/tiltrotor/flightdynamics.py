@@ -196,7 +196,6 @@ def flight_modes(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     rho = atmo.density()
     V = inp.mission.cruise_speed_ms
     q = 0.5 * rho * V * V
-    S, b, c = dv.wing_area_m2, dv.span_m, dv.mean_chord_m
 
     # Hand AVL the CG the LAYOUT computed, not the 0.25-MAC default. They agree for a
     # monoplane (compute_tail puts the CG at the wing AC by construction) and they do
@@ -208,6 +207,19 @@ def flight_modes(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     except Exception:
         _lay_cg = None
     ap = verify._full_airplane(dv, inp, x_cg_mac=_lay_cg)
+
+    # The reference area and chord AVL'S OWN derivatives are non-dimensionalised on, not
+    # the tool's planform numbers. They are not the same thing: AeroSandbox takes s_ref
+    # and c_ref from the FIRST wing, so on a tandem they are HALF the planform values
+    # (0.200 m^2 / 0.1043 m against 0.400 / 0.200), and even on a monoplane c_ref is the
+    # MAC while `dv.mean_chord_m` is the mean chord S/b -- 0.2087 against 0.200.
+    # Multiplying a half-referenced Cma by the full S and full c makes Ma four times too
+    # large and the short-period frequency twice too high: measured, 26.5 rad/s against
+    # jsbsim's 5.7 on the same aeroplane with the same inertia tensor. This is the same
+    # reference-area trap `flight_envelope.corner_speed_closure` was carrying.
+    S = float(ap.s_ref)
+    b = float(ap.b_ref)
+    c = float(ap.c_ref)
 
     def _avl(alpha):
         return asb.AVL(airplane=ap,

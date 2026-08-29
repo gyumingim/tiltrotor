@@ -272,3 +272,62 @@ def test_no_analysis_raises_for_one_configuration_and_not_the_other():
     assert not only_mono, (
         "these analyses raise for the MONOPLANE and not the tandem: "
         + "; ".join(f"{k}: {raised[1][k]}" for k in sorted(only_mono)))
+
+
+def test_the_two_six_dof_models_disagree_by_the_same_factor_for_both_configurations():
+    """Two 6-DOF models, one aeroplane, and nobody differenced them.
+
+    `flightdynamics.flight_modes` solves the short-period quadratic from AVL derivatives;
+    `jsbsim_fdm.simulate_flight` runs a time-domain JSBSim model built from the tool's
+    own analytic derivatives. They share the inertia tensor. Measured, they disagreed by
+    1.91x on the monoplane and 4.66x on the tandem.
+
+    The CONFIGURATION-dependent part of that was a bug and is fixed: `flight_modes` was
+    non-dimensionalising AVL's derivatives on `dv.wing_area_m2` and `dv.mean_chord_m`
+    while AeroSandbox references them to the FIRST wing -- half the area and half the
+    chord on a tandem (0.200 m^2 / 0.1043 m against 0.400 / 0.200), which made Ma four
+    times too large and the short-period frequency twice too high. It now reads
+    `ap.s_ref` / `ap.c_ref` off the same airplane the derivatives came from. That is the
+    same reference-area trap `flight_envelope.corner_speed_closure` was carrying.
+
+    What is left is a ~1.95x difference that is the SAME for both configurations -- a
+    systematic gap between an analytic quadratic and a time-domain fit, not a
+    configuration bug. This test does not pretend the two agree. It checks that their
+    ratio does not DEPEND on the configuration, because that is what says the reference
+    bases match, and it is what would catch the same class of defect again.
+    """
+    import dataclasses
+    from tiltrotor import flightdynamics as fd, jsbsim_fdm, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.0, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.150, airfoil="naca4412")
+    ratios = {}
+    for n_wings, sigma in ((1, 0.11), (2, 0.12)):
+        inp = dataclasses.replace(
+            DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings), rotor_solidity=sigma)
+        res = mission.evaluate(dv, inp)
+        assert res.feasible, f"n_wings={n_wings}: {res.reason}"
+        modes = fd.flight_modes(dv, inp, res)
+        if not modes.get("available"):
+            import pytest
+            pytest.skip("AVL unavailable")
+        sim = jsbsim_fdm.simulate_flight(dv, inp, res)
+        w_a = modes["short_period"]["omega_rad_s"]
+        w_j = sim.get("short_period_omega_rad_s")
+        assert w_a > 0 and w_j and w_j > 0, (
+            f"n_wings={n_wings}: omega {w_a} / {w_j}")
+        ratios[n_wings] = w_a / w_j
+
+    assert abs(ratios[1] / ratios[2] - 1.0) < 0.15, (
+        f"the two 6-DOF models disagree by {ratios[1]:.2f}x on the monoplane and "
+        f"{ratios[2]:.2f}x on the tandem. A ratio that depends on the CONFIGURATION is "
+        "a reference-basis mismatch, not a modelling difference -- check that the "
+        "derivatives and the areas they are divided by come from the same airplane")
+    # and neither model may drift into nonsense
+    for n_wings, r in ratios.items():
+        assert 1.0 < r < 3.0, (
+            f"n_wings={n_wings}: the analytic short period is {r:.2f}x the simulated "
+            "one. That gap was 1.95 when last measured; if it has moved a long way, one "
+            "of the two models has changed and the handling-qualities grades ride on "
+            "`flight_modes`")
