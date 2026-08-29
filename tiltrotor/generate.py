@@ -45,12 +45,26 @@ FRONT2 = "front2" in _ARGS
 # run had been returning 2.04 m simply because span is a free variable over (0.8, 3.0) --
 # the tool could express the constraint, the deliverable just never used it.
 SPAN_M = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("span=")), None)
-# `python generate.py fast tandem span=2.0` builds the TANDEM (n_wings=2). Measured
-# 2026-08-29 it is the strongest configuration this tool can currently reach -- lighter
-# (ALL4 6.838 kg against 7.187, so it also removes the reason FRONT2 exists) and far more
-# reliable (paired difference +0.25 in P_sys, better on 5/5 seeds). It is NEWLY modelled
-# though: read the dossier caveats, which state the even lift-split assumption and that
-# no pitch or yaw control surface is sized for it.
+# `python generate.py fast tandem span=2.0` builds the TANDEM (n_wings=2).
+#
+# THAT ADVANTAGE DID NOT SURVIVE BEING MODELLED. It was measured against a tandem whose
+# hover wake was integrated over a single full-area wing at x=0 and whose rotors were
+# placed at the single-wing 0.25 MAC -- so a tandem and a monoplane returned exactly the
+# same hover download, 1.0301. The tandem's rear rotors sit directly over its rear wing:
+# the real overlap is 680.7 cm2 against 171.7 and the download is 1.1193 (fixed
+# 2026-08-29 in `propulsion._wing_wake_overlap` / `layout.rotor_positions`).
+#
+# Re-measured on the reference planform, span 2.0, FRONT2:
+#     monoplane + tail   sigma 0.10   MTOW 6.864 kg   L/D 11.51   headroom +0.136 kg
+#     tandem + fin       sigma 0.10   does not hover: the blade stalls first
+#     tandem + fin       sigma 0.11   MTOW 7.238 kg   |  0.12  7.174  |  0.13  7.196
+# i.e. at every solidity that hovers, this planform's tandem is OVER the 7 kg class-3
+# ceiling, while the monoplane sits 90-150 g under it. The planform was optimised for the
+# monoplane, so a tandem-specific re-optimisation is the fair next test -- but the
+# configuration recommendation is NOT the tandem on today's numbers.
+#
+# Still true and still worth reading in the dossier: the even lift-split assumption, and
+# that the tandem's fin, boom and control surfaces are newer than the rest of the model.
 TANDEM = "tandem" in _ARGS
 # `sigma=0.12` overrides blade solidity. The default 0.10 is dominated -- more blade area
 # means later hover stall, which is 100% of what limits reliability, and it costs grams.
