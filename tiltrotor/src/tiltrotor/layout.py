@@ -424,7 +424,25 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     from . import propulsion, weights
     mat, cal = inp.material, inp.structure_calibration
     m_wing = weights.wing_mass_kg(dv, mat) * cal
+    # Tail mass, or -- for a TANDEM -- the fin and its boom. `mission` charges those to
+    # MTOW, and until 2026-08-29 the balance did not place them: 165 g sitting 690-990 mm
+    # aft of a CG at 155 mm is a large moment, and leaving it out puts the trimming
+    # battery in the wrong place. Charged in one file and unplaced in another is the
+    # defect this session kept finding; here it is in code written the same session.
     m_tail = (weights.tail_mass_kg(tail.S_h_m2 + tail.S_v_m2) * cal) if tail else 0.0
+    x_fin = None
+    if tail is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
+        from .config import REAR_WING_X_LE_OVER_ROOT
+        from .geometry import _trapezoid_chords
+        _half = dv.wing_area_m2 / 2.0
+        _c_root, _ = _trapezoid_chords(_half, dv.span_m, dv.taper)
+        _x_rear_te = REAR_WING_X_LE_OVER_ROOT * _c_root + _c_root
+        _fin = compute_tandem_fin(dv, x_target / MM, _x_rear_te, mat)
+        m_tail = (_fin.fin_mass_kg + _fin.boom_mass_kg) * cal
+        # fin at its quarter chord; boom mass at its own mid-length
+        x_fin = ((_fin.fin_mass_kg * (_fin.x_le_mm + 0.25 * _fin.c_v_mm)
+                  + _fin.boom_mass_kg * (_x_rear_te * MM + 0.5 * _fin.boom_len_mm))
+                 / max(_fin.fin_mass_kg + _fin.boom_mass_kg, 1e-9))
     # The SIZED motor+prop group -- CG and balance_ok ride on this: a rotor group 3x light moves the
     # centre of gravity and can call an unbalanceable aircraft balanced.
     m_rotor = (propulsion.rotor_group_mass_per_rotor(inp, res, dv.rotor_radius_m)
@@ -444,7 +462,7 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     # UNSTABLE after payload drop, SM -0.13 — caught by cg_envelope.) The battery
     # then trims only the small residual imbalance.
     x_pay = x_target
-    x_tail = tail_x_ac if tail else x_target
+    x_tail = tail_x_ac if tail else (x_fin if x_fin is not None else x_target)
 
     fixed_m = m_wing + m_tail + m_rotor + m_fus + m_av + m_pay
     fixed_mx = (m_wing * x_wing + m_tail * x_tail + m_rotor * x_rotor

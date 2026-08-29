@@ -132,3 +132,40 @@ def test_the_cg_envelope_uses_this_configuration_s_neutral_point():
             f"n_wings={n_wings}: the aft-most loading state gives a NEGATIVE static "
             f"margin ({lo:.3f}); that is an unstable aeroplane, not a reporting quirk")
         assert env["envelope_ok"], f"n_wings={n_wings}: CG envelope does not close"
+
+
+def test_the_tandem_fin_mass_reaches_the_balance_not_just_the_total():
+    """Charged in one file, unplaced in another -- the session's recurring defect, in
+    code written the same session.
+
+    `mission` charges the tandem's fin and boom to MTOW. `_weight_balance` computed
+    `m_tail = ... if tail else 0.0`, and a tandem has no `tail`, so 165 g sitting
+    690-990 mm aft of a CG at 155 mm was in the weight and absent from the moment. The
+    trimming battery then sits where a finless aircraft would want it.
+
+    Measured: with the fin placed, the battery moves to 150.4 mm; without, 218.9 mm --
+    68.5 mm of error in the one component whose whole job is to trim the CG.
+    """
+    from tiltrotor import layout, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    def lay_for(add_tail):
+        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=2, add_tail=add_tail)
+        res = mission.evaluate(dv, inp)
+        return layout.compute_layout(dv, inp, res), res
+
+    with_fin, res_fin = lay_for(True)
+    no_fin, res_bare = lay_for(False)
+
+    assert res_fin.mtow_kg > res_bare.mtow_kg + 0.15, (
+        "the fin has stopped being charged to MTOW; this test is about it also being "
+        "PLACED, which only matters if it is charged")
+    assert with_fin.battery_x_mm < no_fin.battery_x_mm - 30.0, (
+        f"the battery sits at {with_fin.battery_x_mm:.1f} mm with the fin and "
+        f"{no_fin.battery_x_mm:.1f} mm without it. Aft mass must pull the trimming "
+        "battery FORWARD; if the two agree, the fin's moment is missing from "
+        "`_weight_balance` again and the reported CG is not the aircraft's")
+    assert with_fin.balance_ok and no_fin.balance_ok
