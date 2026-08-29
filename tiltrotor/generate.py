@@ -54,14 +54,20 @@ SPAN_M = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("span=")
 # the real overlap is 680.7 cm2 against 171.7 and the download is 1.1193 (fixed
 # 2026-08-29 in `propulsion._wing_wake_overlap` / `layout.rotor_positions`).
 #
-# Re-measured on the reference planform, span 2.0, FRONT2:
-#     monoplane + tail   sigma 0.10   MTOW 6.864 kg   L/D 11.51   headroom +0.136 kg
-#     tandem + fin       sigma 0.10   does not hover: the blade stalls first
-#     tandem + fin       sigma 0.11   MTOW 7.238 kg   |  0.12  7.174  |  0.13  7.196
-# i.e. at every solidity that hovers, this planform's tandem is OVER the 7 kg class-3
-# ceiling, while the monoplane sits 90-150 g under it. The planform was optimised for the
-# monoplane, so a tandem-specific re-optimisation is the fair next test -- but the
-# configuration recommendation is NOT the tandem on today's numbers.
+# Re-measured on the reference planform (AR 10.43, R 0.1507, clarky), span 2.0, FRONT2,
+# after the same day's mass corrections -- the unweighed carbon spar, a pod sized for the
+# battery it carries, and a tail sized against the fuselage and calibrated to the VLM:
+#
+#     sigma      0.10       0.11       0.12       0.13
+#     monoplane  7.149      7.028      7.092      7.158     (L/D 11.49 -> 11.11)
+#     tandem     no hover   7.301      7.138      7.190     (L/D 10.83 -> 10.45)
+#
+# The tandem is 110-270 g heavier than the monoplane at every solidity that hovers, and
+# 7-8% worse in L/D. BOTH are now over the 7 kg class-3 ceiling on this planform -- see
+# STATUS.md for the searched optimum (AR 10.0 / R 0.150 / naca4412 / sigma 0.11,
+# 7.173 kg) and for the payload lever that closes it (2.0 -> 1.90 kg).
+# The configuration recommendation is NOT the tandem on today's numbers; a
+# tandem-specific re-optimisation is the fair next test if you want to revisit it.
 #
 # Still true and still worth reading in the dossier: the even lift-split assumption, and
 # that the tandem's fin, boom and control surfaces are newer than the rest of the model.
