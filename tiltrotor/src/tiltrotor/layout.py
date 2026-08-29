@@ -104,7 +104,11 @@ FUS_SHAPE_FACTOR = _fuselage_shape_factor()   # ~0.538
 X_AC_WING = X_AC_MAC_FRAC   # single source in config; used as the CG target too
 from .config import REAR_WING_X_LE_OVER_ROOT   # single source; three files place this wing
 TAIL_ARM_FACTOR = 3.0  # tail moment arm L = factor * MAC
-TAIL_EFF = 0.9         # tail dynamic-pressure efficiency (eta_t)
+from .config import ETA_TAIL_CLEAN as TAIL_EFF   # tail dynamic-pressure ratio eta_t;
+                                                # single source in config (slipstream and
+                                                # jsbsim_fdm read the same one, and
+                                                # slipstream computes a POWERED value
+                                                # against it)
 V_TAIL_VOLUME = 0.04   # vertical-tail volume coefficient (central in the 0.03-0.08
                        # range for this class; a touch more yaw-stability margin)
 # [2026-08-07] EMPENNAGE PROPORTION. The stabiliser and the fin had their aspect
