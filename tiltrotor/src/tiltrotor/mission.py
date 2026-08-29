@@ -380,6 +380,62 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
         return None, {"reason": f"prop model failed: {exc}"}
 
 
+def payload_growth_margin(dv, inp, hi_kg: float = 1.0, tol_kg: float = 0.002) -> dict:
+    """How much MORE payload this design can carry before it stops closing.
+
+    The sharpest single number for a mass trade, and nothing reported it. Measured
+    2026-08-29 on FRONT2 at span 2.0 m:
+
+        monoplane sigma 0.10 (the current baseline)     219 g
+        monoplane sigma 0.12                            941 g
+        tandem    sigma 0.10                            357 g
+        ALL4      monoplane sigma 0.10                   59 g
+
+    Seventy-three grams of extra blade area takes the baseline's growth margin from
+    219 g to 941 g -- a factor of 4.3 -- because the binding edge is hover blade stall
+    and solidity is what moves it. That is a plainer argument for sigma 0.12 than any
+    reliability figure: it buys ROOM, and room is what a conceptual design is short of.
+
+    The ALL4 row is the warning: 59 g. That design is one small accessory from not
+    closing at all.
+
+    Bisected on `feasible`, so the answer is "the design still exists here and not
+    there" rather than any margin's own threshold. `hi_kg` caps the search; a result
+    equal to it means the margin is at least that, not exactly that.
+    """
+    from dataclasses import replace as _replace
+    base = evaluate(dv, inp)
+    if not base.feasible:
+        return {"available": False, "reason": "baseline design does not close"}
+
+    def closes(d: float) -> bool:
+        try:
+            pert = _replace(inp, mission=_replace(inp.mission,
+                                                  payload_kg=inp.mission.payload_kg + d))
+            return bool(evaluate(dv, pert).feasible)
+        except Exception:
+            return False
+
+    if closes(hi_kg):
+        return {"available": True, "margin_kg": hi_kg, "at_search_cap": True,
+                "baseline_payload_kg": float(inp.mission.payload_kg),
+                "note": f"at least {hi_kg:.2f} kg; the search stops there"}
+    lo, hi = 0.0, hi_kg
+    while hi - lo > tol_kg:
+        mid = 0.5 * (lo + hi)
+        if closes(mid):
+            lo = mid
+        else:
+            hi = mid
+    return {
+        "available": True, "margin_kg": lo, "at_search_cap": False,
+        "baseline_payload_kg": float(inp.mission.payload_kg),
+        "note": ("extra payload this design still closes with. Bisected on `feasible`, "
+                 "so it is bounded by whichever limit bites first -- on this aircraft "
+                 "that is hover blade stall."),
+    }
+
+
 def mass_growth_factor(dv, inp, deltas=(0.05, 0.10, 0.20)) -> dict:
     """dMTOW per kg ADDED — the number every mass trade needs first.
 

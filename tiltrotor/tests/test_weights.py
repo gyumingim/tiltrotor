@@ -144,3 +144,38 @@ def test_the_mass_growth_factor_is_reported_and_is_not_a_constant():
     assert "not a constant" in g["note"].lower(), (
         "the note must say the factor varies; quoting one number is how the 184 g/319 g "
         "error happened")
+
+
+def test_payload_growth_margin_is_bounded_by_what_actually_bites():
+    """How much more this aircraft can carry -- the plainest number in a mass trade.
+
+    Measured 2026-08-29 on FRONT2 at span 2.0 m: the current baseline (solidity 0.10)
+    has 219 g of growth margin, and 0.12 takes that to 941 g. Seventy-three grams of
+    blade area buys 4.3x the room, because the edge that bites is hover blade stall and
+    solidity is what moves it. The ALL4 monoplane has 59 g -- one small accessory from
+    not closing.
+
+    Bisected on `feasible`, so it answers "the design still exists here and not there"
+    rather than reporting some margin's own threshold.
+    """
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+    from tiltrotor.mission import payload_growth_margin
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    def margin(sigma):
+        g = payload_growth_margin(dv, DesignInputs(tilt=TiltConfig.FRONT2,
+                                                   rotor_solidity=sigma))
+        assert g["available"], g.get("reason")
+        return g["margin_kg"]
+
+    m10, m12 = margin(0.10), margin(0.12)
+    assert m12 > 2.0 * m10, (
+        f"solidity 0.12 now buys {m12 / m10:.1f}x the growth margin, against 4.3x "
+        f"measured ({m10*1000:.0f} g -> {m12*1000:.0f} g). That ratio is the plainest "
+        "argument for the higher solidity; if it has collapsed, find out which limit "
+        "started biting before the stall")
+    assert 0.05 < m10 < 0.6, (
+        f"the baseline's growth margin is {m10*1000:.0f} g. It was 219 g -- a big move "
+        "either way changes what the aircraft can be asked to carry")

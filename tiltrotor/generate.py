@@ -178,6 +178,12 @@ def main():
                                  for p in _g["points"] if p.get("feasible"))
                 w(f"mass growth factor (dMTOW per kg added): {_pts}  "
                   "[not a constant -- use the point nearest your trade]")
+            from tiltrotor.mission import payload_growth_margin
+            _pg = payload_growth_margin(dv, inp)
+            if _pg.get("available"):
+                _cap = " (search cap)" if _pg["at_search_cap"] else ""
+                w(f"payload growth margin: {_pg['margin_kg']*1000:.0f} g{_cap} more "
+                  "before the design stops closing")
         except Exception as _e:
             w(f"mass growth factor: skipped ({type(_e).__name__})")
         w(f"blade sigma {inp.rotor_solidity:.3f} | tip speed {inp.rotor_tip_speed_ms:.0f}m/s"
