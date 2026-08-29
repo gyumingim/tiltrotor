@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from tiltrotor.config import DesignInputs, DesignVars
+from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
 from tiltrotor.mission import evaluate
 from tiltrotor.whirl_flutter import whirl_flutter
 
@@ -126,8 +126,14 @@ def test_delta3_is_not_monotone_and_the_code_no_longer_claims_it_is():
     from tiltrotor.whirl_delta3 import delta3_sweep
     dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
-    inp = DesignInputs()
+    # FRONT2, not the ALL4 default: ALL4 stopped closing after the 2026-08-29 mass
+    # corrections, and the trough is a property of a design that flies. On FRONT2 it is
+    # still there at nu 1.10 -- the local maximum has moved from -17 to -19 deg
+    # (32.63, 35.35, 36.62, 36.42, 36.43 m/s) as the aircraft got heavier, which is the
+    # point: it is a governing-branch switch, not a fixed feature of delta-3.
+    inp = DesignInputs(tilt=TiltConfig.FRONT2)
     res = evaluate(dv, inp)
+    assert res.feasible, res.reason
     from tiltrotor.blade_structure import GIMBAL_FREQ_RATIO_ASSUMED, blade_dynamics
     nu_real = blade_dynamics(dv, inp, res)["gimbal_freq_ratio_computed"]
 

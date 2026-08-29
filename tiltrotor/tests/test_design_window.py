@@ -1157,14 +1157,18 @@ def test_both_pitch_architectures_get_a_sized_motor():
     -- each half was internally consistent, and the lighter aircraft simply looked better.
     """
     from tiltrotor import mission, propulsion
-    from tiltrotor.config import DesignInputs, DesignVars
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
 
+    # FRONT2, not the ALL4 default this inherited. ALL4 powers all four rotors in cruise
+    # and no longer closes at any solidity searched once the 2026-08-29 mass corrections
+    # landed (7.9-8.8 kg); FRONT2 is the project's configuration. Comparing two pitch
+    # architectures on an infeasible design compares two sets of clipped numbers.
     dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
 
     groups = {}
     for variable in (False, True):
-        inp = DesignInputs(variable_pitch=variable)
+        inp = DesignInputs(tilt=TiltConfig.FRONT2, variable_pitch=variable)
         res = mission.evaluate(dv, inp)
         assert res.feasible, f"variable_pitch={variable} baseline stopped closing"
         info = getattr(res, "prop_info", None) or {}
@@ -1206,13 +1210,18 @@ def test_variable_pitch_does_not_borrow_the_fixed_pitch_burst_check():
     from collective. The overspeed peak torque does not describe a variable-pitch rotor,
     so it is reported as absent rather than quietly reused."""
     from tiltrotor import mission
-    from tiltrotor.config import DesignInputs, DesignVars
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
 
+    # FRONT2, not the ALL4 default: ALL4 no longer closes at any searched solidity after
+    # the 2026-08-29 mass corrections, and an infeasible design reports no peak torque
+    # because no blade pitch hovers it.
     dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
-    fixed = getattr(mission.evaluate(dv, DesignInputs(variable_pitch=False)),
+    fixed = getattr(mission.evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2,
+                                                      variable_pitch=False)),
                     "prop_info", None) or {}
-    var = getattr(mission.evaluate(dv, DesignInputs(variable_pitch=True)),
+    var = getattr(mission.evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2,
+                                                    variable_pitch=True)),
                   "prop_info", None) or {}
 
     assert (fixed.get("peak_torque_Nm") or 0) > 0, "fixed pitch lost its overspeed peak"
@@ -1240,11 +1249,16 @@ def test_variable_pitch_declares_the_mass_it_does_not_carry():
     zero -- and says which direction that biases the comparison.
     """
     from tiltrotor import mission
-    from tiltrotor.config import DesignInputs, DesignVars
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
 
+    # FRONT2, not the ALL4 default this inherited. ALL4 powers all four rotors in cruise
+    # and no longer closes at any solidity searched once the 2026-08-29 mass corrections
+    # landed (7.9-8.8 kg); FRONT2 is the project's configuration. Comparing two pitch
+    # architectures on an infeasible design compares two sets of clipped numbers.
     dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
                     twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
-    info = getattr(mission.evaluate(dv, DesignInputs(variable_pitch=True)),
+    info = getattr(mission.evaluate(dv, DesignInputs(tilt=TiltConfig.FRONT2,
+                                                     variable_pitch=True)),
                    "prop_info", None) or {}
 
     assert info.get("architecture") == "variable pitch"
