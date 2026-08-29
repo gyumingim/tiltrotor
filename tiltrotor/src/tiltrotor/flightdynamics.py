@@ -37,7 +37,23 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
     x_cg = lay.cg_actual_mm / MM                       # m, aft of wing LE
 
     m_wing = weights.wing_mass_kg(dv, mat) * cal
+    # Tail mass, or -- for a TANDEM -- the fin and its boom, which `mission` charges and
+    # `_weight_balance` places. Leaving them out here would put 165 g at zero arm on the
+    # one axis (pitch) where they have the LONGEST arm on the aircraft: the fin sits
+    # ~0.8 m from the CG, so it carries more Iyy per gram than anything else aboard.
     m_tail = (weights.tail_mass_kg(lay.tail.S_h_m2 + lay.tail.S_v_m2) * cal) if lay.tail else 0.0
+    x_tail_tandem = None
+    if lay.tail is None and int(getattr(inp, "n_wings", 1)) == 2 and inp.add_tail:
+        from .config import REAR_WING_X_LE_OVER_ROOT
+        from .geometry import _trapezoid_chords
+        from .layout import compute_tandem_fin
+        _c_root, _ = _trapezoid_chords(dv.wing_area_m2 / 2.0, dv.span_m, dv.taper)
+        _x_rear_te = REAR_WING_X_LE_OVER_ROOT * _c_root + _c_root
+        _fin = compute_tandem_fin(dv, x_cg, _x_rear_te, mat)
+        m_tail = (_fin.fin_mass_kg + _fin.boom_mass_kg) * cal
+        x_tail_tandem = ((_fin.fin_mass_kg * (_fin.x_le_mm / MM + 0.25 * _fin.c_v_mm / MM)
+                          + _fin.boom_mass_kg * (_x_rear_te + 0.5 * _fin.boom_len_mm / MM))
+                         / max(_fin.fin_mass_kg + _fin.boom_mass_kg, 1e-9))
     # The SIZED motor+prop group -- this feeds Ixx/Iyy/Izz, so a rotor group 3x light mis-sizes the
     # ENTIRE inertia tensor and with it roll, dutch-roll and spiral behaviour.
     m_rotor = (propulsion.rotor_group_mass_per_rotor(inp, res, dv.rotor_radius_m)
@@ -49,7 +65,8 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
 
     # x positions (m, relative to CG); lateral/vertical offsets are small except wing+rotors
     x_wing = 0.42 * dv.mean_chord_m - x_cg
-    x_tail = (lay.tail_x_ac_mm / MM - x_cg) if lay.tail else 0.0
+    x_tail = ((lay.tail_x_ac_mm / MM - x_cg) if lay.tail
+              else ((x_tail_tandem - x_cg) if x_tail_tandem is not None else 0.0))
     x_batt = lay.battery_x_mm / MM - x_cg
     y_rotor = lay.boom_y_mm / MM
     rotor_x = [x / MM - x_cg for x, _ in lay.rotors_xy_mm]
@@ -70,8 +87,12 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
     # The tail term used to be written and then multiplied by 0.0, with no comment and
     # no reason: a tail has span and does contribute, and that one term is over half of
     # what was missing (0.060 of 0.089 on the 2026-08-28 design).
+    # A monoplane's tail has SPAN and contributes to roll; a tandem's fin is a single
+    # centreline surface and contributes essentially nothing there. Using the same
+    # 0.3*b arm for it would invent roll inertia the aircraft does not have.
+    _tail_roll_arm = (0.3 * b) if lay.tail else 0.0
     Ixx = (m_wing * b ** 2 / 12 + (m_rotor + m_boom) * y_rotor ** 2
-           + m_tail * (0.3 * b) ** 2
+           + m_tail * _tail_roll_arm ** 2
            + I_fus_roll)
     # Iyy (pitch): fore/aft spread -> tail arm, rotors fore/aft, battery offset.
     # A TANDEM carries half its wing mass ~2 MAC aft of the front panel, and putting all
@@ -90,7 +111,7 @@ def inertia_tensor(dv: DesignVars, inp: DesignInputs, res: Result, lay) -> dict:
            + m_batt * x_batt ** 2 + wing_pitch)
     # Izz (yaw): fore/aft AND lateral spread (roughly Ixx + Iyy for a flat vehicle)
     Izz = (Iyy + (m_rotor + m_boom) * y_rotor ** 2 + m_wing * b ** 2 / 12
-           + m_tail * (0.3 * b) ** 2)
+           + m_tail * _tail_roll_arm ** 2)
     # Floors so a light lumped estimate never gives absurdly small inertia. They are
     # PICKED, and it is worth being exact about what they still do.
     #

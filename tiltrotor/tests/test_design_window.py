@@ -1512,3 +1512,50 @@ def test_no_fourth_lift_slope_formula_appears():
         f"the inline lifting-line form appears at {sorted(inline)}. It was at two sites "
         "(tail sizing and the neutral point) plus the tandem panel; more copies of a "
         "formula that already disagrees with two others is the wrong direction")
+
+
+def test_the_tandem_fin_is_in_the_inertia_tensor_and_not_in_the_roll_axis():
+    """Two errors in one line, and they pull opposite ways.
+
+    `inertia_tensor` took its tail mass from `lay.tail`, which a tandem does not have,
+    so the fin and boom -- 165 g at ~0.8 m from the CG, the longest arm on the aircraft
+    -- contributed nothing to PITCH inertia. Measured, putting them in moves Iyy from
+    0.109 to 0.159 and the short-period frequency from 24.0 to 19.5 rad/s.
+
+    The same line also applied `m_tail * (0.3*b)^2` to the roll axis. That arm is a
+    horizontal stabiliser's SPAN; a tandem's fin is one surface on the centreline and
+    has no such span. Had the fin simply been dropped into the old expression it would
+    have invented roll inertia the aircraft does not have -- so the roll arm is now zero
+    when there is no horizontal tail.
+
+    The monoplane must be untouched by either change.
+    """
+    from tiltrotor import flightdynamics as fd, layout, mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.43, taper=0.47, sweep_deg=0.9,
+                    twist_deg=-1.0, rotor_radius_m=0.1507, airfoil="clarky")
+
+    def inertia(n_wings, add_tail=True):
+        inp = DesignInputs(tilt=TiltConfig.FRONT2, n_wings=n_wings, add_tail=add_tail)
+        res = mission.evaluate(dv, inp)
+        return fd.inertia_tensor(dv, inp, res, layout.compute_layout(dv, inp, res))
+
+    mono = inertia(1)
+    fin = inertia(2)
+    bare = inertia(2, add_tail=False)
+
+    assert fin["Iyy_computed"] > bare["Iyy_computed"] * 1.2, (
+        f"the tandem's pitch inertia is {fin['Iyy_computed']:.4f} with a fin and "
+        f"{bare['Iyy_computed']:.4f} without. The fin sits further from the CG than "
+        "anything else aboard; if it moves Iyy by nothing, its mass is not reaching the "
+        "tensor")
+    assert abs(mono["Iyy"] - 0.1477) < 0.02, (
+        "the monoplane's pitch inertia moved; the tandem branch must not touch it")
+
+    # roll: a centreline fin has no span, so adding it must NOT raise Ixx much
+    assert fin["Ixx_computed"] < bare["Ixx_computed"] * 1.10, (
+        f"the tandem's roll inertia jumped from {bare['Ixx_computed']:.4f} to "
+        f"{fin['Ixx_computed']:.4f} when the fin was added. A single centreline surface "
+        "has no roll arm -- this is the `0.3*b` horizontal-tail span being applied to a "
+        "vertical fin")
