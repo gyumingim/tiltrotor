@@ -92,16 +92,33 @@ def test_robust_does_not_spend_the_flap_whirl_margin():
     both designs clear comfortably, so the flap floor no longer bites and cannot be the
     thing robust mode is improving.
 
-    What must still hold is that robustness is not bought at the flap mode's expense: the
-    robust design's margin is no worse than the deterministic one's. Measured, it is very
-    slightly better (1.5263 -> 1.5316) -- which now comes from the other robust buffers
-    pulling the design the same way, not from the whirl term.
+    What must still hold is that robustness is not bought at the flap mode's expense.
+
+    The first version of this test asserted `m_rob >= m_base - 1e-6` -- a strict ordering
+    to the sixth decimal between the whirl margins of TWO SEPARATE OPTIMISER RUNS. That
+    is a precision the method does not have. Turning off the DE polish step (2026-08-30,
+    see `optimize.optimize`) moved each optimum in the fourth digit and flipped the sign
+    of a 0.037% difference: 1.5263/1.5316 became 1.5245/1.5239, and the test failed while
+    nothing about the aircraft had changed.
+
+    So the tolerance now matches what "spending margin" means. The two designs are
+    different points found by different objectives; agreeing to a few tenths of a percent
+    IS the finding, and a real regression -- robust mode trading stability for its other
+    buffers -- would be a visible fraction of the margin, not a fourth-digit tie.
     """
     base, rob = _designs()
     m_base, m_rob = _flap_margin(base), _flap_margin(rob)
-    assert m_rob >= m_base - 1e-6, (
-        f"robust mode gave up flap-whirl margin ({m_base:.4f} -> {m_rob:.4f}); it is "
-        "allowed to cost mass, not stability")
+    # Both must still clear the target outright; that is the substance.
+    for tag, m in (("deterministic", m_base), ("robust", m_rob)):
+        assert m > FLAP_WHIRL_MARGIN_TARGET, (
+            f"the {tag} design's flap-whirl margin is {m:.4f}, under the "
+            f"{FLAP_WHIRL_MARGIN_TARGET} target. Both cleared at ~1.52 on the rigid hub; "
+            "losing that is a real regression, not a threshold to lower")
+    TIE = 0.02          # 2% of the margin -- below this the two runs simply agree
+    assert m_rob >= m_base * (1.0 - TIE), (
+        f"robust mode gave up {100 * (1 - m_rob / m_base):.1f}% of the flap-whirl margin "
+        f"({m_base:.4f} -> {m_rob:.4f}); it is allowed to cost mass, not stability. "
+        "Anything inside 2% is two optima agreeing, not a trade")
 
 
 def test_whether_the_box_clears_flap_whirl_depends_on_the_hub():

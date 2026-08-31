@@ -838,3 +838,65 @@ def test_the_hover_wake_is_integrated_against_the_planform_that_exists():
         f"tandem at sigma 0.12: feasible {ok.feasible}, MTOW {ok.mtow_kg:.3f} kg -- "
         "this planform put it over the class-3 ceiling")
     assert mission.evaluate(dv, mono).feasible
+
+
+def test_the_design_gust_has_one_source_and_both_gust_methods_read_it():
+    """The 9 m/s design gust was a bare literal in eight places.
+
+    `gust.pratt_gust_load` and `gust.gust_response_1cosine` each defaulted to `9.0` in
+    their signatures, `optimize` divided by a literal `9.0` in three places (including
+    the robust gust margin, `max_survivable_gust / 9.0 - 1`), `analysis_report` passed
+    `9.0` twice, and `reliability` kept a PRIVATE `_DESIGN_GUST_MS = 9.0` that nothing
+    else could see. Changing the design gust meant finding all eight, and a missed
+    arithmetic site would have priced robustness against a gust the aircraft was not
+    being sized for -- silently, because every number still looked reasonable.
+
+    It now lives once, in `loadcases.DESIGN_GUST_MS`, beside `MANOEUVRE_LIMIT_N`,
+    because they are the same decision: the wing is sized to the worst of the two.
+
+    The sharpest thing this guards is `gust_summary`, whose whole job is to CROSS-CHECK
+    the Pratt formula against a 1-cosine time march. Two methods reading two different
+    gusts would agree or disagree for a reason that has nothing to do with either model.
+    """
+    from tiltrotor import gust, reliability
+
+    dv, inp = DV, DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1)
+    res = evaluate(dv, inp)
+    assert res.feasible, res.reason
+
+    orig_gust, orig_n = loadcases.DESIGN_GUST_MS, loadcases.MANOEUVRE_LIMIT_N
+    try:
+        loadcases.DESIGN_GUST_MS = 12.0
+        loadcases.MANOEUVRE_LIMIT_N = 3.0
+
+        pr = gust.pratt_gust_load(dv, inp, res)
+        assert pr["U_de_ms"] == 12.0, (
+            f"pratt_gust_load used U_de = {pr['U_de_ms']} after the design gust was set "
+            "to 12; it is holding its own copy")
+        assert pr["load_limit"] == 3.0
+
+        # each entry point on its own: `gust_summary` resolves the gust before it calls
+        # the time march, so testing only through the summary leaves the 1-cosine
+        # function's OWN default unguarded -- which is where one of the eight literals
+        # lived. (Checked: reverting that default alone left this test green until this
+        # assertion was added.)
+        sim_direct = gust.gust_response_1cosine(dv, inp, res)
+        assert sim_direct["U_gust_ms"] == 12.0, (
+            f"gust_response_1cosine defaulted to {sim_direct['U_gust_ms']} m/s after the "
+            "design gust was set to 12; it is holding its own copy")
+
+        gs = gust.gust_summary(dv, inp, res)
+        assert gs["pratt"]["U_de_ms"] == gs["sim"]["U_gust_ms"] == 12.0, (
+            f"gust_summary cross-checked a {gs['pratt']['U_de_ms']} m/s Pratt load "
+            f"against a {gs['sim']['U_gust_ms']} m/s time march. The agreement ratio it "
+            "reports is then meaningless -- that comparison is the function's whole job")
+
+        d = reliability._g_defs()
+        assert "12 m/s" in d["gust_load"] and "3.0g" in d["gust_load"], (
+            f"the reliability limit-state text still reads {d['gust_load']!r}; a report "
+            "that describes a constraint it is not evaluating is worse than no text")
+    finally:
+        loadcases.DESIGN_GUST_MS, loadcases.MANOEUVRE_LIMIT_N = orig_gust, orig_n
+
+    # and the restore actually restored, or every later test inherits a 12 m/s gust
+    assert gust.pratt_gust_load(dv, inp, res)["U_de_ms"] == orig_gust

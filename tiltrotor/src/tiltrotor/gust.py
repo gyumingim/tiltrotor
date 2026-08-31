@@ -64,7 +64,7 @@ def aircraft_lift_slope(dv, inp) -> float:
     return 0.5 * a_panel + 0.5 * a_panel * eta_rear * (1.0 - de_da)
 
 
-def pratt_gust_load(dv, inp, res, U_de_ms: float = 9.0,
+def pratt_gust_load(dv, inp, res, U_de_ms: float | None = None,
                     load_limit: float | None = None) -> dict:
     """Pratt-Walker discrete-gust load factor at cruise, plus the max survivable gust.
 
@@ -72,8 +72,9 @@ def pratt_gust_load(dv, inp, res, U_de_ms: float = 9.0,
     copy of its value: the gust that drives the wing to its limit is only meaningful
     against the limit the wing is actually designed to.
     """
-    from .loadcases import MANOEUVRE_LIMIT_N
+    from .loadcases import DESIGN_GUST_MS, MANOEUVRE_LIMIT_N
     load_limit = MANOEUVRE_LIMIT_N if load_limit is None else float(load_limit)
+    U_de_ms = DESIGN_GUST_MS if U_de_ms is None else float(U_de_ms)
     rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
     V = inp.mission.cruise_speed_ms
     S = dv.wing_area_m2
@@ -96,10 +97,15 @@ def pratt_gust_load(dv, inp, res, U_de_ms: float = 9.0,
     }
 
 
-def gust_response_1cosine(dv, inp, res, U_gust_ms: float = 9.0,
+def gust_response_1cosine(dv, inp, res, U_gust_ms: float | None = None,
                           gust_length_MAC: float = 25.0, dt: float = 0.002) -> dict:
     """Time-march the plunge response to a 1-cosine vertical gust; return the peak
-    load factor and history. Cross-checks the Pratt formula from the raw EOM."""
+    load factor and history. Cross-checks the Pratt formula from the raw EOM.
+
+    `U_gust_ms` defaults to `loadcases.DESIGN_GUST_MS`, read at CALL time, so this and
+    `pratt_gust_load` cannot be cross-checked against two different gusts."""
+    from .loadcases import DESIGN_GUST_MS
+    U_gust_ms = DESIGN_GUST_MS if U_gust_ms is None else float(U_gust_ms)
     rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
     V = inp.mission.cruise_speed_ms
     S = dv.wing_area_m2
@@ -131,8 +137,10 @@ def gust_response_1cosine(dv, inp, res, U_gust_ms: float = 9.0,
     }
 
 
-def gust_summary(dv, inp, res, U_de_ms: float = 9.0) -> dict:
+def gust_summary(dv, inp, res, U_de_ms: float | None = None) -> dict:
     """Both methods together: Pratt vs the 1-cosine time sim (they should agree)."""
+    from .loadcases import DESIGN_GUST_MS
+    U_de_ms = DESIGN_GUST_MS if U_de_ms is None else float(U_de_ms)
     pr = pratt_gust_load(dv, inp, res, U_de_ms)
     sim = gust_response_1cosine(dv, inp, res, U_de_ms)
     return {

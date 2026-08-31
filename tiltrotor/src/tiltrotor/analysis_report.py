@@ -45,8 +45,8 @@ def _build_fig(dv: DesignVars, inp: DesignInputs, res: Result, load_limit: float
     from .gust import gust_response_1cosine, pratt_gust_load
 
     sim = simulate_transition(dv, inp, res)
-    gsim = gust_response_1cosine(dv, inp, res, U_gust_ms=9.0)
-    pr = pratt_gust_load(dv, inp, res, U_de_ms=9.0, load_limit=load_limit)
+    gsim = gust_response_1cosine(dv, inp, res)          # loadcases.DESIGN_GUST_MS
+    pr = pratt_gust_load(dv, inp, res, load_limit=load_limit)
     Us = [u * 0.5 for u in range(2, 33)]                  # 1 .. 16 m/s
     ns = [pratt_gust_load(dv, inp, res, U_de_ms=u, load_limit=load_limit)["n_total"] for u in Us]
 

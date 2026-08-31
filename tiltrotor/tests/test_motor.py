@@ -173,6 +173,54 @@ def test_cruise_uses_the_cruise_point_not_the_hover_point():
         "cruise was pessimistic")
 
 
+def test_the_motor_sizing_inputs_reach_through_the_prop_cache():
+    """`motor_shear_stress_Pa` never worked. The prop cache key omitted it.
+
+    `mission._PROP_CACHE` keys on rotor, thrust, blade and finish inputs -- and the
+    cached value carries `info["motor"]`, the SIZED MOTOR. Until 2026-08-31 the key
+    did not include `motor_shear_stress_Pa` or `motor_aspect_ratio`, so the first
+    evaluation cached a 15 kPa motor and every later shear stress got that same motor
+    back. Measured: sweeping 15 -> 4 kPa through `mission.evaluate` returned nine
+    bit-identical aircraft. The input had never had an effect in any process that
+    evaluated more than once -- which is every optimiser run and every sweep.
+
+    The order below is the trap order: evaluate the default FIRST so a broken key has
+    a poisoned cache to serve, then ask for a very different motor and check we got it.
+    (With the key fixed, 15 -> 10 kPa moves the motor 112 -> 205 g and MTOW by ~740 g;
+    the 1.5x threshold is far under the first and far over the noise.)
+    """
+    import dataclasses
+    from tiltrotor import mission
+    from tiltrotor.config import DesignInputs, DesignVars, TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=10.284, taper=0.465, sweep_deg=0.47,
+                    twist_deg=-2.25, rotor_radius_m=0.1485, airfoil="naca4412")
+    base = dataclasses.replace(DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1),
+                               rotor_solidity=0.0812, rotor_tip_speed_ms=131.4)
+
+    r15 = mission.evaluate(dv, base)                               # poisons a bad cache
+    assert r15.feasible, r15.reason
+    m15 = r15.prop_info["motor"]
+
+    r10 = mission.evaluate(dv, dataclasses.replace(base, motor_shear_stress_Pa=10e3))
+    assert r10.feasible, r10.reason
+    m10 = r10.prop_info["motor"]
+
+    assert m10["shear_stress_Pa"] == 10e3 and m15["shear_stress_Pa"] == 15e3, (
+        "the sized motor does not carry the shear stress it was asked for -- the prop "
+        "cache is serving one design's motor to another design's inputs again")
+    assert m10["motor_mass_kg"] > 1.5 * m15["motor_mass_kg"], (
+        f"softening the motor 15 -> 10 kPa moved its mass only "
+        f"{1000 * m15['motor_mass_kg']:.1f} -> {1000 * m10['motor_mass_kg']:.1f} g; "
+        "a shear stress that barely changes the motor is not reaching the sizing")
+
+    # the OTHER omitted key member, by its geometric definition ds/ls = aspect ratio
+    ra = mission.evaluate(dv, dataclasses.replace(base, motor_aspect_ratio=5.0))
+    ma = ra.prop_info["motor"]
+    assert abs(ma["stator_diameter_m"] / ma["stator_length_m"] - 5.0) < 1e-6, (
+        "motor_aspect_ratio does not reach the sized stator through the cache")
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

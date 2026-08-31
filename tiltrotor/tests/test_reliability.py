@@ -185,10 +185,12 @@ def test_every_optimiser_gate_is_either_counted_or_explicitly_exempt():
     }
     # What the constraint set does carry, plus the robust-only buffers which are not
     # separate limit states -- they tighten the gates already listed.
-    counted = set(reliability._G_DEFS)
+    counted = set(reliability._g_defs())          # a function since 2026-08-30:
+    # the first two definitions quote the manoeuvre limit, the design gust and the
+    # safety-factor floor, and those are read at call time everywhere else.
 
-    assert len(gates) == 15, (
-        f"`_constraint_penalty` now has {len(gates)} penalty terms, not 15. A gate has "
+    assert len(gates) == 16, (
+        f"`_constraint_penalty` now has {len(gates)} penalty terms, not 16. A gate has "
         "been added or removed: decide whether `reliability._constraint_margins` should "
         "count it, then update this number. Two gates were once missing from that set "
         "and one of them was governing.")
@@ -218,12 +220,13 @@ def test_every_counted_constraint_is_one_the_deterministic_optimiser_can_actuall
         hover_thrust          `hover_thrust_check(...)["ok"]`
         flutter               `is_aeroelastically_clear(...)["flutter_ok"]`
 
-    `thermal` is the exception: it appears only in `_robust_penalty`. In deterministic
-    mode the hover thermal limit is counted and never enforced. It is harmless TODAY --
-    measured on both the deterministic and the robust design, thermal's P equals the
-    flyable-window ceiling exactly (0.615 and 0.667), i.e. it fails only on samples that
-    were infeasible anyway. That is a measurement, not a property, which is why it is
-    pinned here rather than assumed.
+    `thermal` WAS the exception: until 2026-08-31 it appeared only in `_robust_penalty`,
+    so in deterministic mode the hover thermal limit was counted and never enforced.
+    That stopped being harmless the day the box saturated: every zero-violation design
+    the searches returned sat within 8% of its motor's burnout time (2.008-2.152 min
+    against a 2.0 min hover budget), because the optimiser could not see the edge it
+    was walking along. The gate is now charged deterministically (graded on the
+    time ratio, like the V-n term), so thermal lives in ENFORCED_BY below.
     """
     import re
     from pathlib import Path
@@ -242,13 +245,18 @@ def test_every_counted_constraint_is_one_the_deterministic_optimiser_can_actuall
         "hover_thrust": "hover_thrust_check",
         "flutter": "flutter_ok",
         "mtow_ceiling": "mtow_limit_kg",   # regulatory, added with the constraint itself
+        "thermal": "thermal_analysis",     # 2026-08-31: the box is thermally saturated
     }
     # name -> the CODE token that would enforce it. Bare words are useless here: the
     # first version of this test looked for "thermal" and matched `_constraint_penalty`'s
-    # own docstring, which names the robust additions it does not make.
-    ROBUST_ONLY = {"thermal": "thermal_analysis"}
+    # own docstring, which names the robust additions it does not make. Empty since
+    # 2026-08-31 -- the thermal gate got charged deterministically -- but the scaffolding
+    # stays: the next counted-but-unenforced constraint goes here with its measurement.
+    ROBUST_ONLY = {}
 
-    counted = set(reliability._G_DEFS)
+    counted = set(reliability._g_defs())          # a function since 2026-08-30:
+    # the first two definitions quote the manoeuvre limit, the design gust and the
+    # safety-factor floor, and those are read at call time everywhere else.
     assert counted == set(ENFORCED_BY) | set(ROBUST_ONLY), (
         f"the constraint set changed to {sorted(counted)}. For each new member, find the "
         "term in `_constraint_penalty` that lets a deterministic design fix it and add "
@@ -326,7 +334,7 @@ def test_every_limit_state_moves_the_way_its_physics_says():
     small_wing, _ = margins(14.0, 0.16)
     small_rotor, _ = margins(9.0, 0.155)
 
-    assert set(base) == set(rel._G_DEFS), (
+    assert set(base) == set(rel._g_defs()), (
         "a limit state has been added or removed; give it a direction here before "
         "trusting any reliability number that includes it")
 

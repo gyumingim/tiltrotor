@@ -204,11 +204,22 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
     # Same reasoning as prop_forward's blade cache: the weight closure and the
     # optimizer re-ask this with barely different thrust. Key on 0.1%-rounded inputs,
     # far below the model's validated accuracy, so repeats cost nothing.
+    # The MOTOR sizing inputs belong in this key too: `info["motor"]` (the sized
+    # motor) rides in the cached value, so a key that omits them returns the FIRST
+    # motor for every later value. Measured 2026-08-31: sweeping motor_shear_stress_Pa
+    # 15 kPa -> 4 kPa through mission.evaluate returned nine bit-identical aircraft --
+    # the input had never worked in any process that evaluated twice. (Same defect
+    # class as the polar-cache trap: the cache key IS the input list.)
+    from . import motor as _motor_defaults
     key = (round(R, 6), n_powered, float(f"{t_hover:.4g}"), float(f"{t_cruise:.4g}"),
            round(inp.mission.cruise_speed_ms, 4), round(inp.blade_washout_deg, 3),
            inp.blade_chord_shape, inp.rotor_blades, round(inp.rotor_solidity, 5),
            round(inp.rotor_tip_speed_ms, 4), round(rho, 5), bool(inp.variable_pitch),
-           getattr(inp, "blade_surface_finish", "pla_0.1mm"))
+           getattr(inp, "blade_surface_finish", "pla_0.1mm"),
+           round(getattr(inp, "motor_shear_stress_Pa",
+                         _motor_defaults.DEFAULT_SHEAR_STRESS_PA), 1),
+           round(getattr(inp, "motor_aspect_ratio",
+                         _motor_defaults.DEFAULT_STATOR_ASPECT_RATIO), 4))
     hit = _PROP_CACHE.get(key)
     if hit is not None:
         return hit

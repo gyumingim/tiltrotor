@@ -3,8 +3,12 @@
 Pipeline (global -> local -> verify, the standard MDO shape):
   1. GLOBAL: scipy `differential_evolution` (gradient-free, avoids local optima)
      over the 6 continuous variables, once per candidate airfoil (categorical
-     outer loop). `polish=True` runs a LOCAL gradient refinement at the end, so
-     the search is already global-then-gradient.
+     outer loop). The local gradient refinement (`polish`) is OFF -- measured
+     2026-08-30, it cost 2-6x the entire global search and bought 0.0016% of
+     objective, because this objective is a cliff field (see step 2: +2.0 for
+     disk loading, +3.0 for flutter, 1000.0 for infeasible) and L-BFGS-B's
+     finite-difference gradients are meaningless across a cliff. See the note
+     at the `differential_evolution` call.
   2. Objective = weighted sum of normalized hover power / cruise power / MTOW
      (UI weights set priority), MINUS a penalty for anything that makes the
      design un-buildable or un-flyable — so the winner is optimal AND flyable:
@@ -238,7 +242,8 @@ def robust_shortfall(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     if sf < MIN_SAFETY_FACTOR + ROBUST_SF_BUFFER:
         out["structural_sf"] = MIN_SAFETY_FACTOR + ROBUST_SF_BUFFER - sf
 
-    gm = gust["max_survivable_gust_ms"] / 9.0 - 1.0
+    from .loadcases import DESIGN_GUST_MS as _U_DE
+    gm = gust["max_survivable_gust_ms"] / _U_DE - 1.0
     if gm < ROBUST_GUST_HEADROOM:
         out["gust_headroom"] = ROBUST_GUST_HEADROOM - gm
 
@@ -337,7 +342,8 @@ def _robust_penalty(dv: DesignVars, inp: DesignInputs, res: Result, gust: dict) 
     pen = 0.0
     # (1) GUST-LOAD headroom: the largest survivable gust must clear the 9 m/s design
     #     gust by a buffer (mirrors reliability.gust_load's g = u_surv/9 - 1, +margin).
-    gust_margin = gust["max_survivable_gust_ms"] / 9.0 - 1.0
+    from .loadcases import DESIGN_GUST_MS as _U_DE
+    gust_margin = gust["max_survivable_gust_ms"] / _U_DE - 1.0
     if gust_margin < ROBUST_GUST_HEADROOM:
         pen += 4.0 * (ROBUST_GUST_HEADROOM - gust_margin)
     # (1b) FLYABLE-WINDOW headroom, on both edges (see the constants above).
@@ -419,7 +425,8 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
     pen = 0.0
     # structure sized to the WORST of the +3.5g maneuver and the design gust load.
     # robust: size to a STRONGER design gust so the wing carries gust headroom.
-    design_gust_ms = ROBUST_GUST_DESIGN_MS if robust else 9.0
+    from .loadcases import DESIGN_GUST_MS
+    design_gust_ms = ROBUST_GUST_DESIGN_MS if robust else DESIGN_GUST_MS
     gust = pratt_gust_load(dv, inp, res, U_de_ms=design_gust_ms)
     # MANOEUVRE_LIMIT_N, not a literal 3.5. The constant was given a name and a
     # provenance entry this session precisely because it is a DESIGN CHOICE under review
@@ -464,6 +471,27 @@ def _constraint_penalty(dv: DesignVars, inp: DesignInputs, res: Result,
     _wing_cl = wing_cruise_CL(inp, res)      # per WING; see the helper for why
     if _wing_cl > CRUISE_CL_SEPARATION_LIMIT:
         pen += 4.0 * (_wing_cl - CRUISE_CL_SEPARATION_LIMIT)       # 3-D CFD: cruise stalls
+    # HOVER THERMAL. `thermal.thermal_analysis` returns `thermal_ok` -- can the motors
+    # hold the mission's hover time before the limiting component reaches its limit --
+    # and until 2026-08-30 NOTHING deterministic read it. It appeared only in
+    # `_robust_penalty`, at 1.5x the hover budget, so the plain optimiser was free to
+    # return an aircraft whose motors burn out before the hover it is sized for. That is
+    # the same shape of hole the V-n closure was in: computed, reported, unread.
+    #
+    # Measured on the four zero-violation designs the search returns at span 2.0 m, the
+    # motor limits hover to 2.008-2.152 min against a 2.0 min requirement -- every one of
+    # them inside 8% of burnout, three inside 5%. The box is thermally saturated, so this
+    # gate does not move today's optimum; it stops the search from walking off the edge
+    # it is already standing on. `thermal_analysis` costs 0.0003 s against this
+    # function's 0.018 s, so it is 1.7% of the inner loop.
+    #
+    # Graded on the time ratio, like the V-n term, so the search is pushed back rather
+    # than seeing a cliff. Robust mode keeps its own stiffer 1.5x buffer on top.
+    from .thermal import thermal_analysis
+    _th = thermal_analysis(dv, inp, res)
+    _t_lim, _t_req = _th["hover_thermal_limit_min"], float(inp.mission.hover_time_min)
+    if math.isfinite(_t_lim) and _t_req > 0 and _t_lim < _t_req:
+        pen += 4.0 * (_t_req / _t_lim - 1.0)       # motors overheat inside the hover
     if robust:
         pen += _robust_penalty(dv, inp, res, gust)     # RBDO buffers + whirl-flutter
         # FAIL-OPERATIONAL PITCH. A variable-pitch design here keeps four independent
@@ -542,7 +570,25 @@ def optimize(inp: DesignInputs, budget: str = "normal", seed: int = 0,
         out = differential_evolution(
             objective, bounds, popsize=popsize, maxiter=maxiter,
             seed=seed, tol=1e-3, mutation=(0.5, 1.0), recombination=0.7,
-            polish=True, init="sobol",
+            # polish=False. `polish=True` appends an L-BFGS-B refinement from the DE
+            # winner, and on THIS objective it is waste: measured 2026-08-30 on the
+            # FRONT2 reference problem at popsize=5/maxiter=6, the global search took
+            # 224 evaluations and the polish took a further 455 -- twice the whole
+            # search -- to improve the objective by 0.0016% and move MTOW by 0.1 g.
+            # It did not even converge: it stopped on "TOTAL NO. OF F,G EVALUATIONS
+            # EXCEEDS LIMIT" with nit=6.
+            #
+            # The reason is structural, not a tuning problem. `_score` adds DISCRETE
+            # penalties (+2.0 disk loading, +2.0 CG balance, +3.0 transition, +3.0
+            # divergence, +3.0 flutter, 1000.0 infeasible), so the objective is a
+            # field of cliffs. A finite-difference gradient taken across a cliff is
+            # not a gradient of anything, so the line search thrashes.
+            #
+            # Turning it off makes the optimiser 3-6x cheaper per combination, which
+            # is what lets the categorical outer loop (airfoil x solidity x tip speed)
+            # actually be swept instead of timing out. If the penalties are ever made
+            # smooth, re-measure before turning this back on.
+            polish=False, init="sobol",
         )
         dv = _vector_to_dv(out.x, airfoil)
         res = evaluate(dv, inp_i)

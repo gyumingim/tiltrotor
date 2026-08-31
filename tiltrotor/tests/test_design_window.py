@@ -1605,3 +1605,64 @@ def test_the_tandem_fin_is_in_the_inertia_tensor_and_not_in_the_roll_axis():
         f"{fin['Ixx_computed']:.4f} when the fin was added. A single centreline surface "
         "has no roll arm -- this is the `0.3*b` horizontal-tail span being applied to a "
         "vertical fin")
+
+
+def test_the_optimiser_does_not_pay_for_a_gradient_it_cannot_use():
+    """The DE polish step was 2-6x the whole global search, for 0.0016% of objective.
+
+    `differential_evolution(polish=True)` appends an L-BFGS-B refinement starting from
+    the DE winner. Measured 2026-08-30 on the FRONT2 reference problem at
+    popsize=5/maxiter=6: the global search spent 224 objective evaluations and the
+    polish spent a further 455 -- twice the entire search -- to move the objective by
+    0.0016% and MTOW by 0.1 g, and it did not converge, stopping on "TOTAL NO. OF F,G
+    EVALUATIONS EXCEEDS LIMIT" with nit=6.
+
+    That is structural, not a tuning miss. `_score` adds DISCRETE penalties (+2.0 disk
+    loading, +2.0 CG balance, +3.0 transition, +3.0 divergence, +3.0 flutter, 1000.0
+    infeasible), so the objective is a field of cliffs, and a finite-difference gradient
+    taken across a cliff is not a gradient of anything.
+
+    The cost is not academic: it is why the categorical outer loop (airfoil x solidity
+    x tip speed) could not be swept -- 48 combinations at ~20 min each instead of ~3.
+    So this test holds the budget rather than the flag: the optimiser may spend no more
+    objective evaluations than the GLOBAL search it is configured for actually needs.
+    Computing that budget here (rather than remembering 224) means the test still means
+    something if popsize, maxiter or the variable count change.
+    """
+    import dataclasses
+    from tiltrotor import optimize as opt
+    from tiltrotor.config import Bounds, TiltConfig
+
+    P, IT = 5, 6
+    calls = [0]
+    real_score = opt._score
+
+    def counting_score(*a, **k):
+        calls[0] += 1
+        return real_score(*a, **k)
+
+    inp = dataclasses.replace(
+        DesignInputs(tilt=TiltConfig.FRONT2, n_wings=1,
+                     bounds=Bounds(span_m=(2.0, 2.0))),
+        airfoils=["naca4412"], rotor_solidity=0.11, rotor_tip_speed_ms=110.0)
+
+    n_var = len(opt._bounds_vector(inp.bounds))
+    # scipy seeds a Sobol population, which rounds UP to a power of two.
+    pop_actual = 1 << max(0, (P * n_var - 1)).bit_length()
+    de_budget = pop_actual * (IT + 1)          # generations = maxiter + 1
+
+    opt.BUDGETS["_evalbudget_test"] = (P, IT)
+    try:
+        opt._score = counting_score
+        r = opt.optimize(inp, budget="_evalbudget_test", seed=0)
+    finally:
+        opt._score = real_score
+        opt.BUDGETS.pop("_evalbudget_test", None)
+
+    assert r.result.feasible, r.result.reason
+    assert calls[0] <= 1.5 * de_budget, (
+        f"the optimiser spent {calls[0]} objective evaluations where its global search "
+        f"needs at most {de_budget} ({pop_actual} individuals x {IT + 1} generations). "
+        "That is the L-BFGS-B polish being paid for again -- it costs 2-6x the search "
+        "and buys 0.0016% on an objective made of cliffs. If the penalties in `_score` "
+        "have been made smooth, re-measure the trade before turning polish back on")

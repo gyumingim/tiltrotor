@@ -37,6 +37,18 @@ ULTIMATE_FACTOR = 1.5          # ultimate = 1.5 x limit (standard airframe)
 MANOEUVRE_LIMIT_N = 3.5        # +n symmetric manoeuvre (limit)
 MANOEUVRE_LIMIT_NEG_N = 1.5    # -n symmetric manoeuvre (limit, magnitude)
 
+# DESIGN DISCRETE GUST. This lives here, beside the manoeuvre limit, because the two
+# are the SAME decision: the wing is sized to the worst of them, and on this aircraft
+# the gust wins (n = 3.42 against a 3.5 manoeuvre limit -- see the note above).
+#
+# It was a bare 9.0 in eight places -- two `gust` function defaults, three arithmetic
+# sites in `optimize` (`/ 9.0`), two calls in `analysis_report`, and a private
+# `_DESIGN_GUST_MS` in `reliability` that nothing else could see. Changing the design
+# gust meant finding all eight, and the gust margin that `_robust_penalty` charges is
+# computed as `max_survivable_gust / 9.0 - 1`, so a missed site would have silently
+# priced robustness against the wrong gust.
+DESIGN_GUST_MS = 9.0           # U_de, discrete design gust at cruise (Pratt-Walker)
+
 
 @dataclass
 class LoadCaseRow:

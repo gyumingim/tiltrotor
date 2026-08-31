@@ -35,6 +35,11 @@ def build_substantiation(dv, inp, res) -> dict:
     lc = loadcases.margin_of_safety_table(dv, inp, res)
     ae = aeroelasticity.aeroelastic_summary(dv, inp, res)
     gs = gust.gust_summary(dv, inp, res)
+    # The gust row used to read `"n <= 3.5 g @ 9 m/s"` and test `gs["pratt_n"] <= 3.5`,
+    # two literal copies of a limit that has a single source. A compliance matrix that
+    # states its own threshold instead of reading it is the one document guaranteed to
+    # be wrong the day the limit changes -- and it is the document a reviewer trusts.
+    from .loadcases import DESIGN_GUST_MS as _U_DE, MANOEUVRE_LIMIT_N as _NLIM
     fm = failure_modes.motor_out_analysis(dv, inp, res)
 
     # 6-DOF dynamic modes (needs AVL) — optional
@@ -58,7 +63,7 @@ def build_substantiation(dv, inp, res) -> dict:
         ("Structure (ultimate)", "MS >= 0", f"worst MS {lc['worst_margin_of_safety']:+.2f}", "beam + 1-D FEM", lc["all_pass"]),
         ("Divergence", f"V > {ae['V_required_ms']:.0f} m/s", f"{ae['divergence']['V_divergence_ms']:.0f} m/s", "closed-form torsion", ae["divergence_ok"]),
         ("Flutter", f"V > {ae['V_required_ms']:.0f} m/s", f"{ae['flutter']['V_flutter_ms']:.0f} m/s", "typical-section p-method", ae["flutter_ok"]),
-        ("Gust load", "n <= 3.5 g @ 9 m/s", f"{gs['pratt_n']:.1f} g (max gust {gs['max_survivable_gust_ms']:.0f} m/s)", "Pratt + 1-cosine", gs["pratt_n"] <= 3.5),
+        ("Gust load", f"n <= {_NLIM:.1f} g @ {_U_DE:.0f} m/s", f"{gs['pratt_n']:.1f} g (max gust {gs['max_survivable_gust_ms']:.0f} m/s)", "Pratt + 1-cosine", gs["pratt_n"] <= _NLIM),
         ("Single-motor-out", "survivable", f"hover margin {fm['hover_motor_out_margin']:.2f}, OEI cruise {fm['oei_cruise_margin']:.0f}x", "N-1 thrust + recovery", fm["single_motor_survivable"]),
     ]
     if modes.get("available"):

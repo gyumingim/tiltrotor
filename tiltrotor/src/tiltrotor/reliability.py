@@ -85,7 +85,7 @@ BETA_CLAMP = 8.0
 _P_EPS = float(norm.cdf(-BETA_CLAMP))     # P floor/ceiling matching the beta clamp
 
 # Design values the constraints are checked against (mirror optimize.py gates).
-_DESIGN_GUST_MS = 9.0                     # design discrete gust (gust.pratt_gust_load default)
+from .loadcases import DESIGN_GUST_MS as _DESIGN_GUST_MS   # the ONE design gust
 
 
 @dataclass
@@ -220,10 +220,24 @@ def _constraint_margins(dv: DesignVars, inp: DesignInputs, res) -> dict:
     }
 
 
-# Human-readable limit-state definitions (documented in the return dict).
-_G_DEFS = {
-    "structural_sf": "g = safety_factor(worst of 3.5g maneuver & gust) - 1.6",
-    "gust_load": "g = max_survivable_gust / 9.0 m/s - 1  (gust load factor <= 3.5g limit)",
+def _g_defs() -> dict:
+    """Human-readable limit-state definitions (documented in the return dict).
+
+    A FUNCTION, not a module-level dict, because the first two definitions quote the
+    manoeuvre limit, the design gust and the safety-factor floor -- and those are read
+    at call time everywhere else in this repo (`loadcases.MANOEUVRE_LIMIT_N`,
+    `loadcases.DESIGN_GUST_MS`, `optimize.MIN_SAFETY_FACTOR`). They used to be spelled
+    out here as the literals "3.5g", "9.0 m/s" and "1.6", so a reliability report run
+    at a different manoeuvre limit described the constraint it was NOT evaluating.
+    Building them at call time keeps the description and the arithmetic on one source.
+    """
+    from .loadcases import DESIGN_GUST_MS, MANOEUVRE_LIMIT_N
+    from .optimize import MIN_SAFETY_FACTOR
+    return {
+    "structural_sf": (f"g = safety_factor(worst of {MANOEUVRE_LIMIT_N:.1f}g maneuver & "
+                      f"gust) - {MIN_SAFETY_FACTOR:.1f}"),
+    "gust_load": (f"g = max_survivable_gust / {DESIGN_GUST_MS:.0f} m/s - 1  "
+                  f"(gust load factor <= {MANOEUVRE_LIMIT_N:.1f}g limit)"),
     "flutter": "g = flutter_margin - 1,  flutter_margin = V_flutter / (1.15 * V_dive) "
                "-- on the SOLID-wing modal model; the realistic thin-walled shell wing "
                "flutters about 45% lower (measured 130 -> 71 m/s, margin 4.0 -> 2.2x, "
@@ -238,7 +252,7 @@ _G_DEFS = {
                             "(3-D RANS: this wing separates above CL ~ 0.8)",
     "mtow_ceiling": "g = mtow_limit_kg / MTOW - 1  (regulatory: Korean class-3 <= 7 kg; "
                     "+inf when no limit is set)",
-}
+    }
 
 # WHAT KIND OF LIMIT IS IT? Not every constraint here means the same thing, and a
 # reliability number that averages them as if they did is misleading.
@@ -313,7 +327,8 @@ def reliability_analysis(dv: DesignVars, inp: DesignInputs, n: int = 512,
                "bounds": [[u[1], u[2]] for u in UNCERTAIN]}
     X = latin.sample(problem, n, seed=seed)     # exactly n rows (unlike the Sobol sampler)
 
-    cons = list(_G_DEFS.keys())
+    _gdefs = _g_defs()
+    cons = list(_gdefs.keys())
     # g[name] holds one margin per sample (NaN for an infeasible/failed sample).
     g = {c: np.full(len(X), np.nan) for c in cons}
     n_infeasible = 0
@@ -344,7 +359,7 @@ def reliability_analysis(dv: DesignVars, inp: DesignInputs, n: int = 512,
         P = n_pass / N if N else 0.0
         beta, is_bound = _beta_from_P(P)
         constraints[c] = ConstraintReliability(
-            name=c, g_definition=_G_DEFS[c], kind=_G_KIND.get(c, "physical"),
+            name=c, g_definition=_gdefs[c], kind=_G_KIND.get(c, "physical"),
             P=P, beta=beta, beta_is_bound=is_bound,
             mean_g=float(finite.mean()) if finite.size else float("nan"),
             std_g=float(finite.std()) if finite.size else float("nan"),
