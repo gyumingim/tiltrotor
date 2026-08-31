@@ -12,7 +12,8 @@ Runs the optimizer and writes every deliverable to ./outputs/ :
   substantiation.pdf    requirements-compliance + margins + verification-status (V&V)
 
 Usage:  python generate.py [fast|normal|thorough] [front2] [tandem] [robust]
-                          [span=<m>] [sigma=<blade solidity>]
+                          [span=<m>] [sigma=<blade solidity>] [payload=<kg>]
+                          [shear=<motor shear stress Pa>] [tip=<tip speed m/s>]
         default: fast.  pins the span (this project fixes it at 2.0 m);
         MTOW is held under DesignInputs.mtow_limit_kg (7 kg, Korean class-3).
 """
@@ -75,6 +76,21 @@ TANDEM = "tandem" in _ARGS
 # `sigma=0.12` overrides blade solidity. The default 0.10 is dominated -- more blade area
 # means later hover stall, which is 100% of what limits reliability, and it costs grams.
 SIGMA = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("sigma=")), None)
+# `payload=1.4` overrides the mission payload. THE CURRENT SPECIFICATION IS 1.4 kg
+# (user decision 2026-08-31): unlimited -- steady-state-safe -- hover through a 35 C
+# summer, with no hardware cooling, was chosen over the last 600 g of payload. At
+# 2.0 kg no design in the box can hover indefinitely (best is 35 C over the motor
+# limit; the whole legal set sits within 8% of burnout). The config default still
+# says 2.0 because ~450 test fixtures pin to it; until that re-baseline happens,
+# pass payload=1.4 (and shear=8000) to generate THE aircraft this project now means.
+PAYLOAD = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("payload=")), None)
+# `shear=8000` overrides motor electromagnetic shear stress [Pa]. Lower = bigger,
+# cooler, more efficient motor. ~8 kPa is what makes hover thermally unlimited at the
+# 1.4 kg payload. (This input silently did nothing before 2026-08-31 -- the prop cache
+# key omitted it -- so any older sweep of it is meaningless.)
+SHEAR = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("shear=")), None)
+# `tip=110.9` overrides hover blade tip speed [m/s] (the third rotor lever).
+TIP = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("tip=")), None)
 OUT = Path(__file__).resolve().parent / "outputs"
 OUT.mkdir(exist_ok=True)
 DATE = datetime.date.today().isoformat()
@@ -89,10 +105,20 @@ def main():
         kw["n_wings"] = 2
     if SIGMA is not None:
         kw["rotor_solidity"] = SIGMA
+    if SHEAR is not None:
+        kw["motor_shear_stress_Pa"] = SHEAR
+    if TIP is not None:
+        kw["rotor_tip_speed_ms"] = TIP
     inp = DesignInputs(**kw)
+    if PAYLOAD is not None:
+        from dataclasses import replace as _rep
+        inp = _rep(inp, mission=_rep(inp.mission, payload_kg=PAYLOAD))
     print(f"[1/6] optimizing ({BUDGET}{', robust' if ROBUST else ''}"
           f"{', TANDEM' if TANDEM else ''}"
           f"{f', sigma {SIGMA:.3f}' if SIGMA else ''}"
+          f"{f', payload {PAYLOAD:.2f}kg' if PAYLOAD else ''}"
+          f"{f', shear {SHEAR:.0f}Pa' if SHEAR else ''}"
+          f"{f', tip {TIP:.1f}m/s' if TIP else ''}"
           f"{f', span pinned {SPAN_M:.2f}m' if SPAN_M else ''}"
           f"{f', MTOW <= {inp.mtow_limit_kg}kg' if inp.mtow_limit_kg else ''}) ...",
           flush=True)
