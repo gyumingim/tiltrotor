@@ -122,6 +122,24 @@ def test_whirl_flutter_is_not_charged_against_the_config_that_removed_it():
             "airframe; the whirl guard is not applied")
 
 
+
+def test_the_param_file_is_a_pure_quadplane():
+    """Q_TILT_ENABLE,1 on a no-tilt airframe tells the autopilot to drive a servo
+    that does not exist -- exactly what the LC param file emitted on 2026-09-01
+    until the generated file itself was read. FRONT2 must keep its tilt group."""
+    from tiltrotor.ardupilot import build_param_file
+    inp = _inp()
+    res = mission.evaluate(DV, inp)
+    assert res.feasible, res.reason
+    txt = build_param_file(DV, inp, res)
+    assert "Q_ENABLE,1" in txt
+    assert "Q_TILT_ENABLE" not in txt, "a pure QuadPlane emitted tilt-servo params"
+    assert "park" in txt.lower(), "the parking requirement note fell out of the file"
+    f2 = build_param_file(DV, dataclasses.replace(inp, tilt=TiltConfig.FRONT2),
+                          mission.evaluate(DV, dataclasses.replace(inp, tilt=TiltConfig.FRONT2)))
+    assert "Q_TILT_ENABLE,1" in f2, "FRONT2 lost its tilt group"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

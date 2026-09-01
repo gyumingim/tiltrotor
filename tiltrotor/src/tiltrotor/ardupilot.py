@@ -44,16 +44,24 @@ def build_param_file(dv: DesignVars, inp: DesignInputs, res) -> str:
 
     lines = [
         "# ArduPlane QuadPlane/tiltrotor STARTER params (tune in flight!)",
-        f"# Generated for a {inp.n_rotors}-rotor {inp.tilt.value} tiltrotor,"
+        f"# Generated for a {inp.n_rotors}-rotor {inp.tilt.value} "
+        f"{'QuadPlane (lift+cruise)' if n_tilt == 0 else 'tiltrotor'},"
         f" MTOW {res.mtow_kg:.1f} kg, cruise {m.cruise_speed_ms:.0f} m/s",
         "Q_ENABLE,1",
         f"Q_FRAME_CLASS,{_FRAME_CLASS.get(inp.n_rotors, 1)}",
         "Q_FRAME_TYPE,1",
-        "Q_TILT_ENABLE,1",
-        "Q_TILT_TYPE,0",                     # 0 = continuous tilt servos
-        f"Q_TILT_MOTOR_MASK,{(1 << n_tilt) - 1}",  # front tilting motors; match to wiring!
-        "Q_TILT_RATE_UP,40",
-        "Q_TILT_RATE_DN,30",
+        # The tilt group exists only when something tilts. LIFT_CRUISE is a PURE
+        # QuadPlane -- Q_TILT_ENABLE,1 on a no-tilt airframe (what this emitted until
+        # 2026-09-01) tells the autopilot to drive a servo that does not exist.
+        *(["Q_TILT_ENABLE,1",
+           "Q_TILT_TYPE,0",                  # 0 = continuous tilt servos
+           f"Q_TILT_MOTOR_MASK,{(1 << n_tilt) - 1}",  # front tilting motors; match wiring!
+           "Q_TILT_RATE_UP,40",
+           "Q_TILT_RATE_DN,30"]
+          if n_tilt > 0 else
+          ["# no Q_TILT_*: lift rotors are fixed; cruise thrust is the nose motor",
+           "# REQUIRED: ESC parks the lift props blade-along-stream (2-blade);",
+           "#   unparked is measured ~7.7x the stopped-prop drag"]),
         f"ARSPD_FBW_MIN,{max(1.2 * v_stall, 8):.0f}",
         f"ARSPD_FBW_MAX,{1.35 * m.cruise_speed_ms:.0f}",
         f"TRIM_ARSPD_CM,{m.cruise_speed_ms * 100:.0f}",
