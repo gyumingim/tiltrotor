@@ -304,13 +304,22 @@ def robust_shortfall(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     # there on why the computed value is not used). A report that names a shortfall the
     # optimiser is not charging, or misses one it is, is the reported-vs-enforced split
     # this function exists to prevent.
-    wff = whirl_flutter_flap(dv, inp, res)
-    m_flap = wff["margin_vs_required"]
-    m_rigid = wff["rigid_baseline"]["margin_vs_required"]
-    if math.isfinite(m_rigid) and m_rigid < WHIRL_MARGIN_TARGET:
-        out["whirl_rigid_margin"] = WHIRL_MARGIN_TARGET - m_rigid
-    if math.isfinite(m_flap) and m_flap < FLAP_WHIRL_MARGIN_TARGET:
-        out["whirl_flap_margin"] = FLAP_WHIRL_MARGIN_TARGET - m_flap
+    # LIFT_CRUISE: whirl flutter is a TILTROTOR failure mode -- a proprotor spinning
+    # in axial flow on a flexible wing-tip pylon at cruise speed (Reed/Houbolt). This
+    # configuration has no such thing: the four lift rotors are STOPPED and parked
+    # blade-along-stream in cruise, and the nose prop sits on the fuselage nose,
+    # far stiffer than the boom pylons the model describes. Charging the tiltrotor's
+    # binding constraint against the aircraft that removed the mechanism would erase
+    # the configuration's actual advantage.
+    from .config import TiltConfig as _TC
+    if inp.tilt != _TC.LIFT_CRUISE:
+        wff = whirl_flutter_flap(dv, inp, res)
+        m_flap = wff["margin_vs_required"]
+        m_rigid = wff["rigid_baseline"]["margin_vs_required"]
+        if math.isfinite(m_rigid) and m_rigid < WHIRL_MARGIN_TARGET:
+            out["whirl_rigid_margin"] = WHIRL_MARGIN_TARGET - m_rigid
+        if math.isfinite(m_flap) and m_flap < FLAP_WHIRL_MARGIN_TARGET:
+            out["whirl_flap_margin"] = FLAP_WHIRL_MARGIN_TARGET - m_flap
 
     from .prop_forward import fixed_pitch_fallback
     fb = fixed_pitch_fallback(dv, inp, res)
@@ -391,13 +400,22 @@ def _robust_penalty(dv: DesignVars, inp: DesignInputs, res: Result, gust: dict) 
     # have. Whirl flutter is destructive and the hub type is a BUILD decision nobody has
     # recorded, so the constraint stays on the conservative (assumed, gimballed) ratio
     # until that decision is made. See the user-decision list in STATUS.md.
-    wff = whirl_flutter_flap(dv, inp, res)
-    m_flap = wff["margin_vs_required"]
-    m_rigid = wff["rigid_baseline"]["margin_vs_required"]
-    if math.isfinite(m_rigid) and m_rigid < WHIRL_MARGIN_TARGET:
-        pen += WHIRL_PENALTY_WEIGHT * (WHIRL_MARGIN_TARGET - m_rigid)
-    if math.isfinite(m_flap) and m_flap < FLAP_WHIRL_MARGIN_TARGET:
-        pen += FLAP_WHIRL_PENALTY_WEIGHT * (FLAP_WHIRL_MARGIN_TARGET - m_flap)
+    # LIFT_CRUISE: whirl flutter is a TILTROTOR failure mode -- a proprotor spinning
+    # in axial flow on a flexible wing-tip pylon at cruise speed (Reed/Houbolt). This
+    # configuration has no such thing: the four lift rotors are STOPPED and parked
+    # blade-along-stream in cruise, and the nose prop sits on the fuselage nose,
+    # far stiffer than the boom pylons the model describes. Charging the tiltrotor's
+    # binding constraint against the aircraft that removed the mechanism would erase
+    # the configuration's actual advantage.
+    from .config import TiltConfig as _TC
+    if inp.tilt != _TC.LIFT_CRUISE:
+        wff = whirl_flutter_flap(dv, inp, res)
+        m_flap = wff["margin_vs_required"]
+        m_rigid = wff["rigid_baseline"]["margin_vs_required"]
+        if math.isfinite(m_rigid) and m_rigid < WHIRL_MARGIN_TARGET:
+            pen += WHIRL_PENALTY_WEIGHT * (WHIRL_MARGIN_TARGET - m_rigid)
+        if math.isfinite(m_flap) and m_flap < FLAP_WHIRL_MARGIN_TARGET:
+            pen += FLAP_WHIRL_PENALTY_WEIGHT * (FLAP_WHIRL_MARGIN_TARGET - m_flap)
     return pen
 
 

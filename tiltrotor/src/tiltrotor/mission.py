@@ -52,6 +52,8 @@ class Result:
 def _n_stopped_rotors(inp: DesignInputs) -> int:
     if inp.tilt == TiltConfig.ALL4:
         return 0
+    if inp.tilt == TiltConfig.LIFT_CRUISE:
+        return inp.n_rotors            # every lift rotor stops; the nose prop cruises
     # FRONT2: the two front rotors tilt, the rest stop in cruise.
     return max(0, inp.n_rotors - 2)
 
@@ -136,7 +138,8 @@ def _cruise_extra_CDA(dv: DesignVars, inp: DesignInputs) -> float:
     # stopped-rotor drag from blade-area theory: CDA = Cd * solidity * disk area
     n_stopped = _n_stopped_rotors(inp)
     disk = math.pi * dv.rotor_radius_m ** 2
-    stopped = n_stopped * STOPPED_BLADE_CD * inp.rotor_solidity * disk
+    _cd_stop = getattr(inp, "stopped_blade_cd", None) or STOPPED_BLADE_CD
+    stopped = n_stopped * _cd_stop * inp.rotor_solidity * disk
     return (_fuselage_form_drag_CDA(inp) + stopped + _slung_payload_CDA(inp)
             + _component_CDA(dv, inp))
 
@@ -219,7 +222,15 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
            round(getattr(inp, "motor_shear_stress_Pa",
                          _motor_defaults.DEFAULT_SHEAR_STRESS_PA), 1),
            round(getattr(inp, "motor_aspect_ratio",
-                         _motor_defaults.DEFAULT_STATOR_ASPECT_RATIO), 4))
+                         _motor_defaults.DEFAULT_STATOR_ASPECT_RATIO), 4),
+           # the LIFT_CRUISE branch returns a different animal (dedicated cruise
+           # prop + its motor) from the same inputs, so the configuration is part
+           # of the key -- the cache-key lesson of 2026-08-31 applied on arrival
+           inp.tilt.value,
+           round(float(getattr(inp, "cruise_prop_eta", 0.62)), 4),
+           round(float(getattr(inp, "cruise_prop_radius_m", 0.127)), 4),
+           round(float(getattr(inp, "cruise_prop_advance_ratio", 0.65)), 4),
+           round(float(getattr(inp, "stopped_blade_cd", None) or -1.0), 4))
     hit = _PROP_CACHE.get(key)
     if hit is not None:
         return hit
@@ -292,6 +303,56 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
             info["thrust_plateau_flatness"] = sat["plateau_flatness"]
         except Exception:
             info["hover_thrust_margin"] = None
+
+        if inp.tilt == TiltConfig.LIFT_CRUISE:
+            # LIFT+CRUISE: the lift blade never cruises, so everything above (hover
+            # pitch solve, lift-motor sizing at hover torque, hover-stall ceiling)
+            # stands and everything below (cruise rpm schedule, windmill check,
+            # fixed-pitch overspeed burst) does NOT apply to it -- the lift rotors
+            # are parked blade-along-stream in cruise (see TiltConfig.LIFT_CRUISE).
+            #
+            # Cruise thrust comes from ONE dedicated nose propeller, modelled at the
+            # matched-prop efficiency `inp.cruise_prop_eta` (UIUC-measured band; see
+            # config) with its rotation speed set by the matched advance ratio:
+            # J = V/(nD)  =>  omega = 2*pi*n = pi*V/(J*R_cp). Its motor is sized by
+            # the same Aerospace-2024 regressions as the lift motors, at the CRUISE
+            # torque and at the DEFAULT 15 kPa shear stress -- a ~200 W continuous
+            # motor in a 20 m/s freestream is nowhere near the hover thermal wall
+            # that pushes the lift motors soft, and 15 kPa is the net-mass optimum.
+            V_c = inp.mission.cruise_speed_ms
+            eta_cp = float(getattr(inp, "cruise_prop_eta", 0.62))
+            R_cp = float(getattr(inp, "cruise_prop_radius_m", 0.127))
+            J_cp = float(getattr(inp, "cruise_prop_advance_ratio", 0.65))
+            omega_cp = math.pi * V_c / (J_cp * R_cp)
+            p_shaft_cp = drag_N * V_c / eta_cp        # one prop carries ALL cruise drag
+            tau_cp = p_shaft_cp / omega_cp
+            try:
+                from . import motor as _motor_c
+                mc = _motor_c.size_motor(tau_cp, omega_cp,
+                                         _motor_c.DEFAULT_SHEAR_STRESS_PA,
+                                         getattr(inp, "motor_aspect_ratio",
+                                                 _motor_c.DEFAULT_STATOR_ASPECT_RATIO))
+                if mc.get("ok"):
+                    info["motor_cruise"] = mc
+                    info["cruise_motor_group_kg"] = mc["group_mass_kg"]
+            except Exception:
+                pass
+            info.update({
+                "eta": eta_cp,
+                "architecture": "lift+cruise",
+                "peak_torque_Nm": info.get("hover_torque_Nm"),
+                "cruise_prop": {
+                    "radius_m": R_cp, "advance_ratio": J_cp,
+                    "omega_rad_s": omega_cp, "rpm": omega_cp * 60.0 / (2 * math.pi),
+                    "thrust_N": drag_N, "shaft_power_W": p_shaft_cp,
+                    "torque_Nm": tau_cp,
+                    "eta_source": ("input cruise_prop_eta -- UIUC 79-prop measured "
+                                   "band 0.28-0.65 at Re 50k-100k (Brandt & Selig "
+                                   "AIAA 2011-1255; research-collected, verification "
+                                   "pending)")},
+                "lift_rotor_note": ("lift rotors 2-blade, parked blade-along-stream "
+                                    "in cruise; unparked is measured 7.7x the drag")})
+            return _prop_cache_put(key, eta_cp, info)
 
         if inp.variable_pitch:
             sch = pf.cruise_rpm_schedule(dv, inp, drag_N, inp.mission.cruise_speed_ms,
@@ -743,6 +804,10 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
           _rk_new = propulsion.rotor_mass_kg(
               dv.rotor_radius_m, inp.n_rotors,
               group_mass_kg=_mot["group_mass_kg"])
+          # LIFT_CRUISE: the nose cruise motor+prop group rides in rotor_kg so the
+          # weight closure, the BOM and the CG all see the same aircraft.
+          if info.get("cruise_motor_group_kg"):
+              _rk_new += float(info["cruise_motor_group_kg"])
           # UNDER-RELAX the rotor group. It is the term that moves most between outer
           # passes and the undamped sequence overshoots hard: traced on the AR-9/R-0.18
           # design it went 0.389 -> 0.851 -> 1.757 -> 1.247 -> 1.208 -> 1.215 kg, and the

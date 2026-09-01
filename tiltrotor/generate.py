@@ -11,7 +11,7 @@ Runs the optimizer and writes every deliverable to ./outputs/ :
   analysis_report.pdf   flight-dynamics charts (transition trajectory + gust response)
   substantiation.pdf    requirements-compliance + margins + verification-status (V&V)
 
-Usage:  python generate.py [fast|normal|thorough] [front2] [tandem] [robust]
+Usage:  python generate.py [fast|normal|thorough] [front2] [tandem] [lc] [robust]
                           [span=<m>] [sigma=<blade solidity>] [payload=<kg>]
                           [shear=<motor shear stress Pa>] [tip=<tip speed m/s>]
         default: fast.  pins the span (this project fixes it at 2.0 m);
@@ -73,6 +73,9 @@ SPAN_M = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("span=")
 # Still true and still worth reading in the dossier: the even lift-split assumption, and
 # that the tandem's fin, boom and control surfaces are newer than the rest of the model.
 TANDEM = "tandem" in _ARGS
+# `lc` selects LIFT_CRUISE -- THE CURRENT CONFIGURATION (user decision 2026-08-31):
+# four fixed lift rotors that stop and park in cruise + one nose tractor prop.
+LIFT_CRUISE = "lc" in _ARGS or "lift_cruise" in _ARGS
 # `sigma=0.12` overrides blade solidity. The default 0.10 is dominated -- more blade area
 # means later hover stall, which is 100% of what limits reliability, and it costs grams.
 SIGMA = next((float(a.split("=", 1)[1]) for a in _ARGS if a.startswith("sigma=")), None)
@@ -98,7 +101,8 @@ DATE = datetime.date.today().isoformat()
 
 def main():
     from tiltrotor.config import Bounds, TiltConfig
-    kw = {"tilt": TiltConfig.FRONT2} if FRONT2 else {}
+    kw = ({"tilt": TiltConfig.LIFT_CRUISE} if LIFT_CRUISE
+          else {"tilt": TiltConfig.FRONT2} if FRONT2 else {})
     if SPAN_M is not None:
         kw["bounds"] = Bounds(span_m=(SPAN_M, SPAN_M))
     if TANDEM:

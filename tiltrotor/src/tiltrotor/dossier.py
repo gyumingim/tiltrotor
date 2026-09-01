@@ -452,6 +452,15 @@ def _recommendations(D: dict, dv=None, inp=None, res=None) -> list[str]:
                 "streamwise: a fixed-pitch prop cannot feather, and the architecture's "
                 "advantage over ALL4 reverses once the stopped-blade drag coefficient "
                 "passes ~0.4-0.8 (blades halted at an arbitrary azimuth).")
+        if getattr(inp, "tilt", None) == TiltConfig.LIFT_CRUISE:
+            recs.append(
+                "LIFT_CRUISE requires the four lift props to be TWO-BLADED and the "
+                "ESCs to PARK them blade-along-stream in cruise: measured on a "
+                "QuadPlane, four props parked parallel add f=2.9e-3 m^2 of drag area "
+                "against 22.3e-3 m^2 perpendicular (7.7x, comparable to the whole "
+                "airframe). GL-10 flight experience: brake power had to be raised "
+                "before props would even fold/park. This is a firmware requirement, "
+                "not a default.")
         if getattr(inp, "hub_faired", True) is False:
             recs.append(
                 "Fit printed spinners over the four rotor hubs: bare hubs cost about "

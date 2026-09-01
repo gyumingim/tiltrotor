@@ -39,7 +39,8 @@ def build_param_file(dv: DesignVars, inp: DesignInputs, res) -> str:
                 batt_mah = int(r.spec.split("~")[1].split("mAh")[0])
             except (IndexError, ValueError):
                 pass
-    n_tilt = inp.n_rotors if inp.tilt == TiltConfig.ALL4 else 2
+    n_tilt = (0 if inp.tilt == TiltConfig.LIFT_CRUISE
+              else inp.n_rotors if inp.tilt == TiltConfig.ALL4 else 2)
 
     lines = [
         "# ArduPlane QuadPlane/tiltrotor STARTER params (tune in flight!)",

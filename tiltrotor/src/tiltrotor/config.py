@@ -61,13 +61,24 @@ CARBON_SPAR_DIAMETER_MM = 8.0     # spanwise carbon spar rod (geometry AND struc
 class TiltConfig(str, Enum):
     """Which rotors tilt from hover (vertical) to cruise (horizontal).
 
-    ALL4      : all 4 rotors tilt forward and provide cruise thrust.
-    FRONT2    : only the 2 front rotors tilt for cruise thrust; the rear 2
-                stop in cruise. Stopped rotors are still carried as mass and
-                add a small parasite drag (see mission.py).
+    ALL4        : all 4 rotors tilt forward and provide cruise thrust.
+    FRONT2      : only the 2 front rotors tilt for cruise thrust; the rear 2
+                  stop in cruise. Stopped rotors are still carried as mass and
+                  add a small parasite drag (see mission.py).
+    LIFT_CRUISE : NO rotor tilts. All 4 lift rotors are fixed vertical and stop
+                  in cruise; a separate nose-mounted tractor propeller provides
+                  cruise thrust (user decision 2026-08-31 -- the QuadPlane
+                  arrangement). The lift rotors must be TWO-BLADED and parked
+                  with the blade axis along the free stream: measured on a
+                  QuadPlane, four props parked parallel add f = 2.9e-3 m^2 of
+                  drag area against 22.3e-3 m^2 parked perpendicular -- 7.7x,
+                  comparable to the entire rest of the airframe (Estimation of
+                  Drag for a QuadPlane Hybrid, and the NASA lift+cruise
+                  reference concepts park exactly this way).
     """
     ALL4 = "all4"       # 4개 전부 틸트
     FRONT2 = "front2"   # 앞 2개만 틸트, 뒤 2개는 순항 시 정지
+    LIFT_CRUISE = "lift_cruise"   # 틸트 없음: 리프트 4 고정 + 기수 순항 프롭
 
 
 @dataclass
@@ -207,6 +218,38 @@ class DesignInputs:
     # rotors are sized by HOVER and need only ~7% of hover thrust in cruise, so they
     # run at a fifth of the thrust coefficient of a well-matched propeller and their
     # real efficiency is far lower. These inputs make that blade explicit.
+    # --- LIFT_CRUISE nose propeller (only read when tilt == LIFT_CRUISE) ---------
+    # Propulsive efficiency of the DEDICATED cruise propeller. 0.62, not the 0.70
+    # ETA_PROP_CRUISE legacy constant and not the ~0.75 a full-scale prop reaches:
+    # UIUC wind-tunnel measurements of 79 small commercial propellers (mostly 9-11 in)
+    # at blade-chord Re 50k-100k -- exactly this aircraft's class at 20 m/s -- span
+    # peak efficiencies from ~0.28 to ~0.65 (Brandt & Selig, AIAA 2011-1255). A
+    # well-chosen matched prop sits near the top of that band; 0.62 leaves a little
+    # under the measured ceiling. NOTE the source claims are research-collected and
+    # not yet independently verified (verification pass pending); the value is an
+    # INPUT so a bench-measured eta can replace it without touching code.
+    # For comparison the hover-sized proprotor reused in cruise measured 0.59 here --
+    # the dedicated prop buys ~3-6 points of eta, NOT the 16 a naive full-scale
+    # assumption suggests. The configuration's real wins are mechanical.
+    cruise_prop_eta: float = 0.62
+    cruise_prop_radius_m: float = 0.127   # 10 in class; sets omega via the advance ratio
+    # Advance ratio J = V/(nD) at which the cruise prop is matched. Small-prop peak
+    # efficiency sits near J ~ 0.5-0.7 in the UIUC data; 0.65 with the radius above
+    # puts the cruise prop near 7,300 rpm at 20 m/s (tip speed ~97 m/s), keeping the
+    # blade-section Re up -- the UIUC volume-2 finding is that efficiency at this
+    # scale IMPROVES with rpm because section Re rises.
+    cruise_prop_advance_ratio: float = 0.65
+    # Stopped-blade drag coefficient override (None = mission.STOPPED_BLADE_CD, 0.15,
+    # calibrated against a QuadPlane's four props PARKED blade-along-stream:
+    # f = 2.9e-3 m^2 measured vs 4.3e-3 modelled at our blade area -- conservative by
+    # ~1.5x, the right side to err on given GL-10's conceptual tools overpredicted
+    # L/D by 2x on unmodelled nacelle interference). Set ~0.05 to represent FOLDING
+    # lift props laid along the booms -- measured on this box it buys back ~1.6 of
+    # L/D and ~360 g of MTOW -- but know what is NOT in that number: the folding
+    # hinge hardware (+10-20 g x4, uncharged) and the GL-10 flight finding that props
+    # would not even fold until ESC brake power was raised. Unvalidated at our scale;
+    # a wind-tunnel or glide test is what would move it from an option to a design.
+    stopped_blade_cd: float | None = None
     variable_pitch: bool = False          # False = fixed-pitch blade, rpm is the only
     #                                       control (what a printed multirotor has);
     #                                       True = collective pitch (4 pitch mechanisms)

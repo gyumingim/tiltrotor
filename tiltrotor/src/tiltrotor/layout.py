@@ -638,6 +638,13 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     # centre of gravity and can call an unbalanceable aircraft balanced.
     m_rotor = (propulsion.rotor_group_mass_per_rotor(inp, res, dv.rotor_radius_m)
                * inp.n_rotors)
+    # LIFT_CRUISE: the nose cruise motor+prop group is REAL MASS AT THE NOSE. Leaving
+    # it out of this solve (or letting it ride at the lift-rotor centroid, where
+    # mission's rotor_kg bookkeeping happens to carry it) puts ~185 g a third of a
+    # metre from where it actually bolts on -- enough to move the CG several percent
+    # of MAC on an aircraft balanced to a 15% static margin.
+    m_cruise = float((getattr(res, "prop_info", None) or {})
+                     .get("cruise_motor_group_kg") or 0.0)
     m_fus = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * cal
     m_av = weights.AVIONICS_MASS_KG
     m_batt = max(res.battery_kg, 1e-3)
@@ -654,10 +661,12 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     # then trims only the small residual imbalance.
     x_pay = x_target
     x_tail = tail_x_ac if tail else (x_fin if x_fin is not None else x_target)
+    x_cruise = x_fus - fus_len / 2.0      # the front face of the pod: the nose
 
-    fixed_m = m_wing + m_tail + m_rotor + m_fus + m_av + m_pay
+    fixed_m = m_wing + m_tail + m_rotor + m_fus + m_av + m_pay + m_cruise
     fixed_mx = (m_wing * x_wing + m_tail * x_tail + m_rotor * x_rotor
-                + m_fus * x_fus + m_av * x_av + m_pay * x_pay)
+                + m_fus * x_fus + m_av * x_av + m_pay * x_pay
+                + m_cruise * x_cruise)
     M = fixed_m + m_batt
     x_batt = (M * x_target - fixed_mx) / m_batt         # battery x for CG=target
 
@@ -677,6 +686,7 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
             # loading states (payload on/off, position tolerances) with the battery FROZEN
             # at its as-built position. Single source: same masses/arms as the trim solve.
             "components": {
+                "cruise_motor": (m_cruise, x_cruise),
                 "wing": (m_wing, x_wing), "tail": (m_tail, x_tail),
                 "rotor_group": (m_rotor, x_rotor), "fuselage": (m_fus, x_fus),
                 "avionics": (m_av, x_av), "payload": (m_pay, x_pay),

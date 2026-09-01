@@ -76,9 +76,23 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
     rows.append(BomRow("Propulsion", "Motor+prop assy", n, motor_group_g,
                        f"~{kv:.0f}KV, prop {prop_dia_in:.0f}x{prop_pitch_in:.0f}in @ {cells}S"))
     rows.append(BomRow("Propulsion", "ESC", n, ESC_MASS_G, ""))
-    n_tilt = n if inp.tilt == TiltConfig.ALL4 else 2
-    rows.append(BomRow("Propulsion", "Tilt servo", n_tilt, TILT_SERVO_MASS_G,
-                       inp.tilt.value))
+    n_tilt = (0 if inp.tilt == TiltConfig.LIFT_CRUISE
+              else n if inp.tilt == TiltConfig.ALL4 else 2)
+    if n_tilt:
+        rows.append(BomRow("Propulsion", "Tilt servo", n_tilt, TILT_SERVO_MASS_G,
+                           inp.tilt.value))
+    # LIFT_CRUISE: the nose tractor group is a real part with a sized mass. It is
+    # charged in mission's rotor_kg (see the outer loop), so it must appear here or
+    # the BOM-vs-MTOW closure -- the check that caught 350 g of missing aircraft on
+    # 2026-08-29 -- would flag exactly this much daylight.
+    if inp.tilt == TiltConfig.LIFT_CRUISE:
+        _mc = (res.prop_info or {}).get("motor_cruise") or {}
+        if _mc.get("group_mass_kg"):
+            _d_in = 2.0 * getattr(inp, "cruise_prop_radius_m", 0.127) / 0.0254
+            rows.append(BomRow("Propulsion", "Cruise motor+prop assy", 1,
+                               _mc["group_mass_kg"] * 1000,
+                               f"nose tractor, prop ~{_d_in:.0f}in; lift props "
+                               f"2-blade, PARK parallel to stream (7.7x drag if not)"))
 
     # (control) servos sized by hinge-moment formula (torque spec, not a guess).
     from .flight import control_surfaces
