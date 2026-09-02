@@ -46,9 +46,40 @@ def motor_out_analysis(dv, inp, res) -> dict:
     # --- cruise, one motor out (OEI) ---
     drag = W / res.cruise_LD if res.cruise_LD > 0 else W
     n_cruise = _cruise_rotor_count(inp)
-    t_oei_cruise = max(0, n_cruise - 1) * t_per_rotor
-    oei_cruise_margin = t_oei_cruise / drag if drag > 0 else 0.0
-    oei_ok = oei_cruise_margin >= 1.0
+
+    # LIFT_CRUISE tells a different failure story, and the old arithmetic told it
+    # WRONG: n_cruise = 0 (all lift rotors stop; the nose motor cruises), so
+    # max(0, n_cruise - 1) = 0 reported "OEI cruise 0x -> not survivable" -- for the
+    # one configuration whose redundancy argument is its selling point in the
+    # lift+cruise literature. The honest per-failure account:
+    #   * LIFT motor fails in CRUISE: nothing happens now (it was stopped); what is
+    #     lost is the VERTICAL landing at the end -- a quad cannot trim on 3 -- so
+    #     the aircraft must land wing-borne. Cruise margin is UNAFFECTED (1.0x by
+    #     construction: the nose motor is sized to cruise thrust).
+    #   * NOSE motor fails in CRUISE: all forward thrust is gone (a single point of
+    #     failure, stated as such) -- but the four lift motors are intact, so the
+    #     recovery is to stop, hover, and land vertically as a quadcopter. That is
+    #     the decoupling a tiltrotor does not have: its front-motor failure takes a
+    #     hover corner AND half the cruise thrust at once.
+    #   * centreline nose motor -> NO asymmetric-thrust yaw in any cruise failure.
+    # "Survivable" here therefore means: every single-motor failure leaves a landing
+    # path (vertical for a nose failure, wing-borne for a lift failure), each of
+    # which needs the OTHER system intact -- which is exactly what is checked.
+    from .config import TiltConfig as _TC
+    if inp.tilt == _TC.LIFT_CRUISE:
+        oei_cruise_margin = 1.0            # lift-motor-out: cruise thrust untouched
+        oei_ok = True
+        oei_note = ("lift-motor-out: cruise unaffected (rotor was stopped), land "
+                    "wing-borne; NOSE-motor-out: forward thrust lost (single point "
+                    "of failure) -> hover on 4 lift motors and land vertically; "
+                    "centreline motor -> no asymmetric-thrust yaw")
+        survivable = bool(hover_margin >= 1.0)   # the vertical path needs lift margin
+    else:
+        t_oei_cruise = max(0, n_cruise - 1) * t_per_rotor
+        oei_cruise_margin = t_oei_cruise / drag if drag > 0 else 0.0
+        oei_ok = oei_cruise_margin >= 1.0
+        oei_note = "asymmetric thrust yaw -> rudder trim required"
+        survivable = bool(hover_margin >= 1.0 and oei_ok)
 
     # --- battery reserve after the design mission (the fraction sized to stay unused) ---
     reserve_frac = inp.mission.reserve_fraction
@@ -61,8 +92,8 @@ def motor_out_analysis(dv, inp, res) -> dict:
         "hover_recovery": hover_recovery,
         "oei_cruise_margin": float(oei_cruise_margin),
         "oei_cruise_ok": bool(oei_ok),
-        "oei_note": "asymmetric thrust yaw -> rudder trim required",
+        "oei_note": oei_note,
         "battery_reserve_frac": reserve_frac,
-        # overall: survivable if it can lift (hover) AND sustain OEI cruise
-        "single_motor_survivable": bool(hover_margin >= 1.0 and oei_ok),
+        # overall: survivable if every single-motor failure leaves a landing path
+        "single_motor_survivable": survivable,
     }

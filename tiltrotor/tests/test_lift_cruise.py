@@ -140,6 +140,57 @@ def test_the_param_file_is_a_pure_quadplane():
     assert "Q_TILT_ENABLE,1" in f2, "FRONT2 lost its tilt group"
 
 
+
+def test_the_solid_carries_the_nose_prop_the_numbers_charge():
+    """The analysis charges a nose cruise group (mass, BOM, CG); until 2026-09-01 the
+    STEP drew an aircraft with no way to cruise. Geometry numbers, never pictures:
+    the prop plane must sit at the fuselage nose and reach the input blade radius."""
+    from tiltrotor import solid
+    from tiltrotor.layout import compute_layout
+    inp = _inp()
+    res = mission.evaluate(DV, inp)
+    assert res.feasible, res.reason
+    lay = compute_layout(DV, inp, res)
+    parts = solid.build_parts(DV, inp, res, lay)
+    assert "nose_prop" in parts, "LIFT_CRUISE solid has no nose propeller"
+    bb = parts["nose_prop"].bounding_box()
+    fx0 = lay.x_cg_mm - lay.fus_len_mm / 2.0
+    R_cp = inp.cruise_prop_radius_m * 1000.0
+    assert fx0 - 80 <= bb.min.X and bb.max.X <= fx0 + 20, (
+        f"nose prop x [{bb.min.X:.0f},{bb.max.X:.0f}] is not at the nose ({fx0:.0f})")
+    reach = max(abs(bb.min.Y), abs(bb.max.Y), abs(bb.min.Z), abs(bb.max.Z))
+    assert abs(reach - R_cp) < 15, (
+        f"blade reach {reach:.0f} mm vs cruise_prop_radius {R_cp:.0f} mm -- the drawn "
+        "prop is not the sized prop")
+    p2 = solid.build_parts(DV, dataclasses.replace(inp, tilt=TiltConfig.FRONT2),
+                           mission.evaluate(DV, dataclasses.replace(inp, tilt=TiltConfig.FRONT2)))
+    assert "nose_prop" not in p2, "FRONT2 grew a nose prop"
+
+
+
+def test_a_single_motor_failure_always_leaves_a_landing_path():
+    """The old OEI arithmetic reported LIFT_CRUISE as 'cruise 0x -> not survivable' --
+    for the configuration whose whole redundancy argument is that lift and cruise
+    fail independently. Lift-motor-out leaves cruise untouched (the rotor was
+    stopped); nose-motor-out leaves four intact lift motors to land vertically."""
+    from tiltrotor.failure_modes import motor_out_analysis
+    inp = _inp()
+    res = mission.evaluate(DV, inp)
+    assert res.feasible, res.reason
+    fm = motor_out_analysis(DV, inp, res)
+    assert fm["oei_cruise_ok"], "lift-motor-out must not zero the cruise margin"
+    assert fm["single_motor_survivable"], (
+        "every single-motor failure leaves a landing path in this configuration; "
+        "reporting it unsurvivable is the arithmetic of a different aircraft")
+    assert "NOSE" in fm["oei_note"] or "nose" in fm["oei_note"], (
+        "the single-point-of-failure (nose motor) must be STATED, not hidden by the "
+        "survivable verdict")
+    # FRONT2 keeps the old, harsher accounting
+    inp2 = dataclasses.replace(inp, tilt=TiltConfig.FRONT2)
+    fm2 = motor_out_analysis(DV, inp2, mission.evaluate(DV, inp2))
+    assert "rudder" in fm2["oei_note"], "FRONT2 lost its asymmetric-thrust note"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

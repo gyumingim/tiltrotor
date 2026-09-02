@@ -415,6 +415,34 @@ TAIL_TAPER = 0.6   # stabiliser taper ratio (typical 0.4-0.7: lower root bending
                    # elliptic-ish loading, while staying above tip-stall-prone low taper)
 
 
+def _nose_prop(lay: Layout, inp: DesignInputs):
+    """LIFT_CRUISE nose tractor group: spinner + 2-blade cruise prop on the pod nose.
+
+    The confirmed configuration's cruise thrust comes from here, and until 2026-09-01
+    the solid did not draw it -- the STEP showed an aircraft with no way to cruise.
+    The analysis charges this group (mission `cruise_motor_group_kg`, BOM row, nose CG
+    station in layout), so the geometry has to carry it too or the model is not the
+    aeroplane the numbers describe. Off-the-shelf parts, like the lift motors.
+
+    Built around +z (the same frame `_rotors` uses), then rotated so the axis points
+    forward (-x) and mounted on the nose tip. Blade radius comes straight from
+    `inp.cruise_prop_radius_m` -- the same input the sizing reads.
+    """
+    R = float(getattr(inp, "cruise_prop_radius_m", 0.127)) * 1000.0   # mm
+    x_nose = lay.x_cg_mm - lay.fus_len_mm / 2.0
+    root_w, tip_w, thick = 30.0, 16.0, 6.0     # readable blade planform (display)
+    out = [bd.Pos(0, 0, 4) * bd.Cylinder(radius=13, height=30),      # hub/motor can
+           bd.Pos(0, 0, 25) * bd.Cone(bottom_radius=13, top_radius=2.5, height=22)]
+    for k in range(2):
+        root = _ellipse_face(9.0, root_w / 2, thick / 2, smooth=False)
+        tipf = _ellipse_face(R - 6.0, tip_w / 2, thick / 2, smooth=False)
+        out.append(bd.Pos(0, 0, 14) * bd.Rot(0, 0, k * 180.0) * bd.loft([root, tipf]))
+    grp = bd.Compound(out)
+    # Rot(0,-90,0): +z -> -x, so the spinner points into the flight direction and the
+    # blade pair stands in the y-z prop plane just ahead of the nose.
+    return bd.Pos(x_nose + 2.0, 0, 0) * bd.Rot(0, -90, 0) * grp
+
+
 def _taper_chords(mean_chord: float, taper: float = TAIL_TAPER):
     """Root/tip chords keeping the mean chord (area) fixed, + quarter-chord LE sweep."""
     c_root = 2 * mean_chord / (1 + taper)
@@ -492,6 +520,9 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
     fuselage = _fuselage(lay)
     parts = {"fuselage": fuselage, "booms": _booms(lay),
              "motors": _motor_cans(lay), "rotors": _rotors(lay, inp.rotor_blades)}
+    from .config import TiltConfig as _TC
+    if getattr(inp, "tilt", None) == _TC.LIFT_CRUISE:
+        parts["nose_prop"] = _nose_prop(lay, inp)
     if getattr(inp, "landing_gear", False):
         gm, gl = _landing_gear(lay)
         parts["gear_mount"], parts["gear_leg"] = gm, gl
