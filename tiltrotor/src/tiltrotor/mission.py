@@ -230,7 +230,8 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
            round(float(getattr(inp, "cruise_prop_eta", 0.62)), 4),
            round(float(getattr(inp, "cruise_prop_radius_m", 0.127)), 4),
            round(float(getattr(inp, "cruise_prop_advance_ratio", 0.65)), 4),
-           round(float(getattr(inp, "stopped_blade_cd", None) or -1.0), 4))
+           round(float(getattr(inp, "stopped_blade_cd", None) or -1.0), 4),
+           str(getattr(inp, "cruise_prop_position", "nose")))
     hit = _PROP_CACHE.get(key)
     if hit is not None:
         return hit

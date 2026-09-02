@@ -239,6 +239,20 @@ class DesignInputs:
     # blade-section Re up -- the UIUC volume-2 finding is that efficiency at this
     # scale IMPROVES with rpm because section Re rises.
     cruise_prop_advance_ratio: float = 0.65
+    # WHERE the cruise propeller goes: "nose" (tractor) or "tail" (pusher).
+    #
+    # Both commercial lift+cruise aircraft this project was benchmarked against use a
+    # PUSHER -- Vertical Technologies' DeltaQuad and Foxtech's Great Shark 330 (the
+    # latter published as four 22-inch lift props plus one 19-inch tail pusher, both
+    # verified 3-0 on 2026-09-02). The reason shows up directly in this tool's own
+    # numbers: `slipstream.power_on_stability` measures the disk's normal force at
+    # -4.49% MAC with the prop AHEAD of the CG, and moving it aft flips that sign.
+    #
+    # What a pusher gives up is the propwash over the tail (+4.32% MAC of tail
+    # effectiveness on the tractor) and prop efficiency, because a tail prop eats the
+    # wake of the whole airframe ahead of it. `cruise_prop_eta` is the input that
+    # carries that: set it lower for a pusher than for a clean tractor.
+    cruise_prop_position: str = "nose"      # "nose" (tractor) | "tail" (pusher)
     # Stopped-blade drag coefficient override (None = mission.STOPPED_BLADE_CD, 0.15,
     # calibrated against a QuadPlane's four props PARKED blade-along-stream:
     # f = 2.9e-3 m^2 measured vs 4.3e-3 modelled at our blade area -- conservative by

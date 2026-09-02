@@ -197,3 +197,54 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_the_pusher_flips_the_prop_normal_force_and_gives_up_the_tail_wash():
+    """Both commercial lift+cruise analogues (DeltaQuad, Great Shark 330) push.
+
+    The reason is in this tool's own numbers and it is a SIGN, not a magnitude: the
+    disk's normal force acts wherever the disk is, so ahead of the CG it moves the
+    neutral point forward and behind it moves it aft. Measured on the confirmed
+    aircraft: -0.0449 MAC as a nose tractor, +0.0758 MAC as a tail pusher (bigger
+    because the arm grows 0.337 -> 0.568 m too).
+
+    What the pusher gives up is the propwash over the tail (+0.0432 MAC for the
+    tractor) -- and that has to come out as EXACTLY zero, not as a clamped
+    almost-zero. The first version of this feature reported the pusher's tail as 53%
+    washed, because `wake_at` clamps a negative downstream distance to zero and the
+    tail then looked like it sat in the disk plane. It credited the pusher with
+    +0.022 MAC of tail effectiveness that is physically impossible: the wake leaves
+    the aircraft.
+    """
+    import dataclasses
+    from tiltrotor import slipstream
+    from tiltrotor.config import TiltConfig
+    from tiltrotor.layout import compute_layout
+
+    out = {}
+    for pos in ("nose", "tail"):
+        inp = dataclasses.replace(_inp(), cruise_prop_position=pos)
+        res = mission.evaluate(DV, inp)
+        assert res.feasible, f"{pos}: {res.reason}"
+        out[pos] = (compute_layout(DV, inp, res),
+                    slipstream.power_on_stability(DV, inp, res),
+                    slipstream.tail_in_slipstream(DV, inp, res))
+
+    (_, dn, tn), (_, dp, tp) = out["nose"], out["tail"]
+    assert dn["prop_ahead_of_cg"] and not dp["prop_ahead_of_cg"]
+    assert dn["prop_normal_force_shift_mac"] < 0 < dp["prop_normal_force_shift_mac"], (
+        "the prop-plane normal force must change SIGN with the side of the CG it acts "
+        f"on; got {dn['prop_normal_force_shift_mac']:+.4f} / "
+        f"{dp['prop_normal_force_shift_mac']:+.4f}")
+    assert tn["washed"] and tn["overlap_fraction_of_tail"] > 0.3, (
+        "the nose tractor's wake lands on the tail root -- that is where its stability "
+        "gain comes from")
+    assert not tp["washed"] and tp["overlap_fraction_of_tail"] == 0.0, (
+        f"the pusher reports {tp['overlap_fraction_of_tail']:.0%} of its tail washed by "
+        "a propeller MOUNTED BEHIND IT. Its wake leaves the aircraft")
+    assert tp["eta_t_powered"] == tp["eta_t_clean"], (
+        "a pusher's tail flies in clean air power-on and power-off alike")
+    assert dp["net_power_on_shift_mac"] > dn["net_power_on_shift_mac"] + 0.03, (
+        f"the pusher nets {dp['net_power_on_shift_mac']:+.4f} MAC against the tractor's "
+        f"{dn['net_power_on_shift_mac']:+.4f}; the configuration choice has stopped "
+        "mattering to longitudinal stability, which is the whole reason it is offered")

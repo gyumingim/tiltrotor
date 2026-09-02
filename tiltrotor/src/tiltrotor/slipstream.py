@@ -71,10 +71,21 @@ def disk_geometry(dv, inp, res) -> dict:
     _, fus_w, _, _, _ = nominal_fuselage_m(dv, inp)
     if getattr(inp, "tilt", None) == TiltConfig.LIFT_CRUISE:
         lay = compute_layout(dv, inp, res)
+        pusher = str(getattr(inp, "cruise_prop_position", "nose")).lower().startswith("tail")
+        if pusher:
+            # A pusher's wake goes AFT of everything, so nothing downstream is washed.
+            # `x_disk_m` is still reported (the normal-force arm needs it) but every
+            # "how far behind the disk" question below returns a negative distance,
+            # which `wake_at` clamps to zero -- i.e. no wing wash, no tail wash. That
+            # is the physically right answer and it is why the pusher gives up the
+            # tail-effectiveness gain the tractor buys.
+            x_disk = lay.tail_x_ac_mm / 1000.0 + 0.05
+        else:
+            x_disk = lay.x_cg_mm / 1000.0 - lay.fus_len_mm / 2000.0     # the nose
         return {"radius_m": float(getattr(inp, "cruise_prop_radius_m", 0.127)),
-                "x_disk_m": lay.x_cg_mm / 1000.0 - lay.fus_len_mm / 2000.0,  # the nose
-                "y_centres_m": [0.0],            # centreline tractor
-                "n_disks": 1, "source": "nose cruise propeller"}
+                "x_disk_m": x_disk, "y_centres_m": [0.0], "n_disks": 1,
+                "pusher": pusher,
+                "source": "tail cruise pusher" if pusher else "nose cruise propeller"}
     rotors = rotor_positions_m(dv, fus_w)
     powered = max(1, inp.n_rotors - _n_stopped_rotors(inp))
     xs = sorted(set(round(x, 6) for x, _ in rotors))
@@ -214,6 +225,24 @@ def tail_in_slipstream(dv, inp, res) -> dict:
     from .layout import compute_layout
     lay = compute_layout(dv, inp, res)
     x_tail = lay.tail_x_ac_mm / 1000.0 - g["x_disk_m"]
+    if x_tail <= 0.0:
+        # The tail is AHEAD of the disk -- a pusher. Nothing downstream of the prop is
+        # airframe, so there is no wash to have. `wake_at` clamps negative distances to
+        # zero, which would report the tail as sitting IN the disk plane and maximally
+        # washed: the opposite of the truth, and it credited a pusher with +0.022 MAC of
+        # tail effectiveness it cannot have (caught 2026-09-02 by checking the A/B rather
+        # than reporting it).
+        return {"slipstream_inner_y_m": 0.0, "slipstream_outer_y_m": 0.0,
+                "wake_radius_at_tail_m": 0.0, "x_tail_behind_disk_m": x_tail,
+                "q_ratio_at_tail": 1.0, "tail_semi_span_m": 0.0, "tail_span_m": 0.0,
+                "overlap_m": 0.0, "overlap_fraction_of_tail": 0.0,
+                "clearance_m": float("inf"), "washed": False,
+                "eta_t_clean": ETA_T_CLEAN, "eta_t_powered": ETA_T_CLEAN,
+                "eta_t_gain": 0.0,
+                "note": ("pusher: the propeller is BEHIND the tail, so its wake leaves "
+                         "the aircraft and washes nothing. The tail flies in clean air "
+                         "power-on and power-off alike -- which is the pusher's other "
+                         "advantage: its stability does not change with throttle.")}
     wk = wake_at(dv, inp, res, x_tail)
     r_c = wk["radius_m"]
     inner, outer = max(0.0, by - r_c), by + r_c
@@ -281,13 +310,25 @@ def power_on_stability(dv, inp, res) -> dict:
     g = disk_geometry(dv, inp, res)
     lay = compute_layout(dv, inp, res)
     S, MAC, AR = dv.wing_area_m2, dv.mean_chord_m, dv.aspect_ratio
-    CLa_w = 2.0 * math.pi * AR / (AR + 2.0)
+    # `gust.aircraft_lift_slope`, NOT a fourth inline copy of 2*pi*AR/(AR+2).
+    # `test_no_fourth_lift_slope_formula_appears` caught exactly that here on
+    # 2026-09-02: this repo already carries three formulas for one wing's CL_alpha
+    # that disagree by ~6%, and a fourth would make that disagreement unmeasurable
+    # as well as unresolved. It also makes this term TANDEM-correct for free.
+    from .gust import aircraft_lift_slope
+    CLa_w = aircraft_lift_slope(dv, inp)
 
-    # (1) prop-plane normal force: destabilising, and it grows with disk area and arm
+    # (1) prop-plane normal force. The disk carries a normal force proportional to
+    # angle of attack; whether that is stabilising depends ENTIRELY on which side of
+    # the CG it acts. Ahead (tractor) it moves the neutral point forward; behind
+    # (pusher) it moves it aft, exactly like a small extra fin does in pitch. Both
+    # commercial lift+cruise analogues put it behind.
     D = 2.0 * g["radius_m"]
-    l_p = abs(lay.x_cg_mm / 1000.0 - g["x_disk_m"])      # CG to prop plane
-    shift_prop = -(g["n_disks"] * PROP_NORMAL_FORCE_K_P * D * D * l_p
-                   / (S * MAC * CLa_w))                   # negative = forward
+    x_cg_m = lay.x_cg_mm / 1000.0
+    l_p = abs(x_cg_m - g["x_disk_m"])                     # CG to prop plane
+    ahead = g["x_disk_m"] < x_cg_m
+    mag = (g["n_disks"] * PROP_NORMAL_FORCE_K_P * D * D * l_p / (S * MAC * CLa_w))
+    shift_prop = -mag if ahead else +mag
 
     # (2) slipstream on the tail: stabilising, through the tail term it multiplies
     tail = main_tail(dv, inp)
@@ -307,7 +348,7 @@ def power_on_stability(dv, inp, res) -> dict:
         "slipstream_tail_shift_mac": shift_wash,
         "net_power_on_shift_mac": net,
         "prop_arm_m": l_p, "prop_diameter_m": D, "n_disks": g["n_disks"],
-        "disk_source": g["source"],
+        "prop_ahead_of_cg": bool(ahead), "disk_source": g["source"],
         "note": ("power-ON neutral-point shift against the power-off design point. "
                  "The tail is sized POWER-OFF (it must stabilise the glide), so a "
                  "negative net here is margin the aircraft loses only while thrusting "

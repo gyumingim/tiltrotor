@@ -661,7 +661,13 @@ def _weight_balance(dv: DesignVars, inp: DesignInputs, res: Result, MAC: float,
     # then trims only the small residual imbalance.
     x_pay = x_target
     x_tail = tail_x_ac if tail else (x_fin if x_fin is not None else x_target)
-    x_cruise = x_fus - fus_len / 2.0      # the front face of the pod: the nose
+    # WHERE the cruise group sits. A pusher puts ~140 g at the tail instead of the
+    # nose, which is a ~0.7 m swing of arm on this aircraft -- the battery has to move
+    # forward to trim it, and `balance_ok` is what catches it if it cannot.
+    if str(getattr(inp, "cruise_prop_position", "nose")).lower().startswith("tail"):
+        x_cruise = (tail_x_ac if tail else x_fus + fus_len / 2.0) + 50.0
+    else:
+        x_cruise = x_fus - fus_len / 2.0  # the front face of the pod: the nose
 
     fixed_m = m_wing + m_tail + m_rotor + m_fus + m_av + m_pay + m_cruise
     fixed_mx = (m_wing * x_wing + m_tail * x_tail + m_rotor * x_rotor

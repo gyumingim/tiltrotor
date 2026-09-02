@@ -429,7 +429,7 @@ def _nose_prop(lay: Layout, inp: DesignInputs):
     `inp.cruise_prop_radius_m` -- the same input the sizing reads.
     """
     R = float(getattr(inp, "cruise_prop_radius_m", 0.127)) * 1000.0   # mm
-    x_nose = lay.x_cg_mm - lay.fus_len_mm / 2.0
+    pusher = str(getattr(inp, "cruise_prop_position", "nose")).lower().startswith("tail")
     root_w, tip_w, thick = 30.0, 16.0, 6.0     # readable blade planform (display)
     out = [bd.Pos(0, 0, 4) * bd.Cylinder(radius=13, height=30),      # hub/motor can
            bd.Pos(0, 0, 25) * bd.Cone(bottom_radius=13, top_radius=2.5, height=22)]
@@ -438,8 +438,12 @@ def _nose_prop(lay: Layout, inp: DesignInputs):
         tipf = _ellipse_face(R - 6.0, tip_w / 2, thick / 2, smooth=False)
         out.append(bd.Pos(0, 0, 14) * bd.Rot(0, 0, k * 180.0) * bd.loft([root, tipf]))
     grp = bd.Compound(out)
-    # Rot(0,-90,0): +z -> -x, so the spinner points into the flight direction and the
-    # blade pair stands in the y-z prop plane just ahead of the nose.
+    # Rot(0,-90,0): +z -> -x, spinner into the flight direction (tractor, ahead of the
+    # nose). Rot(0,+90,0): +z -> +x, spinner pointing aft (pusher, behind the tail).
+    if pusher:
+        x_p = (lay.tail_x_ac_mm + 50.0)
+        return bd.Pos(x_p - 2.0, 0, 0) * bd.Rot(0, 90, 0) * grp
+    x_nose = lay.x_cg_mm - lay.fus_len_mm / 2.0
     return bd.Pos(x_nose + 2.0, 0, 0) * bd.Rot(0, -90, 0) * grp
 
 
