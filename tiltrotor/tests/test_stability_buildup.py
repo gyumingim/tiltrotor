@@ -366,3 +366,80 @@ def test_multhopp_and_munk_bracket_the_body_couple_with_munk_conservative():
     assert cm_mult > 0.5 * cm_munk, (
         f"the two body models disagree by more than 2x ({pct_munk:.2f}% vs "
         f"{pct_mult:.2f}%); at that point they are not two estimates of one quantity")
+
+
+def test_dihedral_and_incidence_reach_the_aircraft_and_move_the_right_things():
+    """Both were ABSENT from DesignVars until 2026-09-02, and no test could have said so.
+
+    A missing design variable has no wrong value to assert on: the suite can only check
+    that a number is right, never that a number exists. AVL was handed a wing with
+    z = 0 at root and tip, so every lateral result this project published was for a
+    flat wing held stable by its fin alone -- and the gap was found by a user looking
+    at the 3-view, not by 450 tests. `docs/DESIGN_GAPS.md` is the standing answer.
+
+    What is locked here is the MECHANISM of each, so a future refactor that silently
+    drops one from the geometry gets caught:
+
+      dihedral  -> tip rises, Clb goes MORE negative (roll stability), spiral
+                   time-constant lengthens. The classic cost is directional: Cnb falls
+                   as the fin sees less of the sideslip, so a design leaning on
+                   dihedral has to keep the fin honest.
+      incidence -> rotates the whole surface, so BOTH sections' twist shifts by it and
+                   the tip's washout relative to the root is unchanged.
+    """
+    import dataclasses
+    from tiltrotor import flightdynamics as fdm, geometry
+    from tiltrotor.config import TiltConfig
+    from tiltrotor.mission import evaluate
+
+    def dv_at(**kw):
+        base = dict(span_m=2.0, aspect_ratio=11.58, taper=0.428, sweep_deg=1.8,
+                    twist_deg=-4.56, rotor_radius_m=0.1354, airfoil="naca4412")
+        return DesignVars(**{**base, **kw})
+
+    _b = DesignInputs(tilt=TiltConfig.LIFT_CRUISE, n_wings=1)
+    inp = dataclasses.replace(_b, rotor_solidity=0.0891, rotor_tip_speed_ms=133.9,
+                              motor_shear_stress_Pa=8.38e3,
+                              mission=dataclasses.replace(_b.mission, payload_kg=1.0))
+
+    # --- geometry: the tip has to actually rise, by the angle asked for -------------
+    import math
+    flat = geometry.build_airplane(dv_at(dihedral_deg=0.0), 1).wings[0]
+    cranked = geometry.build_airplane(dv_at(dihedral_deg=4.0), 1).wings[0]
+    assert float(flat.xsecs[1].xyz_le[2]) == 0.0, "the flat wing is no longer flat"
+    z_tip = float(cranked.xsecs[1].xyz_le[2])
+    expect = 1.0 * math.tan(math.radians(4.0))          # half span 1.0 m
+    assert abs(z_tip - expect) < 1e-6, (
+        f"4 deg of dihedral raised the tip {z_tip:.4f} m against {expect:.4f} expected; "
+        "the angle is not reaching the surface AVL is given")
+
+    # --- incidence rotates the SURFACE, not just the tip ----------------------------
+    inc = geometry.build_airplane(dv_at(incidence_deg=2.0), 1).wings[0]
+    tw = [float(x.twist) for x in inc.xsecs]
+    assert abs(tw[0] - 2.0) < 1e-9, "incidence did not reach the root section"
+    assert abs((tw[1] - tw[0]) - (-4.56)) < 1e-9, (
+        f"washout root->tip is {tw[1] - tw[0]:.3f} deg with incidence on; incidence must "
+        "shift both sections equally and leave the twist BETWEEN them alone")
+
+    # --- and it moves the derivative it exists for ----------------------------------
+    got = {}
+    for g in (0.0, 4.0):
+        dv = dv_at(dihedral_deg=g)
+        res = evaluate(dv, inp)
+        assert res.feasible, res.reason
+        md = fdm.flight_modes(dv, inp, res)
+        d = md.get("derivatives")
+        assert d is not None, (
+            "flight_modes computes Clb, uses it for the spiral mode, and does not "
+            "return it -- so nothing can check the roll stability dihedral is for")
+        got[g] = (d["Clb"], d["Cnb"], md["spiral"]["tau_s"])
+    (clb0, cnb0, sp0), (clb4, cnb4, sp4) = got[0.0], got[4.0]
+    assert clb0 < 0 and clb4 < 0, "Clb must be negative (roll away from the sideslip)"
+    assert clb4 < clb0 - 0.02, (
+        f"4 deg of dihedral moved Clb {clb0:+.5f} -> {clb4:+.5f}; that is the whole "
+        "point of dihedral and it is barely responding")
+    assert cnb4 < cnb0, (
+        "dihedral should COST directional stability (the fin sees less sideslip); "
+        f"Cnb went {cnb0:+.5f} -> {cnb4:+.5f}, so the trade has vanished and one of the "
+        "two derivatives is not being computed from the same geometry")
+    assert sp4 > sp0, f"spiral time-constant {sp0:.1f} -> {sp4:.1f} s: dihedral should lengthen it"

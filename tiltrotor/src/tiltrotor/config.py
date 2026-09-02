@@ -136,6 +136,12 @@ class Bounds:
     sweep_deg: tuple[float, float] = (0.0, 15.0)
     twist_deg: tuple[float, float] = (-5.0, 0.0)   # tip washout (negative)
     rotor_radius_m: tuple[float, float] = (0.12, 0.45)
+    # Dihedral: 0-6 deg. Above ~6 the roll-yaw coupling starts driving dutch roll the
+    # wrong way (more Clb with the same Cnb lowers dutch-roll damping), which is the
+    # classic high-dihedral trade; the fin is what has to keep up.
+    dihedral_deg: tuple[float, float] = (0.0, 6.0)
+    # Incidence: 0-4 deg. Enough to fly the body near zero alpha in cruise.
+    incidence_deg: tuple[float, float] = (0.0, 4.0)
 
 
 # Candidate airfoils tried by the optimizer (outer categorical loop).
@@ -389,6 +395,26 @@ class DesignVars:
     twist_deg: float
     rotor_radius_m: float
     airfoil: str
+    # DIHEDRAL, per side, degrees. The primary source of roll stability (Clb): a
+    # sideslipping aircraft meets more angle of attack on the into-wind panel and rolls
+    # away from the slip. It was ABSENT from this tool entirely -- AVL was handed a wing
+    # with z = 0 at root and tip -- so every lateral mode this project has reported was
+    # for a flat wing held stable by its fin alone. Light aircraft and UAVs in this
+    # class run 2-6 deg; 0.0 keeps every existing result reproducible until a search
+    # moves it.
+    dihedral_deg: float = 0.0
+    # WING INCIDENCE, degrees, wing chord relative to the fuselage datum. Sets the
+    # fuselage attitude in cruise: at incidence 0 the body flies at the wing's trim
+    # alpha, which is body drag and (for a camera) payload pointing. Typical 1-3 deg.
+    incidence_deg: float = 0.0
+    # WING VERTICAL POSITION as a fraction of fuselage height above the centreline:
+    # +0.5 = high wing (on top of the pod), 0 = mid, -0.5 = low. A high wing adds an
+    # effective dihedral of roughly 1-2 deg through the body-interference sidewash, and
+    # it is what most VTOL UAVs of this class use (it also keeps the wing clear of the
+    # ground for a belly landing). Modelled here as geometry only; the interference
+    # increment is NOT claimed, it is reported in `stability_buildup` as the thing this
+    # tool does not compute.
+    wing_z_frac: float = 0.0
 
     @property
     def wing_area_m2(self) -> float:

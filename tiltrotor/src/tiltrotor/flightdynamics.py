@@ -300,4 +300,12 @@ def flight_modes(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
         "alpha_deg": alpha_used,          # the condition these derivatives are FOR
         "CL_at_alpha": float(run.get("CL", float("nan"))),
         "cruise_CL_target": float(res.cruise_CL),
+        # The derivatives every mode above is built from. They were computed, used and
+        # then dropped: a caller asking "is Clb negative?" -- the roll-stability check
+        # that dihedral exists to satisfy -- got nothing back, and the only way to see
+        # the number was to re-run AVL. Exposing them costs nothing and makes the modes
+        # auditable against the derivatives that produced them.
+        "derivatives": {"CLa": CLa, "Cma": Cma, "Cmq": Cmq,
+                        "Clp": Clp, "Clb": Clb, "Clr": Clr,
+                        "Cnb": Cnb, "Cnr": Cnr, "Cnp": Cnp, "CYb": CYb},
     }

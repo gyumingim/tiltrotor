@@ -24,19 +24,31 @@ def _trapezoid_chords(area_m2: float, span_m: float, taper: float) -> tuple[floa
     return c_root, c_tip
 
 
-def build_wing(name: str, area_m2: float, dv: DesignVars, x_le: float = 0.0) -> asb.Wing:
-    """One symmetric trapezoidal wing. LE sweep and linear washout applied to the tip."""
+def build_wing(name: str, area_m2: float, dv: DesignVars, x_le: float = 0.0,
+               z_le: float = 0.0) -> asb.Wing:
+    """One symmetric trapezoidal wing: sweep, washout, DIHEDRAL and INCIDENCE.
+
+    Dihedral raises the tip by half_span*tan(gamma) and is the geometry AVL needs to
+    return a real Clb -- until 2026-09-02 both sections sat at z = 0, so every lateral
+    result this project has published was for a flat wing. Incidence is applied as a
+    twist offset on BOTH sections (it rotates the whole surface relative to the body
+    datum), so the tip's total twist stays incidence + washout.
+    """
     c_root, c_tip = _trapezoid_chords(area_m2, dv.span_m, dv.taper)
     half_span = dv.span_m / 2
     x_tip = x_le + half_span * np.tand(dv.sweep_deg)  # leading-edge sweep offset
+    gamma = float(getattr(dv, "dihedral_deg", 0.0) or 0.0)
+    z_tip = z_le + half_span * np.tand(gamma)
+    inc = float(getattr(dv, "incidence_deg", 0.0) or 0.0)
     from .airfoils import resolve
     af = resolve(dv.airfoil)
     return asb.Wing(
         name=name,
         symmetric=True,
         xsecs=[
-            asb.WingXSec(xyz_le=[x_le, 0, 0], chord=c_root, twist=0.0, airfoil=af),
-            asb.WingXSec(xyz_le=[x_tip, half_span, 0], chord=c_tip, twist=dv.twist_deg, airfoil=af),
+            asb.WingXSec(xyz_le=[x_le, 0, z_le], chord=c_root, twist=inc, airfoil=af),
+            asb.WingXSec(xyz_le=[x_tip, half_span, z_tip], chord=c_tip,
+                         twist=inc + dv.twist_deg, airfoil=af),
         ],
     )
 

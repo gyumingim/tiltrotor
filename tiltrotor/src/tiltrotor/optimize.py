@@ -76,7 +76,15 @@ def _bounds_vector(b: Bounds) -> list[tuple[float, float]]:
     below anything the mission model resolves, so the variable is fixed in every sense
     that matters while the sampler stays well-posed.
     """
-    raw = [b.span_m, b.aspect_ratio, b.taper, b.sweep_deg, b.twist_deg, b.rotor_radius_m]
+    # DIHEDRAL and INCIDENCE joined the vector on 2026-09-02. They were absent from
+    # DesignVars entirely, so the optimiser could only ever produce a flat wing at zero
+    # incidence -- and nothing in the suite could catch it, because a missing variable
+    # has no wrong value to assert on. Adding them here is what makes them searchable
+    # rather than merely settable; a variable in the dataclass that the search never
+    # moves is the same kind of dead input as the motor shear stress the prop cache was
+    # swallowing. Pin either with a zero-width bound to reproduce the old aircraft.
+    raw = [b.span_m, b.aspect_ratio, b.taper, b.sweep_deg, b.twist_deg, b.rotor_radius_m,
+           b.dihedral_deg, b.incidence_deg]
     return [(lo, hi if hi > lo else lo + PIN_EPS) for lo, hi in raw]
 
 
@@ -84,6 +92,8 @@ def _vector_to_dv(x, airfoil: str) -> DesignVars:
     return DesignVars(
         span_m=x[0], aspect_ratio=x[1], taper=x[2], sweep_deg=x[3],
         twist_deg=x[4], rotor_radius_m=x[5], airfoil=airfoil,
+        dihedral_deg=x[6] if len(x) > 6 else 0.0,
+        incidence_deg=x[7] if len(x) > 7 else 0.0,
     )
 
 
