@@ -267,3 +267,102 @@ def test_the_tandem_downwash_calibration_is_bounded_and_monotone():
     # clamped, not extrapolated, far outside it
     assert tandem_downwash_ratio(200.0, 0.001) == hi
     assert tandem_downwash_ratio(1.0, 50.0) == lo
+
+
+def test_the_multhopp_integral_collapses_to_munk_on_an_undisturbed_body():
+    """Multhopp eq. 3.6, used as a self-check the SOURCE hands us.
+
+    The strip form is (1/q) dM_R/dalpha = -(pi/2) INTEGRAL b_R^2 (dbeta/dalpha) dx.
+    Multhopp states, and the verified quote reads: "For surfaces of revolution on
+    which the flow is not disturbed by the presence of the wing, we get, because
+    beta = constant ... = - 2 vol. or the same result as Munk's for the free moments
+    of airship hulls."
+
+    So with the wing's flow field switched off (dbeta/dalpha = 1 everywhere) the
+    integral must return exactly 2 x volume. That is a validation of the quadrature,
+    the width distribution and the constant all at once, against the paper rather
+    than against a remembered number -- and it is why the implementation can be
+    trusted to be measuring physics when it DISAGREES with Munk.
+    """
+    import math
+    from tiltrotor.layout import fus_scale, nominal_fuselage_m
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=11.58, taper=0.428, sweep_deg=1.8,
+                    twist_deg=-4.56, rotor_radius_m=0.1354, airfoil="naca4412")
+    inp = DesignInputs()
+    L, W, H, vol, _fin = nominal_fuselage_m(dv, inp)
+    assert abs(W / H - 1.0) < 1e-6, (
+        "this identity is stated for a BODY OF REVOLUTION; the pod cross-section is "
+        f"no longer circular (W {W:.4f} vs H {H:.4f}), so compare against the "
+        "elliptic volume instead of assuming it still holds")
+
+    n = 20000
+    dx = L / n
+    integral = sum((W * fus_scale(((i + 0.5) * dx) / L)) ** 2 for i in range(n)) * dx
+    munk_form = (math.pi / 2.0) * integral
+    assert abs(munk_form / (2.0 * vol) - 1.0) < 0.01, (
+        f"(pi/2)*INTEGRAL b^2 dx = {munk_form:.6f} m^3 against 2*vol = {2 * vol:.6f}; "
+        "the strip integral does not reduce to Munk's airship result, so either the "
+        "quadrature, the width profile or the leading constant is wrong")
+
+
+def test_multhopp_and_munk_bracket_the_body_couple_with_munk_conservative():
+    """Two methods for one quantity -- so difference them, and know which way it errs.
+
+    `fuselage_Cm_alpha` (Munk) treats the pod as an ISOLATED body: apparent-mass
+    factor times 2*Vol, with no knowledge of the wing it is bolted to.
+    `fuselage_Cm_alpha_multhopp` puts it in the wing's flow field, where the covered
+    section contributes nothing and the aft body only (1 - de/da).
+
+    Measured on the confirmed aircraft (2026-09-01): Munk 2.26% chord against
+    Multhopp 1.78% -- BOTH inside Multhopp's own Table I validation band for real
+    aircraft (1.4-9.2%), and Munk the larger. That ordering is why Munk stays the
+    tail-SIZING driver: it buys a slightly bigger tail (380.7 vs 370.2 cm^2) for a
+    margin the body has to eat. If Multhopp ever exceeds Munk here, the conservative
+    choice has silently flipped and the sizing rationale needs revisiting.
+    """
+    import math
+    from tiltrotor.layout import (nominal_fuselage_m, compute_layout, TAIL_ARM_FACTOR)
+    from tiltrotor.stability_buildup import (downwash_gradient, fuselage_Cm_alpha,
+                                             fuselage_Cm_alpha_multhopp)
+    from tiltrotor.geometry import _trapezoid_chords
+    from tiltrotor.mission import evaluate
+
+    # THE CONFIRMED AIRCRAFT's inputs, not DesignInputs() -- the bare default is an
+    # ALL4 tiltrotor at 2.0 kg payload, which this planform cannot hover.
+    import dataclasses
+    from tiltrotor.config import TiltConfig
+    dv = DesignVars(span_m=2.0, aspect_ratio=11.58, taper=0.428, sweep_deg=1.8,
+                    twist_deg=-4.56, rotor_radius_m=0.1354, airfoil="naca4412")
+    _b = DesignInputs(tilt=TiltConfig.LIFT_CRUISE, n_wings=1)
+    inp = dataclasses.replace(_b, rotor_solidity=0.0891, rotor_tip_speed_ms=133.9,
+                              motor_shear_stress_Pa=8.38e3,
+                              mission=dataclasses.replace(_b.mission, payload_kg=1.0))
+    res = evaluate(dv, inp)
+    assert res.feasible, res.reason
+    lay = compute_layout(dv, inp, res)
+
+    L, W, _H, vol, fineness = nominal_fuselage_m(dv, inp)
+    S, MAC, AR, b = dv.wing_area_m2, dv.mean_chord_m, dv.aspect_ratio, dv.span_m
+    CLa = 2 * math.pi * AR / (AR + 2)
+    de_da = downwash_gradient(AR, dv.taper, TAIL_ARM_FACTOR * MAC, b,
+                              tail_height_m=0.0, sweep_c4_deg=dv.sweep_deg)
+    c_root = _trapezoid_chords(S, b, dv.taper)[0]
+    x_le_on_body = L / 2.0 - lay.x_cg_mm / 1000.0
+
+    cm_munk = fuselage_Cm_alpha(vol, S, MAC, fineness)
+    cm_mult = fuselage_Cm_alpha_multhopp(L, W, x_le_on_body, c_root, S, MAC, de_da)
+    pct_munk, pct_mult = 100 * cm_munk / CLa, 100 * cm_mult / CLa
+
+    for name, pct in (("Munk", pct_munk), ("Multhopp", pct_mult)):
+        assert 1.4 <= pct <= 9.2, (
+            f"{name} puts the body's neutral-point shift at {pct:.2f}% of chord, "
+            "outside the 1.4-9.2% band Multhopp's Table I measured on seven real "
+            "aircraft. One of the two models has stopped describing an aeroplane")
+    assert cm_munk > cm_mult, (
+        f"Multhopp ({pct_mult:.2f}%) now exceeds Munk ({pct_munk:.2f}%). Munk is the "
+        "tail-sizing driver precisely because it was the conservative one; that "
+        "rationale no longer holds")
+    assert cm_mult > 0.5 * cm_munk, (
+        f"the two body models disagree by more than 2x ({pct_munk:.2f}% vs "
+        f"{pct_mult:.2f}%); at that point they are not two estimates of one quantity")

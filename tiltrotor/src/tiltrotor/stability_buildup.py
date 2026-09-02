@@ -85,6 +85,88 @@ def fuselage_Cm_alpha(fus_volume_m3: float, wing_area_m2: float, mac_m: float,
     return apparent_mass_factor(fineness) * 2.0 * max(0.0, fus_volume_m3) / (wing_area_m2 * mac_m)
 
 
+# --- Multhopp strip method (NACA TM-1036, Gilruth translation) -----------------------
+# VERIFIED 2026-09-01 (adversarial 3-0, with source quotes) against the NASA scan:
+#
+#   (1/q) dM_R/dalpha = -(pi/2) * INTEGRAL b_R(x)^2 (dbeta/dalpha) dx        [eq 3.7]
+#
+# where b_R is the local fuselage WIDTH and dbeta/dalpha is the local flow-inclination
+# gradient the body actually sits in. Multhopp's prescription, quoted:
+#
+#   "The flow in the region of the wing is practically parallel to the wing chord;
+#    hence d-beta/d-alpha = 0. Behind the wing the downwash reduces the yawed flow;
+#    at the fuselage stern ... d-beta/d-alpha = 1 - d-alpha_w/d-alpha ... Before the
+#    wing d-beta/d-alpha is always greater than 1 because of the prevalent uprush"
+#
+# and, decisively for us:
+#
+#   "the actual value for the correction factor is likely to be far closer to 1 than
+#    Munk's quantity (K_2 - K_1). So far the check on a large number of measurements
+#    has shown small need for such a correction factor"
+#
+# i.e. the apparent-mass reduction `apparent_mass_factor` applies to an ISOLATED body,
+# and stacking it on top of a wing-flow-corrected integral double-counts a correction.
+# Multhopp's Table I validates the method on seven aircraft: measured fuselage neutral-
+# point shifts of 1.4-9.2% chord against 1.5-9.4% computed, agreeing within ~0.3% of
+# chord -- i.e. inside wind-tunnel instrument accuracy, from formulas only.
+#
+# The forebody upwash is the one piece that is a CHART in the source. The digest below
+# is the standard conceptual form (upwash gradient decaying with distance ahead of the
+# wing leading edge, normalised by root chord); it is stated as a table rather than
+# hidden in an expression so it can be replaced by the chart when someone reads it off.
+_UPWASH_AHEAD = [(0.0, 2.60), (0.25, 1.75), (0.50, 1.38), (0.75, 1.20),
+                 (1.00, 1.12), (1.50, 1.05), (2.50, 1.02)]
+
+
+def _upwash_ahead(u_chords: float) -> float:
+    """dbeta/dalpha at `u_chords` root-chords AHEAD of the wing leading edge (> 1)."""
+    tab = _UPWASH_AHEAD
+    if u_chords <= tab[0][0]:
+        return tab[0][1]
+    if u_chords >= tab[-1][0]:
+        return tab[-1][1]
+    for (u0, v0), (u1, v1) in zip(tab[:-1], tab[1:]):
+        if u0 <= u_chords <= u1:
+            return v0 + (v1 - v0) * (u_chords - u0) / (u1 - u0)
+    return 1.0
+
+
+def fuselage_Cm_alpha_multhopp(fus_len_m: float, fus_width_m: float,
+                               x_le_on_body_m: float, c_root_m: float,
+                               wing_area_m2: float, mac_m: float,
+                               de_da: float, n: int = 400) -> float:
+    """Multhopp's destabilising body derivative, per radian (POSITIVE), by strip integral.
+
+    Uses `layout.fus_scale` for the width distribution -- the SAME profile the solid,
+    the volume and the drag build-up use, so the stability model cannot be describing a
+    different body from the one that gets printed.
+
+    Returns Cm_alpha_fus on the wing reference (S*MAC), directly comparable with
+    `fuselage_Cm_alpha` (the Munk form) so the two can be differenced.
+    """
+    if wing_area_m2 <= 0 or mac_m <= 0 or fus_len_m <= 0 or fus_width_m <= 0:
+        return 0.0
+    from .layout import fus_scale
+    x_te = x_le_on_body_m + c_root_m
+    dx = fus_len_m / n
+    total = 0.0
+    for i in range(n):
+        x = (i + 0.5) * dx
+        b = fus_width_m * fus_scale(x / fus_len_m)          # local WIDTH
+        if x_le_on_body_m <= x <= x_te:
+            g = 0.0
+        elif x < x_le_on_body_m:
+            g = _upwash_ahead((x_le_on_body_m - x) / max(c_root_m, 1e-6))
+        else:
+            # linear rise from the trailing edge to (1 - de/da) at the stern
+            frac = (x - x_te) / max(fus_len_m - x_te, 1e-6)
+            g = max(0.0, 1.0 - de_da) * min(1.0, frac)
+        total += b * b * g * dx
+    # M/q = -(pi/2) * integral  ->  Cm_alpha = (pi/2) * integral / (S * MAC), positive
+    # because this module's convention is POSITIVE = destabilising (subtracted later).
+    return (math.pi / 2.0) * total / (wing_area_m2 * mac_m)
+
+
 def downwash_gradient(aspect_ratio: float, taper: float, tail_arm_m: float,
                       span_m: float, tail_height_m: float = 0.0,
                       sweep_c4_deg: float = 0.0) -> float:
