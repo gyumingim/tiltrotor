@@ -461,6 +461,38 @@ def _recommendations(D: dict, dv=None, inp=None, res=None) -> list[str]:
                 "airframe). GL-10 flight experience: brake power had to be raised "
                 "before props would even fold/park. This is a firmware requirement, "
                 "not a default.")
+            # ...and what it costs when it does not work. Measured 2026-09-02 on this
+            # design by sweeping `stopped_blade_cd`: the aircraft tolerates a parked
+            # coefficient up to 0.190, 1.3x the 0.15 it is designed to. A sloppy park
+            # (blades ~45 deg off, Cd ~0.40) puts it 2.4 over penalty and 6.47 kg; an
+            # UNPARKED rotor (Cd ~1.16, the measured 7.7x) does not close at all --
+            # the mass spiral runs until the blade cannot hover the thrust.
+            recs.append(
+                "PARKING IS A SINGLE POINT OF FAILURE, not a nicety: this design "
+                "tolerates a stopped-blade drag coefficient of only 0.190 against the "
+                "0.15 it assumes (1.3x). At 0.40 (blades ~45 deg off) it is over its "
+                "limits; unparked it does not close at all. Verify ESC blade-parking "
+                "on the bench before first cruise, and treat a parking failure as a "
+                "land-immediately condition.")
+            try:
+                from .flight import lift_cruise_transition_time
+                _tt = lift_cruise_transition_time(dv, inp, res)
+                if _tt.get("applicable"):
+                    recs.append(
+                        "TRANSITION TIME rests on the nose prop's STATIC thrust, which "
+                        "is not measured. The cruise propeller is sized for cruise DRAG "
+                        f"({_tt['thrust_cruise_N']:.1f} N) but must accelerate the "
+                        f"aircraft to {_tt['airspeed_min_ms']:.1f} m/s alone. Ideal disk "
+                        f"power gives {_tt['thrust_static_ideal_N']:.1f} N static "
+                        f"({_tt['static_over_cruise']:.1f}x) and "
+                        f"{_tt['t_optimistic_s']:.0f} s; at cruise thrust alone it is "
+                        f"{_tt['t_pessimistic_s']:.0f} s. ArduPilot aborts the "
+                        "transition at Q_TRANS_FAIL (parameter range 0-20 s) into "
+                        "QLand/QRTL, so the pessimistic end does NOT fit. A bench "
+                        "thrust test at V=0 collapses the band and is the single most "
+                        "useful measurement before first flight.")
+            except Exception:
+                pass
         if getattr(inp, "hub_faired", True) is False:
             recs.append(
                 "Fit printed spinners over the four rotor hubs: bare hubs cost about "

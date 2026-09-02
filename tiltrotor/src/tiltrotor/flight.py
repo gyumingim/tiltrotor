@@ -415,6 +415,108 @@ def transition_corridor(dv, inp, res, n: int = 25) -> dict:
     }
 
 
+# ArduPilot's forward-transition clock. VERIFIED 2026-09-02 (3-0, wiki source +
+# ArduPlane/quadplane.cpp): the attempt is bounded by Q_TRANS_FAIL, whose parameter
+# RANGE is 0-20 s, after which Q_TRANS_FAIL_ACT aborts to QLand (default) or QRTL.
+# 20 s is therefore the hardest ceiling the firmware will accept, not a target -- the
+# ArduPilot reliability page recommends enabling it, and operators tune it far shorter.
+TRANS_FAIL_CEILING_S = 20.0
+TRANS_TIME_TARGET_S = 10.0     # a transition anyone would actually fly
+
+
+def lift_cruise_transition_time(dv, inp, res, dt: float = 0.02,
+                                t_max: float = 120.0) -> dict:
+    """Seconds for a LIFT+CRUISE to accelerate from hover to AIRSPEED_MIN.
+
+    `simulate_transition` below answers a different question: it TILTS NACELLES, so the
+    lift rotors themselves supply forward thrust as they rotate. A lift+cruise has no
+    tilt. Its lift rotors only hold the weight up while ONE nose propeller -- sized for
+    CRUISE DRAG, never for acceleration -- does all the pushing. Nothing in this tool
+    asked whether that propeller can get the aircraft to transition speed at all, let
+    alone inside the autopilot's clock.
+
+    It matters because the answer is not obviously yes. Measured on the confirmed
+    aircraft: the cruise prop makes 5.25 N at 20 m/s, and the aircraft needs to reach
+    17.9 m/s (1.2 x stall). At a flat 5.25 N that takes 57 s -- nearly three times the
+    firmware ceiling, and the autopilot would abort into a landing. It only fits if the
+    prop's STATIC thrust is well above its cruise thrust, which it is (ideal momentum
+    theory at the same disk power gives 11.8 N, 2.25x, and 10.9 s).
+
+    So the honest output is a BAND, not a number: the optimistic bound assumes the disk
+    holds its cruise shaft power all the way down to V = 0 (ideal, no blade stall, no
+    motor current limit), the pessimistic bound assumes the prop never beats its cruise
+    thrust. A fixed-pitch prop at low advance ratio sits between them and closer to the
+    optimistic end, but WHERE is a blade-element question this function does not answer
+    and a bench thrust test settles in an afternoon.
+    """
+    import aerosandbox as asb
+    from .config import TiltConfig
+    if getattr(inp, "tilt", None) != TiltConfig.LIFT_CRUISE:
+        return {"applicable": False,
+                "reason": "this configuration tilts its rotors; see simulate_transition"}
+    cp = (getattr(res, "prop_info", None) or {}).get("cruise_prop") or {}
+    T_cruise = float(cp.get("thrust_N", 0.0))
+    if T_cruise <= 0:
+        return {"applicable": False, "reason": "no sized cruise propeller"}
+
+    rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
+    W, m = res.mtow_kg * G, res.mtow_kg
+    S, AR = dv.wing_area_m2, dv.aspect_ratio
+    v_stall = math.sqrt(2 * W / (rho * S * TRANSITION_CLMAX))
+    v_target = 1.2 * v_stall                      # ArduPilot gates on AIRSPEED_MIN
+    cruise_CD = res.cruise_CL / res.cruise_LD if res.cruise_LD > 0 else 0.05
+    cd0 = max(cruise_CD - res.cruise_CL ** 2 / (math.pi * TRANSITION_E * AR), 0.01)
+
+    R = float(getattr(inp, "cruise_prop_radius_m", 0.127))
+    A = math.pi * R * R
+    V_c = inp.mission.cruise_speed_ms
+    # actuator disk at the cruise point -> shaft power -> static thrust at that power
+    disc = V_c * V_c + 2.0 * T_cruise / (rho * A)
+    v_i = 0.5 * (-V_c + math.sqrt(disc)) if disc > 0 else 0.0
+    P_disk = T_cruise * (V_c + v_i)
+    T_static = (2.0 * rho * A * P_disk * P_disk) ** (1.0 / 3.0) if P_disk > 0 else T_cruise
+
+    def march(thrust_of_V):
+        t, V = 0.0, 0.0
+        while V < v_target and t < t_max:
+            T = thrust_of_V(V)
+            q = 0.5 * rho * V * V
+            L = min(q * S * TRANSITION_CLMAX, W)
+            CL = L / (q * S) if q > 1e-6 else 0.0
+            D = q * S * (cd0 + CL * CL / (math.pi * TRANSITION_E * AR))
+            a = (T - D) / m
+            if a <= 1e-4:
+                return None, V            # thrust equals drag: it never gets there
+            V += a * dt
+            t += dt
+        return (t if V >= v_target else None), V
+
+    def mom(V):
+        d = V * V + 2.0 * T_static / (rho * A)
+        vi = 0.5 * (-V + math.sqrt(d)) if d > 0 else 0.0
+        return min(T_static, max(0.0, 2.0 * rho * A * vi * (vi + V)))
+
+    t_opt, v_opt = march(mom)
+    t_pes, v_pes = march(lambda V: T_cruise)
+    worst = t_pes if t_pes is not None else float("inf")
+    best = t_opt if t_opt is not None else float("inf")
+    return {
+        "applicable": True,
+        "v_stall_ms": v_stall, "airspeed_min_ms": v_target,
+        "thrust_cruise_N": T_cruise, "thrust_static_ideal_N": T_static,
+        "static_over_cruise": T_static / T_cruise if T_cruise else 0.0,
+        "t_optimistic_s": best, "t_pessimistic_s": worst,
+        "stalled_at_ms": (v_pes if t_pes is None else None),
+        "ceiling_s": TRANS_FAIL_CEILING_S, "target_s": TRANS_TIME_TARGET_S,
+        "fits_ceiling_optimistic": bool(best <= TRANS_FAIL_CEILING_S),
+        "fits_ceiling_pessimistic": bool(worst <= TRANS_FAIL_CEILING_S),
+        "note": ("ArduPilot aborts the transition at Q_TRANS_FAIL (parameter range "
+                 "0-20 s) into QLand/QRTL. The band is bounded by what the nose prop "
+                 "makes at V=0: ideal disk power at one end, cruise thrust at the "
+                 "other. A bench thrust test collapses the band."),
+    }
+
+
 def simulate_transition(dv, inp, res, a_target: float = 2.0,
                         dt: float = 0.1, t_max: float = 60.0) -> dict:
     """Nonlinear time-marching of the hover->cruise transition (not just the steady

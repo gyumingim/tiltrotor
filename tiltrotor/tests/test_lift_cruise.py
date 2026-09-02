@@ -248,3 +248,111 @@ def test_the_pusher_flips_the_prop_normal_force_and_gives_up_the_tail_wash():
         f"the pusher nets {dp['net_power_on_shift_mac']:+.4f} MAC against the tractor's "
         f"{dn['net_power_on_shift_mac']:+.4f}; the configuration choice has stopped "
         "mattering to longitudinal stability, which is the whole reason it is offered")
+
+
+def test_the_nose_prop_is_sized_for_drag_but_has_to_do_the_accelerating():
+    """A lift+cruise transitions on ONE propeller, against a 20 s autopilot clock.
+
+    `flight.simulate_transition` answers a different question: it TILTS NACELLES, so
+    the lift rotors themselves push forward as they rotate. This configuration has no
+    tilt -- its rotors only hold the weight up while the nose prop does all the
+    pushing, and that prop is sized for CRUISE DRAG. Nothing asked whether it can
+    accelerate the aircraft at all until 2026-09-02, when the verified ArduPilot
+    finding (3-0, wiki + ArduPlane/quadplane.cpp) made the clock explicit:
+    Q_TRANS_FAIL bounds the attempt at a parameter range of 0-20 s and then aborts to
+    QLand or QRTL.
+
+    Measured on the confirmed aircraft: 5.25 N at cruise, needing 17.9 m/s. At a flat
+    5.25 N that is 57 s -- nearly 3x the firmware ceiling. It only fits because a
+    propeller makes much more thrust at V = 0 (ideal disk power gives 11.8 N, 2.25x,
+    and 10.9 s). So the honest answer is a BAND whose optimistic end fits and whose
+    pessimistic end does not, and the test holds exactly that: the band must exist,
+    must bracket the truth in the right order, and the pessimistic end must still be
+    flagged as not fitting -- because the day it silently "fits" is the day someone
+    stopped modelling the static thrust and started assuming it.
+    """
+    import dataclasses
+    from tiltrotor.flight import (lift_cruise_transition_time, TRANS_FAIL_CEILING_S)
+    from tiltrotor.config import TiltConfig
+
+    inp = _inp()
+    res = mission.evaluate(DV, inp)
+    assert res.feasible, res.reason
+    t = lift_cruise_transition_time(DV, inp, res)
+    assert t["applicable"], t.get("reason")
+
+    assert t["thrust_static_ideal_N"] > t["thrust_cruise_N"], (
+        "a propeller makes MORE thrust at V=0 than at cruise; the static estimate is "
+        "the whole reason the transition fits at all")
+    assert 1.5 < t["static_over_cruise"] < 4.0, (
+        f"static/cruise thrust ratio {t['static_over_cruise']:.2f} is outside anything "
+        "actuator-disk theory produces for this class -- check the disk power solve")
+    assert t["t_optimistic_s"] < t["t_pessimistic_s"], "the band is inverted"
+    assert t["fits_ceiling_optimistic"], (
+        f"even the optimistic transition takes {t['t_optimistic_s']:.0f} s against the "
+        f"{TRANS_FAIL_CEILING_S:.0f} s ArduPilot ceiling -- this aircraft would be "
+        "aborted into a landing on every takeoff")
+    assert not t["fits_ceiling_pessimistic"], (
+        f"the PESSIMISTIC bound now reports {t['t_pessimistic_s']:.0f} s, inside the "
+        f"{TRANS_FAIL_CEILING_S:.0f} s ceiling. That would mean the nose prop can "
+        "transition the aircraft on cruise thrust alone, which would be excellent news "
+        "-- and is far more likely to mean the pessimistic model stopped being "
+        "pessimistic. Re-derive before believing it")
+
+    # a tilting configuration must be sent to the other model, not silently answered
+    f2 = dataclasses.replace(inp, tilt=TiltConfig.FRONT2)
+    other = lift_cruise_transition_time(DV, f2, mission.evaluate(DV, f2))
+    assert not other["applicable"] and "simulate_transition" in other["reason"]
+
+
+def test_blade_parking_is_a_single_point_of_failure_and_the_margin_is_thin():
+    """The drag model ASSUMES the ESC parks the blades. Measure what that assumption buys.
+
+    `STOPPED_BLADE_CD = 0.15` is the parked value; the measured evidence behind the
+    parking requirement is a 7.7x drag-area ratio between parallel and perpendicular
+    blades, i.e. ~1.16 unparked. Sweeping `stopped_blade_cd` on the confirmed aircraft
+    (2026-09-02): it tolerates 0.190 -- 1.3x -- and at 0.40 it is 2.4 over penalty.
+    Unparked it does not close at all: the mass spiral runs until the blade cannot
+    hover its own thrust.
+
+    That is a requirement with a consequence, which is the only kind worth writing
+    down. This test holds the thinness of the margin, because a version where sloppy
+    parking is survivable is a version whose stopped-rotor drag has gone soft.
+    """
+    import dataclasses
+    from tiltrotor import optimize
+    from tiltrotor.config import TiltConfig
+
+    # THE CONFIRMED AIRCRAFT, not the module fixture. `_inp()` is a payload-1.4 probe
+    # that already carries 0.80 of penalty, so a margin measured on it would be
+    # measuring the fixture rather than the design that got locked.
+    dv = DesignVars(span_m=2.0, aspect_ratio=11.580, taper=0.428, sweep_deg=1.80,
+                    twist_deg=-4.56, rotor_radius_m=0.1354, airfoil="naca4412")
+    _b = DesignInputs(tilt=TiltConfig.LIFT_CRUISE, n_wings=1)
+    base = dataclasses.replace(_b, rotor_solidity=0.0891, rotor_tip_speed_ms=133.9,
+                               motor_shear_stress_Pa=8.38e3,
+                               mission=dataclasses.replace(_b.mission, payload_kg=1.0))
+
+    def pen_at(cd):
+        i = dataclasses.replace(base, stopped_blade_cd=cd)
+        r = mission.evaluate(dv, i)
+        return (optimize._constraint_penalty(dv, i, r) if r.feasible else float("inf"))
+
+    assert pen_at(0.15) == 0.0, (
+        "the design does not close at its own assumed parking quality (Cd 0.15)")
+    assert pen_at(0.40) > 0.5, (
+        f"blades parked ~45 deg off (Cd 0.40) now cost only {pen_at(0.40):.3f} of "
+        "penalty. Either the stopped-rotor drag model has softened or the aircraft "
+        "grew a lot of margin -- find out which before relaxing the requirement")
+    assert pen_at(1.16) > 1.0, (                       # the measured 7.7x, unparked
+        "an UNPARKED rotor set is being reported as a flyable aircraft; that is the "
+        "failure the parking requirement exists to prevent")
+
+    # and the margin is THIN -- that is the point worth holding
+    tol = 0.15
+    while tol < 1.16 and pen_at(round(tol + 0.01, 2)) == 0.0:
+        tol = round(tol + 0.01, 2)
+    assert tol < 0.30, (
+        f"the design now tolerates a stopped-blade Cd of {tol:.2f} ({tol / 0.15:.1f}x "
+        "the parked value) with no penalty. It was 1.3x; a big jump means the drag or "
+        "the mass margin moved, and the dossier's parking warning quotes the number")
