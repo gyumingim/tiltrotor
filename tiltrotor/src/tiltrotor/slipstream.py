@@ -51,15 +51,49 @@ from .config import ETA_TAIL_CLEAN as ETA_T_CLEAN   # one baseline, shared with
                                                    # stability_buildup and jsbsim_fdm
 
 
+def disk_geometry(dv, inp, res) -> dict:
+    """WHICH disk propels this configuration, how big, and where -- one source.
+
+    This module was written for the wing-mounted tractor arrangement, where the
+    powered rotors are the tilting ones out on the booms. LIFT_CRUISE propels with a
+    SINGLE NOSE PROP on the centreline, of its own (smaller) radius, and every
+    geometric answer below changes with it: measured 2026-09-02 on the confirmed
+    aircraft, the old code put the wake in two annuli at y = 0.19-0.45 m and called
+    21% of the tail washed, when the real wake is one disk centred on y = 0 covering
+    the tail's inboard half. Same aeroplane, wake on the wrong side of the tail.
+
+    Returns radius, longitudinal station (in the layout's wing-LE frame), the lateral
+    centres of the disks, and how many there are.
+    """
+    from .config import TiltConfig
+    from .layout import nominal_fuselage_m, rotor_positions_m, compute_layout
+    from .mission import _n_stopped_rotors
+    _, fus_w, _, _, _ = nominal_fuselage_m(dv, inp)
+    if getattr(inp, "tilt", None) == TiltConfig.LIFT_CRUISE:
+        lay = compute_layout(dv, inp, res)
+        return {"radius_m": float(getattr(inp, "cruise_prop_radius_m", 0.127)),
+                "x_disk_m": lay.x_cg_mm / 1000.0 - lay.fus_len_mm / 2000.0,  # the nose
+                "y_centres_m": [0.0],            # centreline tractor
+                "n_disks": 1, "source": "nose cruise propeller"}
+    rotors = rotor_positions_m(dv, fus_w)
+    powered = max(1, inp.n_rotors - _n_stopped_rotors(inp))
+    xs = sorted(set(round(x, 6) for x, _ in rotors))
+    x_front = xs[0] if xs else 0.0
+    ys = sorted(set(y for x, y in rotors if abs(x - x_front) < 1e-6))
+    return {"radius_m": dv.rotor_radius_m, "x_disk_m": x_front,
+            "y_centres_m": ys, "n_disks": powered,
+            "source": "wing/boom-mounted tilting rotors"}
+
+
 def slipstream_state(dv, inp, res, n_powered: int | None = None,
                      rho: float = 1.225) -> dict:
     """Speed ratio, contracted radius and spanwise reach of the cruise slipstream."""
-    from .mission import _n_stopped_rotors
     V = inp.mission.cruise_speed_ms
-    R = dv.rotor_radius_m
+    _g = disk_geometry(dv, inp, res)
+    R = _g["radius_m"]
     A = math.pi * R * R
     if n_powered is None:
-        n_powered = max(1, inp.n_rotors - _n_stopped_rotors(inp))
+        n_powered = _g["n_disks"]
     thrust_total = res.mtow_kg * 9.81 / max(res.cruise_LD, 1e-6)
     t_per = thrust_total / n_powered
     tc = t_per / (0.5 * rho * A * V * V)
@@ -97,6 +131,7 @@ def wake_at(dv, inp, res, x_downstream_m: float, rho: float = 1.225) -> dict:
     V = inp.mission.cruise_speed_ms
     R = dv.rotor_radius_m
     st = slipstream_state(dv, inp, res, rho=rho)
+    R = disk_geometry(dv, inp, res)["radius_m"]
     w_far = V * (math.sqrt(max(1.0 + st["thrust_coefficient"], 0.0)) - 1.0)
     w_d = 0.5 * w_far
     x = max(0.0, float(x_downstream_m))
@@ -118,20 +153,16 @@ def wing_effect(dv, inp, res, oswald_e: float | None = None) -> dict:
     single net number would hide that.
     """
     from .config import OSWALD_E
-    from .layout import nominal_fuselage_m, rotor_positions_m
     oswald_e = OSWALD_E if oswald_e is None else float(oswald_e)
     st = slipstream_state(dv, inp, res)
-    # The pod width the aircraft actually has, not one from a hard-coded 0.5 L battery:
-    # it sets the boom lateral station, which is what decides wake/tail overlap.
-    _, fus_w, _, _, _ = nominal_fuselage_m(dv, inp)
-    rotors = rotor_positions_m(dv, fus_w)
+    g = disk_geometry(dv, inp, res)
     # The wake AT THE WING, not the hover far wake: at the quarter chord it has expanded
     # to 148 mm, not the 107 mm the hover contraction gave, so the washed span is 30% of
     # the span rather than 21%. Both the radius and the dynamic pressure are still
     # developing this close behind the disk.
-    x_wing = 0.25 * dv.mean_chord_m - min(x for x, _ in rotors)
+    x_wing = 0.25 * dv.mean_chord_m - g["x_disk_m"]
     wk = wake_at(dv, inp, res, x_wing)
-    washed_span = 2.0 * wk["radius_m"] * st["n_powered"]
+    washed_span = 2.0 * wk["radius_m"] * g["n_disks"]
     frac = min(1.0, washed_span / dv.span_m)
     dq = wk["dynamic_pressure_ratio"] - 1.0
 
@@ -152,7 +183,7 @@ def wing_effect(dv, inp, res, oswald_e: float | None = None) -> dict:
         "net_drag_change": net,
         "drag_margin_carried": getattr(inp, "drag_margin", 1.35) - 1.0,
         "negligible_vs_drag_margin": abs(net) < 0.1 * (getattr(inp, "drag_margin", 1.35) - 1.0),
-        "rotor_positions": rotors,
+        "disk": g,
     }
 
 
@@ -164,13 +195,13 @@ def tail_in_slipstream(dv, inp, res) -> dict:
     and the slipstream is an annulus around each boom, so the two can pass each other by
     a couple of centimetres.
     """
-    from .layout import AR_HTAIL, main_tail, nominal_fuselage_m, rotor_positions_m
+    from .layout import AR_HTAIL, main_tail
     st = slipstream_state(dv, inp, res)
-    # The pod width the aircraft actually has, not one from a hard-coded 0.5 L battery:
-    # it sets the boom lateral station, which is what decides wake/tail overlap.
-    _, fus_w, _, _, _ = nominal_fuselage_m(dv, inp)
-    rotors = rotor_positions_m(dv, fus_w)
-    by = max(abs(y) for _, y in rotors) if rotors else 0.0
+    g = disk_geometry(dv, inp, res)
+    # Lateral centre of the wake. A boom-mounted pair sits at +/-by, so the wake is an
+    # annulus the tail can pass INSIDE of; a nose tractor sits at y = 0, so its wake
+    # covers the tail's ROOT and cannot be missed at all.
+    by = max((abs(y) for y in g["y_centres_m"]), default=0.0)
 
     tail = main_tail(dv, inp)
     if tail is None:
@@ -182,7 +213,7 @@ def tail_in_slipstream(dv, inp, res) -> dict:
 
     from .layout import compute_layout
     lay = compute_layout(dv, inp, res)
-    x_tail = lay.tail_x_ac_mm / 1000.0 - min(x for x, _ in rotors)
+    x_tail = lay.tail_x_ac_mm / 1000.0 - g["x_disk_m"]
     wk = wake_at(dv, inp, res, x_tail)
     r_c = wk["radius_m"]
     inner, outer = max(0.0, by - r_c), by + r_c
@@ -210,4 +241,76 @@ def tail_in_slipstream(dv, inp, res) -> dict:
                  "effectiveness, so the powered static margin is larger than the "
                  "clean-air one the tail is sized to -- the tail is deliberately sized "
                  "power-off, because that is the case it must still stabilise in."),
+    }
+
+
+# --- POWER-ON longitudinal stability: the two effects, and they oppose ---------------
+# A tractor propeller does two things to static margin and this module used to report
+# only the flattering one.
+#
+#   STABILISING   the wake washes the tail, which flies in higher dynamic pressure, so
+#                 eta_t rises (measured on the confirmed aircraft: 0.90 -> 1.09, a 21%
+#                 gain in tail effectiveness, because a NOSE prop's wake lands on the
+#                 tail ROOT and cannot be missed).
+#   DESTABILISING the disk itself carries a normal force ahead of the CG. NACA TR-711
+#                 (VERIFIED 3-0, 2026-09-01) folds this into its conceptual stability
+#                 equation as an empirical term built from propeller dimensions -- the
+#                 same shape as its fuselage term -- with the coefficient K_p = 0.65,
+#                 and the report explicitly warns 0.65 "was derived for conventional
+#                 tractor arrangements and may not hold for pusher or unconventional
+#                 layouts". A nose tractor is exactly the conventional case.
+#
+# HONEST SCOPE, and it is the reason this is REPORTED and not wired into tail sizing:
+# the verification confirmed the COEFFICIENT and the term's existence from a summary of
+# TR-711's equation, not the equation's exact algebraic form. The normalisation used
+# below (divide by the wing lift-curve slope, mirroring how this repo already turns
+# `fuselage_Cm_alpha` into a neutral-point shift) is the consistent reading, and it puts
+# the answer at a few percent of MAC -- the same order as the body couple. Read as a
+# raw dCm/dCL contribution instead it would be ~24% of MAC, which would make every
+# nose-prop model aeroplane of this proportion statically unstable, and they demonstrably
+# fly. That disagreement is the check that says which reading is right; anyone wiring
+# this into sizing should read TR-711's equation itself first.
+PROP_NORMAL_FORCE_K_P = 0.65        # NACA TR-711, tractor propellers
+
+
+def power_on_stability(dv, inp, res) -> dict:
+    """Both propeller effects on the neutral point, netted, in fractions of MAC."""
+    from .layout import compute_layout, main_tail, TAIL_ARM_FACTOR
+    from .stability_buildup import downwash_gradient
+
+    g = disk_geometry(dv, inp, res)
+    lay = compute_layout(dv, inp, res)
+    S, MAC, AR = dv.wing_area_m2, dv.mean_chord_m, dv.aspect_ratio
+    CLa_w = 2.0 * math.pi * AR / (AR + 2.0)
+
+    # (1) prop-plane normal force: destabilising, and it grows with disk area and arm
+    D = 2.0 * g["radius_m"]
+    l_p = abs(lay.x_cg_mm / 1000.0 - g["x_disk_m"])      # CG to prop plane
+    shift_prop = -(g["n_disks"] * PROP_NORMAL_FORCE_K_P * D * D * l_p
+                   / (S * MAC * CLa_w))                   # negative = forward
+
+    # (2) slipstream on the tail: stabilising, through the tail term it multiplies
+    tail = main_tail(dv, inp)
+    shift_wash = 0.0
+    if tail is not None:
+        t = tail_in_slipstream(dv, inp, res)
+        de_da = downwash_gradient(AR, dv.taper, TAIL_ARM_FACTOR * MAC, dv.span_m,
+                                  tail_height_m=0.0, sweep_c4_deg=dv.sweep_deg)
+        V_H = tail.V_H if hasattr(tail, "V_H") else 0.0
+        clean = V_H * t["eta_t_clean"] * (1.0 - de_da)
+        powered = V_H * t["eta_t_powered"] * (1.0 - de_da)
+        shift_wash = powered - clean                      # positive = aft = stabilising
+
+    net = shift_prop + shift_wash
+    return {
+        "prop_normal_force_shift_mac": shift_prop,
+        "slipstream_tail_shift_mac": shift_wash,
+        "net_power_on_shift_mac": net,
+        "prop_arm_m": l_p, "prop_diameter_m": D, "n_disks": g["n_disks"],
+        "disk_source": g["source"],
+        "note": ("power-ON neutral-point shift against the power-off design point. "
+                 "The tail is sized POWER-OFF (it must stabilise the glide), so a "
+                 "negative net here is margin the aircraft loses only while thrusting "
+                 "-- report it, do not bank it. K_p normalisation is the consistent "
+                 "reading of TR-711's summary, not its equation read directly."),
     }

@@ -134,3 +134,86 @@ if __name__ == "__main__":
         fn()
         print(f"PASS {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
+
+
+def test_the_wake_is_centred_where_the_propelling_disk_actually_is():
+    """LIFT_CRUISE propels with a nose prop; this module was written for boom rotors.
+
+    Measured 2026-09-02 before the fix: the wake was placed in two annuli at
+    y = 0.19-0.45 m (the boom stations) and 21% of the tail was called washed --
+    on an aircraft whose only turning propeller sits on the centreline. A nose
+    prop's wake lands on the tail ROOT and cannot be missed; the outboard tips are
+    the part that stays clean. Same aeroplane, wake on the wrong side of the tail.
+
+    The radius was wrong too: the lift rotor's (0.135 m) instead of the cruise
+    prop's (0.127 m), for a disk the lift rotor is not.
+    """
+    import dataclasses
+    from tiltrotor.config import TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=11.58, taper=0.428, sweep_deg=1.8,
+                    twist_deg=-4.56, rotor_radius_m=0.1354, airfoil="naca4412")
+    _b = DesignInputs(tilt=TiltConfig.LIFT_CRUISE, n_wings=1)
+    inp = dataclasses.replace(_b, rotor_solidity=0.0891, rotor_tip_speed_ms=133.9,
+                              motor_shear_stress_Pa=8.38e3,
+                              mission=dataclasses.replace(_b.mission, payload_kg=1.0))
+    res = mission.evaluate(dv, inp)
+    assert res.feasible, res.reason
+
+    g = slipstream.disk_geometry(dv, inp, res)
+    assert g["n_disks"] == 1 and g["y_centres_m"] == [0.0], (
+        f"the propelling disk is at {g['y_centres_m']} -- a nose tractor is on the "
+        "centreline")
+    assert abs(g["radius_m"] - inp.cruise_prop_radius_m) < 1e-9, (
+        f"wake radius {g['radius_m']:.4f} m is not the cruise prop's "
+        f"{inp.cruise_prop_radius_m:.4f} m -- the lift rotor is not what is turning")
+
+    t = slipstream.tail_in_slipstream(dv, inp, res)
+    assert t["slipstream_inner_y_m"] == 0.0, (
+        "a centreline wake starts at the tail root, not at an inboard annulus edge")
+    assert t["overlap_fraction_of_tail"] > 0.35, (
+        f"only {t['overlap_fraction_of_tail']:.1%} of the tail is washed by a wake "
+        "centred on it; that is the boom-mounted geometry answering again")
+
+    # FRONT2 keeps the annulus: its disks are out on the booms
+    f2 = dataclasses.replace(inp, tilt=TiltConfig.FRONT2)
+    g2 = slipstream.disk_geometry(dv, f2, mission.evaluate(dv, f2))
+    assert max(abs(y) for y in g2["y_centres_m"]) > 0.1, "FRONT2 lost its boom stations"
+
+
+def test_the_two_propeller_stability_effects_are_both_reported_and_oppose():
+    """Reporting only the flattering one would be the optimism this repo exists to remove.
+
+    A tractor prop RAISES tail effectiveness (its wake washes the tail) and LOWERS the
+    neutral point (normal force on the disk, ahead of the CG). Measured on the
+    confirmed aircraft: -4.42% MAC from the disk against +4.32% from the wash, netting
+    -0.10% -- the power-on margin is 0.1490 against the 0.1500 it is sized to.
+
+    The near-cancellation has a reason (both terms grow with disk area and arm), but it
+    is far tighter than either term's accuracy, so what is locked here is the MECHANISM:
+    both present, opposite in sign, and the same order. A version that reports only the
+    gain would pass a test written around the net.
+    """
+    import dataclasses
+    from tiltrotor.config import TiltConfig
+
+    dv = DesignVars(span_m=2.0, aspect_ratio=11.58, taper=0.428, sweep_deg=1.8,
+                    twist_deg=-4.56, rotor_radius_m=0.1354, airfoil="naca4412")
+    _b = DesignInputs(tilt=TiltConfig.LIFT_CRUISE, n_wings=1)
+    inp = dataclasses.replace(_b, rotor_solidity=0.0891, rotor_tip_speed_ms=133.9,
+                              motor_shear_stress_Pa=8.38e3,
+                              mission=dataclasses.replace(_b.mission, payload_kg=1.0))
+    res = mission.evaluate(dv, inp)
+    assert res.feasible, res.reason
+
+    d = slipstream.power_on_stability(dv, inp, res)
+    prop, wash = d["prop_normal_force_shift_mac"], d["slipstream_tail_shift_mac"]
+    assert prop < 0, "the prop-plane normal force must move the neutral point FORWARD"
+    assert wash > 0, "propwash on the tail must move it AFT"
+    ratio = abs(prop) / abs(wash) if wash else float("inf")
+    assert 0.4 < ratio < 2.5, (
+        f"the two effects are {abs(prop):.4f} and {abs(wash):.4f} MAC -- no longer the "
+        "same order, so the cancellation that makes the power-on margin safe has gone")
+    assert abs(d["net_power_on_shift_mac"]) < 0.05, (
+        f"net power-on shift {d['net_power_on_shift_mac']:+.4f} MAC would move the "
+        "static margin by a third of itself; that is a design question, not a report")
