@@ -327,6 +327,23 @@ class DesignInputs:
     # Battery pack electrical spec (for the discharge-current / C-rate check — a
     # VTOL pack must deliver the hover/takeoff *current*, not just store the energy).
     battery_cells_S: int = 6              # LiPo cells in series (pack voltage = 3.7*S)
+    # NUMBER OF PACKS. The tool sized one pack and charged one pack: a single battery
+    # is a single point of failure feeding four lift motors, and every commercial
+    # aircraft this project was benchmarked against splits it. Two packs in parallel
+    # on a diode/ideal-diode bus let one fail without taking the hover down, at the
+    # cost of the second pack's connectors, wiring and imbalance margin -- which is
+    # what `battery_pack_penalty_frac` charges. 1 keeps every existing result.
+    n_battery_packs: int = 1
+    # Mass penalty per EXTRA pack, as a fraction of pack mass: connectors, a second
+    # BMS/current path, and the capacity you cannot use because the packs never
+    # discharge perfectly evenly. 8% is the conceptual-design figure; it is an input
+    # because nobody here has weighed one.
+    battery_pack_penalty_frac: float = 0.08
+    # FLIGHT TERMINATION (parachute). Regulators increasingly expect one for BVLOS in
+    # this class. Modelled as mass only -- deployment dynamics are out of scope and
+    # saying so is the point. Typical small-UAV ballistic chute: 250-400 g all-in for
+    # a 5-8 kg aircraft. 0 = none fitted, which is the current aircraft.
+    parachute_kg: float = 0.0
     battery_c_rating: float = 25.0        # available continuous C-rating of the pack
     battery_peak_factor: float = 1.5     # takeoff/gust burst current vs steady hover
     landing_gear: bool = False            # off by default (make your own gear)
@@ -415,6 +432,12 @@ class DesignVars:
     # increment is NOT claimed, it is reported in `stability_buildup` as the thing this
     # tool does not compute.
     wing_z_frac: float = 0.0
+    # TAIL INCIDENCE, degrees, stabiliser chord relative to the fuselage datum. A tail
+    # set at the angle it actually flies at trims the aircraft with zero elevator, and
+    # elevator held against a mis-set tail is trim drag carried for the whole cruise.
+    # Negative (leading edge down) is the usual setting on a conventional layout,
+    # because the tail carries download to balance a nose-down wing moment.
+    tail_incidence_deg: float = 0.0
 
     @property
     def wing_area_m2(self) -> float:

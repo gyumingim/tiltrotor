@@ -231,7 +231,8 @@ def _cruise_prop_efficiency(dv, inp, weight_N: float, drag_N: float, rho: float,
            round(float(getattr(inp, "cruise_prop_radius_m", 0.127)), 4),
            round(float(getattr(inp, "cruise_prop_advance_ratio", 0.65)), 4),
            round(float(getattr(inp, "stopped_blade_cd", None) or -1.0), 4),
-           str(getattr(inp, "cruise_prop_position", "nose")))
+           str(getattr(inp, "cruise_prop_position", "nose")),
+           int(inp.n_battery_packs), round(float(inp.parachute_kg), 4))
     hit = _PROP_CACHE.get(key)
     if hit is not None:
         return hit
@@ -747,7 +748,10 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
 
           energy_Wh = (cruise_P * endurance_h + hover_P * hover_h
                        + trans_P * trans_h + climb_P * climb_h)
-          batt_kg = weights.battery_mass_kg(energy_Wh / (1 - m.reserve_fraction))  # (8) reserve
+          batt_kg = weights.battery_mass_kg(                                  # (8) reserve
+              energy_Wh / (1 - m.reserve_fraction),
+              n_packs=int(inp.n_battery_packs),
+              pack_penalty_frac=float(inp.battery_pack_penalty_frac))
           # The pod has to hold the battery it actually carries, so its group mass is
           # part of THIS fixed point rather than a number chosen before it. It used to
           # be sized once, from a hard-coded 0.5 L battery volume -- a pod far too small
@@ -766,7 +770,8 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
                   pass
           new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg,
                                      inp.material, tail_kg, inp.structure_calibration,
-                                     fuselage_kg=fuselage_kg, n_wings=inp.n_wings)
+                                     fuselage_kg=fuselage_kg, n_wings=inp.n_wings,
+                                     parachute_kg=float(inp.parachute_kg))
 
           if abs(new_mtow - mtow) < tol:
               mtow = new_mtow

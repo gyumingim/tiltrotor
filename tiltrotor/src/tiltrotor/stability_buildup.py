@@ -167,6 +167,116 @@ def fuselage_Cm_alpha_multhopp(fus_len_m: float, fus_width_m: float,
     return (math.pi / 2.0) * total / (wing_area_m2 * mac_m)
 
 
+def stall_progression(dv, inp, res, n_stations: int = 21) -> dict:
+    """Where the wing stalls FIRST, root or tip -- and by how much margin.
+
+    The difference is not academic. A wing that stalls at the ROOT loses lift inboard
+    where the ailerons are not, so it drops its nose with the roll control still
+    working: recoverable, and what every certification-minded designer aims for. A wing
+    that stalls at the TIP loses the aileron first and drops a WING. At 5.8 kg and
+    50 m that is the difference between a go-around and a write-off, and this tool had
+    no opinion on it: `CLmax` was a single number for the whole wing.
+
+    Method, and it is deliberately simple because the fidelity does not support more.
+    A VLM cannot see past stall, so this does not predict the stall -- it compares each
+    section's LOCAL lift coefficient against the section CLmax and reports which runs
+    out first:
+
+        cl(y) ~ CL * (elliptic loading) / (local chord / mean chord)
+        margin(y) = cl_max_section / cl(y)
+
+    Taper is what drives it: a tapered wing carries the same elliptic-ish load on a
+    smaller tip chord, so the tip section works harder. Washout (`twist_deg`, negative)
+    is the classic fix -- it takes angle of attack out of the tip -- and it is a design
+    variable here, so this function is what makes it MEAN something. Sweep adds an
+    outboard load shift that is NOT modelled (it needs a real spanwise solve), and it
+    is stated rather than approximated: on this aircraft sweep is ~2 deg and negligible;
+    on a swept wing this function would be optimistic and should not be trusted.
+    """
+    import numpy as np
+    from .geometry import _trapezoid_chords
+
+    b = float(dv.span_m)
+    S = float(dv.wing_area_m2)
+    lam = float(dv.taper)
+    c_root, c_tip = _trapezoid_chords(S, b, lam)
+    c_mean = S / b
+    CL = float(res.cruise_CL)
+    twist_tip = float(dv.twist_deg)          # negative = washout
+    CLa_2d = 2.0 * np.pi                     # per rad, thin-airfoil (section slope)
+    AR_eff = float(dv.aspect_ratio)
+
+    # section CLmax: the wing CLmax the rest of the tool uses, referred to a section.
+    # A 3-D wing reaches less than its section does; using the wing value as the
+    # SECTION limit is therefore conservative in the safe direction (it says the
+    # sections are closer to stalling than they are).
+    from .aero import cruise_polar
+    from .geometry import build_airplane
+    try:
+        pol = cruise_polar(build_airplane(dv, inp.n_wings),
+                           inp.mission.cruise_speed_ms, inp.mission.altitude_m)
+        cl_max_section = float(np.max(pol["CL"]))
+    except Exception:
+        cl_max_section = 1.2
+
+    # STATIONS STOP AT 0.90 SPAN, and that is a statement about the model rather than
+    # a convenience. Right at the tip the elliptic load goes to zero while the washout
+    # term does not, so the simple superposition used here drives cl negative there --
+    # measured -0.07 at eta 0.98 on the confirmed aircraft. A real wing does not carry
+    # download at the tip in level cruise; what is missing is the induced angle, which
+    # needs a spanwise circulation solve (lifting line at minimum). The last 10% of
+    # span is therefore OUTSIDE this method, and the aileron -- the reason tip stall
+    # matters -- lives inboard of it anyway.
+    eta = np.linspace(0.0, 0.90, n_stations)          # 0 root .. 0.90 span
+    chord = c_root + (c_tip - c_root) * eta
+    ell = np.sqrt(np.clip(1.0 - eta ** 2, 0.0, None))  # elliptic spanload shape
+    ell = ell / np.trapezoid(ell, eta)                 # normalise to unit area
+
+    # WASHOUT ACTS ON ANGLE OF ATTACK, NOT ON THE LIFT COEFFICIENT. The first version
+    # subtracted CLa*twist*eta straight off `cl_local`, which drove the tip to
+    # cl = -0.21 -- a wing carrying DOWNforce at the tip in level cruise, which it is
+    # not. The washout is a twist distribution the aircraft then trims around: the
+    # whole wing flies at a higher alpha so the total still integrates to CL, and what
+    # washout really does is REDISTRIBUTE load inboard.
+    #
+    # So apply it as a shape change and re-normalise to conserve CL. The relative
+    # incidence deficit at each station is twist*eta; converting to a load shape with
+    # the section slope and re-scaling keeps the total lift the aircraft actually needs.
+    # The wing trims to a root angle of attack alpha_r; each station flies at
+    # alpha_r + twist*eta and carries cl = CLa_3d * (alpha_r + twist*eta) * (induced
+    # shape). Solving for alpha_r from the required CL is what keeps the tip positive:
+    # washout does not remove lift from the aeroplane, it moves the aeroplane to a
+    # higher alpha and moves the LOAD inboard. Scaling `shape` by 1/CL (the first fix)
+    # made the washout term explode at low CL and clipped the tip to exactly zero --
+    # a wing that carries nothing at the tip in level cruise, which it does not.
+    CLa_3d = CLa_2d * AR_eff / (AR_eff + 2.0)
+    base_shape = ell * (c_mean / chord)                    # induced load distribution
+    d_alpha = np.radians(twist_tip) * eta                  # negative outboard
+    # alpha_r such that the area-weighted local lift integrates back to CL
+    num = np.trapezoid((base_shape * 0.0 + 1.0) * CLa_3d * d_alpha * chord / c_mean, eta)
+    den = np.trapezoid(CLa_3d * base_shape * chord / c_mean, eta)
+    alpha_r = (CL - num) / max(den, 1e-9)
+    cl_local = CLa_3d * (base_shape * alpha_r + d_alpha)
+
+    margin = np.where(cl_local > 1e-6, cl_max_section / cl_local, np.inf)
+    i_first = int(np.argmin(margin))
+    eta_first = float(eta[i_first])
+    return {
+        "eta": eta.tolist(), "cl_local": cl_local.tolist(), "margin": margin.tolist(),
+        "cl_max_section": cl_max_section,
+        "first_stall_eta": eta_first,
+        "first_stall_margin": float(margin[i_first]),
+        "root_margin": float(margin[0]), "tip_margin": float(margin[-1]),
+        "outboard_station_limit": 0.90,
+        "root_first": bool(eta_first < 0.5),
+        "washout_deg": twist_tip,
+        "note": ("elliptic spanload over the real chord distribution plus linear "
+                 "washout; a VLM cannot see past stall so this compares MARGINS, it "
+                 "does not predict the stall. Sweep's outboard load shift is NOT "
+                 "modelled -- on a swept wing this is optimistic."),
+    }
+
+
 def downwash_gradient(aspect_ratio: float, taper: float, tail_arm_m: float,
                       span_m: float, tail_height_m: float = 0.0,
                       sweep_c4_deg: float = 0.0) -> float:

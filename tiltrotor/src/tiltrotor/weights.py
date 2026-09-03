@@ -167,8 +167,20 @@ def wing_mass_kg(dv: DesignVars, mat: MaterialSpec | None = None,
     return WING_AREAL_DENSITY * dv.wing_area_m2
 
 
-def battery_mass_kg(energy_Wh: float) -> float:
-    return energy_Wh / (BATTERY_SPECIFIC_ENERGY_WH_KG * BATTERY_USABLE_FRACTION)
+def battery_mass_kg(energy_Wh: float, n_packs: int = 1,
+                    pack_penalty_frac: float = 0.0) -> float:
+    """Battery mass for this energy, split across `n_packs`.
+
+    Splitting the same energy into two packs does not halve anything -- the cells are
+    the cells -- but it does add a second set of connectors, a second current path and
+    the capacity that goes unused because two packs never discharge evenly. That is
+    `pack_penalty_frac`, charged per EXTRA pack. The redundancy it buys (one pack can
+    fail without ending the hover) is what commercial aircraft in this class fit; the
+    tool charged for one pack and quietly assumed it never fails.
+    """
+    base = energy_Wh / (BATTERY_SPECIFIC_ENERGY_WH_KG * BATTERY_USABLE_FRACTION)
+    extra = max(0, int(n_packs) - 1)
+    return base * (1.0 + extra * float(pack_penalty_frac))
 
 
 def tail_mass_kg(tail_area_m2: float) -> float:
@@ -178,7 +190,8 @@ def tail_mass_kg(tail_area_m2: float) -> float:
 def mtow_kg(dv: DesignVars, payload_kg: float, battery_kg: float,
             rotor_mass_kg: float, mat: MaterialSpec | None = None,
             tail_kg: float = 0.0, calibration: float = 1.0,
-            fuselage_kg: float | None = None, n_wings: int = 1) -> float:
+            fuselage_kg: float | None = None, n_wings: int = 1,
+            parachute_kg: float = 0.0) -> float:
     """Close the weight buildup.
 
     When ``fuselage_kg`` is given (the physical printed pod+boom group from
@@ -192,7 +205,11 @@ def mtow_kg(dv: DesignVars, payload_kg: float, battery_kg: float,
     # and the BOM lists it. It is NOT scaled by `calibration`, which calibrates printed
     # structure against a weighed build; a pultruded rod is bought at its catalogue mass.
     struct = calibration * (wing_mass_kg(dv, mat, n_wings) + tail_kg) + spar_mass_kg(dv, n_wings)
-    fixed = payload_kg + battery_kg + struct + rotor_mass_kg + AVIONICS_MASS_KG
+    # A flight-termination system is real mass on the aircraft the day it is fitted.
+    # It was not in the buildup at all, so "does a parachute fit in the margin?" had
+    # no answer -- the classic uncharged-hardware gap (see the carbon spar, 2026-08-29).
+    fixed = (payload_kg + battery_kg + struct + rotor_mass_kg + AVIONICS_MASS_KG
+             + max(0.0, float(parachute_kg)))
     if fuselage_kg is not None:
         return fixed + calibration * fuselage_kg          # physical pod+boom, no circularity
     return fixed / (1.0 - calibration * FUSELAGE_MASS_FRACTION)

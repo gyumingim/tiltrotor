@@ -204,6 +204,107 @@ def control_surfaces(dv, inp, res, lay) -> dict:
     return out
 
 
+def hover_wind_limit(dv, inp, res, tilt_limit_deg: float = 20.0) -> dict:
+    """Steady wind the aircraft can hold station in while hovering, m/s.
+
+    THE number commercial datasheets in this class publish as their VTOL limit --
+    Vertical Technologies quotes 9 m/s for takeoff/landing against 14 m/s in cruise
+    (verified 3-0, 2026-09-02) -- and this tool never computed it. Hover was modelled
+    as a still-air power problem, so the one condition that actually stops an operator
+    flying had no number.
+
+    The mechanism is simple and needs no new physics. To hold station in wind the
+    aircraft tilts into it until the horizontal component of rotor thrust equals the
+    airframe's drag at that wind speed:
+
+        tan(theta) = D(V_w) / W,      D = q S_ref_eq CDA_total
+
+    Two things then bound it, and the smaller wins:
+
+      * ATTITUDE: past `tilt_limit_deg` the aircraft is no longer hovering so much as
+        flying sideways -- the payload stops pointing where it was aimed, the lift
+        rotors start ingesting their own wake edgewise, and the flight controller's
+        small-angle assumptions weaken. 20 deg is a conventional operating limit for
+        this class; it is an INPUT here because it is a judgement, not a law.
+      * THRUST: total thrust must still cover W/cos(theta) plus the drag, against the
+        installed T_max the control-margin target sizes.
+
+    Honest scope: steady wind, quasi-steady trim, no gust penetration and no rotor
+    edgewise-flow model (a rotor in translation makes MORE thrust for the same power,
+    so ignoring that is conservative). Turbulence and rotor-wake recirculation near
+    the pad are what actually bite in the field and neither is here.
+    """
+    from .layout import compute_layout, nominal_fuselage_m
+    import aerosandbox as asb
+    rho = float(asb.Atmosphere(altitude=inp.mission.altitude_m).density())
+    W = res.mtow_kg * G
+    T_max = TW_CONTROL_TARGET * W
+
+    # DRAG AREA IN HOVER, and it is not the cruise one. The first version of this
+    # function used the cruise drag area (0.012 m^2) and returned a 40 m/s wind limit
+    # against the 9 m/s a real aircraft of this class publishes -- a factor of four,
+    # which is what said the model was wrong rather than the aircraft remarkable.
+    #
+    # A hovering aircraft is a BLUFF BODY, not a streamlined one, and the area it
+    # presents grows as it tilts into the wind: at tilt theta the wind sees the wing's
+    # PLANFORM area by sin(theta) plus the fuselage/boom side area by cos(theta).
+    # At 20 deg that is 0.18 m^2 against 0.012 -- fifteen times. Cd ~ 1.2 is the
+    # flat-plate value; a tilted wing at 70-85 deg of local incidence is exactly that.
+    lay = compute_layout(dv, inp, res)
+    L_f, W_f, H_f, _v, _fin = nominal_fuselage_m(dv, inp)
+    a_side = L_f * H_f + 4.0 * (lay.boom_len_mm / 1000.0) * 0.024   # body + booms
+    a_plan = dv.wing_area_m2
+    CD_BLUFF = 1.2
+
+    def cda_at_tilt(theta_rad):
+        return CD_BLUFF * (a_plan * math.sin(theta_rad) + a_side * math.cos(theta_rad))
+
+    tan_lim = math.tan(math.radians(float(tilt_limit_deg)))
+
+    def drag_at(v, theta_rad=None):
+        """Drag at wind speed v. Tilt is solved with the drag it causes (fixed point):
+        more tilt exposes more planform, which raises drag, which needs more tilt."""
+        th = 0.0 if theta_rad is None else theta_rad
+        for _ in range(40):
+            d = 0.5 * rho * v * v * cda_at_tilt(th)
+            th_new = math.atan2(d, W)
+            if abs(th_new - th) < 1e-9:
+                break
+            th = th_new
+        return 0.5 * rho * v * v * cda_at_tilt(th)
+
+    lo, hi = 0.0, 40.0
+    for _ in range(60):                      # attitude-bounded wind speed
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if drag_at(mid) / W <= tan_lim else (lo, mid)
+    v_attitude = lo
+
+    lo, hi = 0.0, 40.0
+    for _ in range(60):                      # thrust-bounded wind speed
+        mid = 0.5 * (lo + hi)
+        d = drag_at(mid)
+        ok = math.hypot(W, d) <= T_max
+        lo, hi = (mid, hi) if ok else (lo, mid)
+    v_thrust = lo
+
+    v = min(v_attitude, v_thrust)
+    return {
+        "wind_limit_ms": v,
+        "wind_limit_kmh": 3.6 * v,
+        "attitude_bound_ms": v_attitude,
+        "thrust_bound_ms": v_thrust,
+        "binding": "attitude" if v_attitude <= v_thrust else "thrust",
+        "tilt_limit_deg": float(tilt_limit_deg),
+        "tilt_at_limit_deg": math.degrees(math.atan2(drag_at(v), W)),
+        "hover_drag_area_m2": cda_at_tilt(math.atan2(drag_at(v), W)),
+        "side_area_m2": a_side, "planform_area_m2": a_plan,
+        "note": ("steady wind, quasi-steady trim. No gust penetration, no edgewise "
+                 "rotor model (which would help), no wake recirculation near the pad "
+                 "(which would hurt). Commercial reference: DeltaQuad publishes 9 m/s "
+                 "for takeoff/landing against 14 m/s in cruise."),
+    }
+
+
 def hover_thrust_check(dv, inp, res) -> dict:
     """Disk loading and the motor max-thrust needed for VTOL control margin."""
     R = dv.rotor_radius_m

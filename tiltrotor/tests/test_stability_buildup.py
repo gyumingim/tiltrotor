@@ -443,3 +443,67 @@ def test_dihedral_and_incidence_reach_the_aircraft_and_move_the_right_things():
         f"Cnb went {cnb0:+.5f} -> {cnb4:+.5f}, so the trade has vanished and one of the "
         "two derivatives is not being computed from the same geometry")
     assert sp4 > sp0, f"spiral time-constant {sp0:.1f} -> {sp4:.1f} s: dihedral should lengthen it"
+
+
+def test_the_wing_stalls_at_the_root_and_washout_is_what_makes_it():
+    """Root-first or tip-first is the difference between a nose drop and a wing drop.
+
+    A wing that stalls inboard loses lift where the ailerons are not, so it pitches
+    down with roll control intact. A wing that stalls at the TIP loses the aileron
+    first and drops a wing. The tool had no opinion: CLmax was one number for the
+    whole wing, so `twist_deg` -- a design variable the optimiser moves freely -- had
+    no consequence anywhere. It does now.
+
+    Measured 2026-09-03 on the confirmed aircraft: with its -4.56 deg of washout the
+    first station to run out of margin is at 9% span (root-first, safe); take the
+    washout away and it moves to 58% span and the wing goes tip-first. The taper is
+    what drives it -- 0.428 puts a small chord where the elliptic load still wants
+    lift -- and washout is the classic fix. So the aircraft's twist is not incidental.
+
+    Two honest scopes are locked here as well, because a model whose limits are not
+    tested will be trusted past them:
+      * stations stop at 0.90 span. Right at the tip the elliptic load goes to zero
+        while the washout term does not, and simple superposition drives cl negative
+        (measured -0.07 at 0.98 before the limit was set). The missing piece is the
+        induced angle, which needs a real spanwise solve.
+      * every local cl must be POSITIVE. A level-cruise wing does not carry download,
+        and the two earlier versions of this function both produced tips that did.
+    """
+    import dataclasses
+    from tiltrotor.config import TiltConfig
+    from tiltrotor.mission import evaluate
+    from tiltrotor.stability_buildup import stall_progression
+
+    def dv_at(**kw):
+        base = dict(span_m=2.0, aspect_ratio=11.58, taper=0.428, sweep_deg=1.8,
+                    twist_deg=-4.56, rotor_radius_m=0.1354, airfoil="naca4412")
+        return DesignVars(**{**base, **kw})
+
+    _b = DesignInputs(tilt=TiltConfig.LIFT_CRUISE, n_wings=1)
+    inp = dataclasses.replace(_b, rotor_solidity=0.0891, rotor_tip_speed_ms=133.9,
+                              motor_shear_stress_Pa=8.38e3,
+                              mission=dataclasses.replace(_b.mission, payload_kg=1.0))
+
+    dv = dv_at()
+    res = evaluate(dv, inp)
+    assert res.feasible, res.reason
+    d = stall_progression(dv, inp, res)
+
+    assert d["root_first"], (
+        f"the confirmed aircraft now stalls first at {d['first_stall_eta']:.2f} span. "
+        "Tip-first means it drops a wing instead of its nose, and its washout is "
+        "supposed to prevent exactly that")
+    assert min(d["cl_local"]) > 0.0, (
+        f"a station carries cl = {min(d['cl_local']):+.3f} in level cruise. A wing does "
+        "not pull down at any station here; the washout is being applied to the lift "
+        "coefficient instead of to the angle of attack again")
+    assert d["outboard_station_limit"] <= 0.95, (
+        "the model claims stations past 0.95 span, where its superposition breaks down")
+
+    flat = stall_progression(dv_at(twist_deg=0.0), inp, evaluate(dv_at(twist_deg=0.0), inp))
+    assert not flat["root_first"], (
+        f"with the washout removed the wing still stalls root-first (at "
+        f"{flat['first_stall_eta']:.2f}). Then washout is not what is buying the safe "
+        "progression and the aircraft's -4.56 deg has no justification")
+    assert flat["first_stall_eta"] > d["first_stall_eta"] + 0.2, (
+        "removing washout must move the first stall outboard by a visible margin")

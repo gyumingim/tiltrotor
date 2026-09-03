@@ -109,8 +109,20 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
     # Energy: battery from sized energy + suggested cell count.
     energy_Wh = res.battery_kg * weights.BATTERY_SPECIFIC_ENERGY_WH_KG * weights.BATTERY_USABLE_FRACTION
     cap_mAh = energy_Wh / voltage * 1000
-    rows.append(BomRow("Energy", "Battery (LiPo)", 1, res.battery_kg * 1000,
-                       f"{cells}S ~{cap_mAh:.0f}mAh ({energy_Wh:.0f}Wh)"))
+    # PACK COUNT is a real part count: two packs is two connectors, two current paths
+    # and two things to charge. `weights.battery_mass_kg` already charges the mass
+    # penalty; this is the line a builder orders from.
+    _np = max(1, int(inp.n_battery_packs))
+    rows.append(BomRow("Energy", "Battery (LiPo)", _np, res.battery_kg * 1000 / _np,
+                       f"{cells}S ~{cap_mAh / _np:.0f}mAh each"
+                       f" ({energy_Wh:.0f}Wh total"
+                       + (", parallel-redundant" if _np > 1 else "") + ")"))
+    # Flight-termination system, when one is fitted. Charged in `weights.mtow_kg`, so
+    # it has to appear here or the BOM-vs-MTOW closure opens by exactly its mass.
+    _para = float(inp.parachute_kg)
+    if _para > 0:
+        rows.append(BomRow("Safety", "Parachute / FTS", 1, _para * 1000,
+                           "ballistic recovery, BVLOS expectation for this class"))
 
     # Avionics
     rows.append(BomRow("Avionics", "Flight controller", 1, FC_MASS_G, ""))

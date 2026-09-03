@@ -356,3 +356,99 @@ def test_blade_parking_is_a_single_point_of_failure_and_the_margin_is_thin():
         f"the design now tolerates a stopped-blade Cd of {tol:.2f} ({tol / 0.15:.1f}x "
         "the parked value) with no penalty. It was 1.3x; a big jump means the drag or "
         "the mass margin moved, and the dossier's parking warning quotes the number")
+
+
+def test_the_hover_wind_limit_is_a_bluff_body_not_a_streamlined_one():
+    """The number commercial datasheets publish as their VTOL limit, and we had none.
+
+    Vertical Technologies quotes 9 m/s for takeoff/landing against 14 m/s in cruise
+    (verified 3-0). This tool modelled hover as a still-air power problem, so the one
+    condition that actually stops an operator flying had no number at all.
+
+    The first implementation used the CRUISE drag area and returned 40 m/s -- four
+    times any real aircraft of this class. That is the check: a hovering aircraft is a
+    BLUFF BODY presenting, at tilt theta, its wing PLANFORM by sin(theta) plus the
+    body/boom side area by cos(theta), at a flat-plate Cd. At 20 deg that is 0.29 m^2
+    against the cruise 0.012 -- twenty-four times -- and the answer lands at 9.9-10.9
+    m/s where the commercial reference is.
+
+    Locked here: the drag area must be bluff-body sized, the limit must be in the band
+    real aircraft publish, and it must RISE with the allowed tilt (more tilt buys more
+    wind) while staying attitude-bound rather than thrust-bound -- because the day it
+    becomes thrust-bound the rotors have shrunk and the reason changed.
+    """
+    from tiltrotor.flight import hover_wind_limit
+
+    inp = _inp()
+    res = mission.evaluate(DV, inp)
+    assert res.feasible, res.reason
+    d = hover_wind_limit(DV, inp, res, tilt_limit_deg=20.0)
+
+    assert d["hover_drag_area_m2"] > 10.0 * 0.012, (
+        f"hover drag area {d['hover_drag_area_m2']:.4f} m^2 is near the cruise value; "
+        "a hovering aircraft is not streamlined and the wind limit will come out "
+        "several times too high")
+    assert 4.0 < d["wind_limit_ms"] < 20.0, (
+        f"hover wind limit {d['wind_limit_ms']:.1f} m/s is outside anything published "
+        "for this class (DeltaQuad: 9 m/s). Check the drag area before believing it")
+    assert d["binding"] == "attitude", (
+        f"the wind limit is now {d['binding']}-bound. It was attitude-bound: the "
+        "aircraft runs out of acceptable tilt long before it runs out of thrust, and "
+        "a switch means the rotors or the drag area moved a long way")
+    hi = hover_wind_limit(DV, inp, res, tilt_limit_deg=30.0)
+    assert hi["wind_limit_ms"] > d["wind_limit_ms"], (
+        "allowing more tilt must buy more wind; the trade has inverted")
+
+
+def test_battery_redundancy_and_a_parachute_are_charged_where_they_are_fitted():
+    """Two gaps with the same shape: hardware every commercial aircraft in this class
+    carries, that this tool could not represent at all.
+
+    A single battery feeding four lift motors is a single point of failure; every
+    benchmarked aircraft splits it. A flight-termination system is a BVLOS expectation.
+    Neither existed as an input, so "does a parachute fit in the margin?" had no
+    answer -- the same uncharged-hardware gap as the carbon spar that put 350 g back
+    on this aircraft in August.
+
+    Measured 2026-09-03: a second pack costs +241 g (its own connectors, current path
+    and imbalance allowance, then the mass spiral), a 300 g chute costs +661 g -- a
+    growth factor of 2.2. Fitting both does not converge, and that is a real answer
+    about a 7 kg aircraft rather than a failure to model it.
+
+    What is locked: both reach the weight closure, both appear in the BOM, and the
+    BOM still equals the aircraft. A part charged in mass but missing from the parts
+    list opens the closure by exactly its own mass, which is how the spar was found.
+    """
+    import dataclasses
+    from tiltrotor import bom
+
+    base = _inp()
+    r0 = mission.evaluate(DV, base)
+    assert r0.feasible, r0.reason
+
+    two = dataclasses.replace(base, n_battery_packs=2)
+    r2 = mission.evaluate(DV, two)
+    assert r2.feasible, r2.reason
+    assert r2.battery_kg > r0.battery_kg * 1.02, (
+        f"a second pack moved battery mass {r0.battery_kg:.4f} -> {r2.battery_kg:.4f} kg; "
+        "splitting a pack is not free and the penalty is not reaching the sizing")
+    items2 = [(r.item, r.qty) for r in bom.compute_bom(DV, two, r2)]
+    assert ("Battery (LiPo)", 2) in items2, (
+        f"the BOM still lists one battery for a two-pack aircraft: {items2}")
+
+    chute = dataclasses.replace(base, parachute_kg=0.30)
+    rc = mission.evaluate(DV, chute)
+    assert rc.feasible, rc.reason
+    assert rc.mtow_kg > r0.mtow_kg + 0.30, (
+        f"a 300 g parachute moved MTOW only {1000 * (rc.mtow_kg - r0.mtow_kg):.0f} g; "
+        "it must at minimum carry its own weight, and on this aircraft the mass "
+        "spiral roughly doubles it")
+    rows_c = bom.compute_bom(DV, chute, rc)
+    assert any("Parachute" in r.item for r in rows_c), "the FTS is charged but not listed"
+
+    for tag, res_, inp_ in (("2 packs", r2, two), ("parachute", rc, chute)):
+        tot = sum(r.total_mass_g for r in bom.compute_bom(DV, inp_, res_))
+        gap = tot / (1000 * res_.mtow_kg) - 1
+        assert abs(gap) < 5e-4, (
+            f"{tag}: BOM {tot:.1f} g vs MTOW {1000 * res_.mtow_kg:.1f} g "
+            f"({gap * 100:+.3f}%) -- new hardware opened the closure")

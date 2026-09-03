@@ -84,9 +84,15 @@ def _full_airplane(dv: DesignVars, inp: DesignInputs, x_cg_mac: float | None = N
 
     c_h, b_h = t.c_h_mm / 1000, t.b_h_mm / 1000
     xh = x_cg + arm - 0.25 * c_h
+    # TAIL INCIDENCE. The stabiliser was built at zero incidence, so AVL was always
+    # shown a tail set exactly along the fuselage datum -- and a tail set at the angle
+    # it actually flies at trims the aircraft with zero elevator, while a mis-set one
+    # is elevator deflection (and trim drag) carried for the whole cruise. Negative is
+    # the usual setting: the tail carries download against a nose-down wing moment.
+    _i_t = float(getattr(dv, "tail_incidence_deg", 0.0) or 0.0)
     htail = asb.Wing(name="Htail", symmetric=True, xsecs=[
-        asb.WingXSec(xyz_le=[xh, 0, 0], chord=c_h, airfoil=fin_af),
-        asb.WingXSec(xyz_le=[xh, b_h / 2, 0], chord=c_h, airfoil=fin_af)])
+        asb.WingXSec(xyz_le=[xh, 0, 0], chord=c_h, twist=_i_t, airfoil=fin_af),
+        asb.WingXSec(xyz_le=[xh, b_h / 2, 0], chord=c_h, twist=_i_t, airfoil=fin_af)])
 
     c_v, h_v = t.c_v_mm / 1000, t.b_v_mm / 1000
     xv = x_cg + arm - 0.25 * c_v
@@ -135,11 +141,16 @@ def _ctrl_airplane(dv: DesignInputs, inp: DesignInputs, elev=0.0, rud=0.0):
                                hinge_point=0.65)]
     else:
         xh = x_cg + arm - 0.25 * c_h
+        # Same tail incidence as `_avl_airplane` above. The two AVL models in this file
+        # describing different aeroplanes is a defect this repo has already paid for
+        # once (2026-08-29, surface positions); incidence must not become the second.
+        _i_t = float(getattr(dv, "tail_incidence_deg", 0.0) or 0.0)
         htail = asb.Wing(name="Htail", symmetric=True, xsecs=[
-            asb.WingXSec(xyz_le=[xh, 0, 0], chord=c_h, airfoil=fin, control_surfaces=[
-                asb.ControlSurface(name="elev", symmetric=True, deflection=elev,
-                                   hinge_point=0.65)]),
-            asb.WingXSec(xyz_le=[xh, b_h / 2, 0], chord=c_h, airfoil=fin)])
+            asb.WingXSec(xyz_le=[xh, 0, 0], chord=c_h, twist=_i_t, airfoil=fin,
+                         control_surfaces=[
+                             asb.ControlSurface(name="elev", symmetric=True,
+                                                deflection=elev, hinge_point=0.65)]),
+            asb.WingXSec(xyz_le=[xh, b_h / 2, 0], chord=c_h, twist=_i_t, airfoil=fin)])
     c_v, h_v = t.c_v_mm / 1000, t.b_v_mm / 1000
     if n_wings == 2:
         # the fin goes where `layout.tandem_fin` sizes it and `solid` draws it -- the
