@@ -34,8 +34,8 @@ def _mesh_wing_inp(dv, inp, res, out_dir: Path, size_max=14.0):
     # full-area planform models a wing this aeroplane does not have (see
     # geometry.panel_chords -- the same defect the beam/shell/composite modules had).
     _n_panels = max(1, int(getattr(inp, "n_wings", 1) or 1))
-    wing = solid._wing(dv, dv.wing_area_m2 / _n_panels, 0.0, spar_channel=False)
-    V_mm3 = float(wing.volume)
+    wing = solid._wing(dv, dv.wing_area_m2 / _n_panels, 0.0, spar_channel=False,
+                       mat=inp.material)
     step = out_dir / "wing.step"
     bd.export_step(wing, str(step))
     gmsh.initialize()
@@ -49,8 +49,49 @@ def _mesh_wing_inp(dv, inp, res, out_dir: Path, size_max=14.0):
     gmsh.option.setNumber("Mesh.ElementOrder", 2)          # quadratic tets (C3D10)
     gmsh.model.mesh.generate(3)
     gmsh.write(str(out_dir / "mesh.inp"))
+    # [2026-09-03 DEFECT FIX] The volume MUST come from the mesh, not from
+    # `wing.volume`. `_prep` turns it into the body-force acceleration
+    #     accel = F_N / (rho * V)
+    # and CalculiX then applies rho * V_MESH * accel, so the total load is the intended
+    # manoeuvre lift ONLY if V is the mesh's own volume. It was not: measured on the
+    # reference wing, OCC reported 2174.70 cm3 against the tet mesh's 5092.72 -- a
+    # factor of 2.34 -- so the wing was being pulled at 463.9 N where 198.1 N was
+    # intended, **+134%**, and every 3-D FEM stress and deflection this module has ever
+    # reported was inflated by that. (OCC's `Shape.volume` is simply not trustworthy on
+    # these spline-section lofts: a loft of a CONSTANT section 1000 mm long, whose
+    # volume is unambiguously area*length, comes back 24% low, and a mirrored Compound
+    # appears to count one half. A `Box` reports exactly right.) The mesh volume also
+    # agrees with a hand integral of the section areas to ~1%, which is what settles
+    # which of the two is wrong.
+    V_mm3 = _tet_mesh_volume_mm3(gmsh)
     gmsh.finalize()
     return V_mm3
+
+
+def _tet_mesh_volume_mm3(gmsh) -> float:
+    """Volume of the generated 3-D mesh, summed over its tetrahedra.
+
+    Quadratic (C3D10) tets are integrated on their four CORNER nodes: gmsh writes the
+    corners first in each element's node list, and a straight-sided quadratic tet has
+    exactly its linear tet's volume. Curved mid-side nodes would make this a slight
+    under-estimate; gmsh does not curve them at these settings.
+    """
+    import numpy as np
+    tags, coords, _ = gmsh.model.mesh.getNodes()
+    xyz = {int(t): coords[3 * i:3 * i + 3] for i, t in enumerate(tags)}
+    total = 0.0
+    for etype, _etags, enodes in zip(*gmsh.model.mesh.getElements(dim=3)):
+        n_per = {4: 4, 11: 10}.get(int(etype))      # TET4, TET10
+        if n_per is None:
+            continue
+        for row in np.array(enodes).reshape(-1, n_per):
+            a, b, c, d = (xyz[int(n)] for n in row[:4])
+            total += abs(np.dot(np.subtract(b, a),
+                                np.cross(np.subtract(c, a),
+                                         np.subtract(d, a)))) / 6.0
+    if total <= 0:
+        raise RuntimeError("meshed wing has no volume — cannot set the body force")
+    return float(total)
 
 
 def _parse_nodes(mesh_inp: Path):

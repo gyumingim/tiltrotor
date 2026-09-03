@@ -118,7 +118,7 @@ def machupx_cruise(dv: DesignVars, inp: DesignInputs, res: Result) -> dict:
     # apples-to-apples: SAME wing-only geometry through AeroSandbox VLM+AeroBuildup.
     # (Result.cruise_LD is the WHOLE aircraft — fuselage/tail/margin — not comparable.)
     from .geometry import build_airplane
-    ap = build_airplane(dv, 1)
+    ap = build_airplane(dv, 1, material=inp.material)
     aa = np.array(alphas)
     ab = asb.AeroBuildup(airplane=ap,
                          op_point=asb.OperatingPoint(atmosphere=atmo, velocity=V, alpha=aa)).run()

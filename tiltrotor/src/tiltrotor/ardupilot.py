@@ -20,7 +20,7 @@ _FRAME_CLASS = {3: 7, 4: 1, 6: 2}   # ArduPilot Q_FRAME_CLASS: Tri/Quad/Hexa
 
 
 def _stall_speed(dv: DesignVars, inp: DesignInputs, res) -> float:
-    ap = build_airplane(dv, n_wings=inp.n_wings)
+    ap = build_airplane(dv, n_wings=inp.n_wings, material=inp.material)
     polar = aero.cruise_polar(ap, inp.mission.cruise_speed_ms, inp.mission.altitude_m,
                               _cruise_extra_CDA(dv, inp))
     clmax = float(np.max(polar["CL"]))

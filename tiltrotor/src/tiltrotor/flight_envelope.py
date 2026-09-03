@@ -92,7 +92,7 @@ def _clmax(dv, inp) -> tuple[float, float]:
     if hit is not None:
         return hit
 
-    ap = build_airplane(dv, n_wings=inp.n_wings)
+    ap = build_airplane(dv, n_wings=inp.n_wings, material=inp.material)
     polar = aero.cruise_polar(ap, inp.mission.cruise_speed_ms, inp.mission.altitude_m,
                               _cruise_extra_CDA(dv, inp))
     out = (float(np.max(polar["CL"])), float(polar["s_ref"]))

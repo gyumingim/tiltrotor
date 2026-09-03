@@ -51,7 +51,7 @@ def compute_constraint_diagram(dv: DesignVars, inp: DesignInputs, res: Result) -
     Vc = m.cruise_speed_ms
 
     # CLmax and profile CD0 from a quick polar
-    ap = build_airplane(dv, n_wings=inp.n_wings)
+    ap = build_airplane(dv, n_wings=inp.n_wings, material=inp.material)
     polar = aero.cruise_polar(ap, Vc, m.altitude_m, _cruise_extra_CDA(dv, inp))
     CLmax = float(np.max(polar["CL"]))
     CD0 = float(np.min(polar["CD"])) * inp.drag_margin

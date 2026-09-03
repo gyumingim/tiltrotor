@@ -163,7 +163,8 @@ def _gather(dv, inp, res) -> tuple[dict, dict]:
     run("mission", lambda: mission_capability.mission_capability(dv, inp, res))
     run("bemt", lambda: bemt.ideal_vs_linear_blade(dv, inp, res))
     run("polar", lambda: aero.cruise_polar(
-        build_airplane(dv, n_wings=inp.n_wings), inp.mission.cruise_speed_ms,
+        build_airplane(dv, n_wings=inp.n_wings, material=inp.material),
+        inp.mission.cruise_speed_ms,
         inp.mission.altitude_m, _cruise_extra_CDA(dv, inp)))
 
     # --- aerodynamics / flight envelope ---

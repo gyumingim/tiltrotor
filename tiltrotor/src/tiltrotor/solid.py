@@ -28,15 +28,39 @@ MM = 1000.0
 _TAIL_AF = "naca0012"
 
 
-def _section_face(airfoil: str, chord_mm: float, y_mm: float, x_le_mm: float) -> bd.Face:
+def _section_face(airfoil: str, chord_mm: float, y_mm: float, x_le_mm: float,
+                  mat=None, z_scale: float = 1.0, tip_blend: float = 0.0) -> bd.Face:
     """Planar airfoil section at spanwise station y (X-Z plane), as a face.
 
     SMOOTH geometry: a B-SPLINE through the airfoil coordinates (not a Polyline) —
     a polyline section makes every loft a band of FLAT ruled facets that end up as
     real faceted geometry in the STEP (the visible "staircase" on curved skins).
-    The spline keeps the sharp trailing edge by closing with a straight segment."""
-    from .airfoils import resolve
+    The spline closes the trailing edge with a straight segment.
+
+    `mat` (a MaterialSpec) opens the trailing edge to what THIS chord can actually
+    print — see `airfoils.with_printable_te`. Passing None keeps the catalogue section,
+    which on this aircraft is 0.26-0.60 mm at the trailing edge against an 0.80 mm
+    minimum wall, i.e. not manufacturable. It stays optional only so the tail and the
+    fairing can opt in separately; the wing always passes it.
+
+    `z_scale` shrinks the section in thickness only (chord untouched) and is what the
+    rounded WINGTIP CAP is built from — scaling thickness alone keeps the projected
+    planform, so the built wing's area still equals the b^2/AR the analysis used.
+    Thickness is scaled FIRST and the trailing edge opened after, so every cap section
+    carries a printable TE too rather than inheriting a scaled-down one.
+    """
+    from .airfoils import (hoerner_tip_section, open_trailing_edge,
+                           printable_te_over_chord, resolve)
     coords = resolve(airfoil).coordinates  # unit-chord (x, z); custom section aware
+    if z_scale != 1.0:
+        import numpy as _np
+        coords = _np.array(coords, dtype=float)
+        coords[:, 1] = coords[:, 1] * float(z_scale)
+    if tip_blend > 0.0:
+        coords = hoerner_tip_section(coords, tip_blend)
+    if mat is not None:
+        coords = open_trailing_edge(
+            coords, printable_te_over_chord(chord_mm / MM, mat))
     pts = [(float(x * chord_mm + x_le_mm), float(y_mm), float(z * chord_mm))
            for x, z in coords]
     # thin to <=80 spline points (keep ends): 160-pt knot vectors made OCC's
@@ -55,12 +79,112 @@ def _section_face(airfoil: str, chord_mm: float, y_mm: float, x_le_mm: float) ->
         return bd.make_face(bd.Polyline(*pts, close=True))   # robust fallback
 
 
+TIP_CAP_SECTIONS = 7          # sections used to sweep the tip up
+# Spanwise run of the Hoerner tip, in tip max-thicknesses. The source's own practical
+# range is 1-2; the mid of it keeps the upsweep gentle enough to loft cleanly.
+TIP_CAP_THICKNESSES = 1.5
+
+
+def _tip_cap_length_mm(airfoil: str, c_tip_mm: float) -> float:
+    """Spanwise length of the tip treatment: 1.5 x the tip's max thickness.
+
+    [2026-09-03] This used to be HALF the max thickness, because the tip was a
+    symmetric semicircular roll-over. It is now a HOERNER tip (see `_lofted_surface`),
+    whose published construction runs 1-2 thicknesses inboard.
+
+    Choosing it INBOARD is now a decision on merit rather than a constraint. The earlier
+    version justified it with "span is fixed at 2.000 m", which was wrong -- the user
+    released span as a variable, and the span-free re-optimisation this same day showed
+    2.0 m is where the optimiser lands on its own, not a wall. What actually has to hold
+    is that the CAD and the analysis describe one wing: the analysis integrates the
+    trapezoid `b^2/AR`, and because this tip only moves the LOWER surface the projected
+    chord is untouched at every station, so the planform matches whether the treatment
+    sits inboard or outboard. Inboard keeps the built span equal to the design span,
+    which is the simpler thing to keep true.
+    """
+    from .airfoils import resolve
+    tc = float(resolve(airfoil).max_thickness())
+    return TIP_CAP_THICKNESSES * tc * c_tip_mm
+
+
 def _lofted_surface(airfoil: str, c_root: float, c_tip: float, half_span: float,
-                    x_le_root: float, sweep_off: float, mirror: bool = True):
-    """Loft root->tip; optionally mirror to the other side. Returns a solid."""
-    root = _section_face(airfoil, c_root, 0.0, x_le_root)
-    tip = _section_face(airfoil, c_tip, half_span, x_le_root + sweep_off)
-    half = bd.loft([root, tip])
+                    x_le_root: float, sweep_off: float, mirror: bool = True,
+                    mat=None, tip_cap: bool = False):
+    """Loft root->tip; optionally mirror to the other side. Returns a solid.
+
+    TIP CAP. The loft used to end ON the tip section — a flat cut, no cap, no rounding.
+    That is not a wing tip, it is where the model stopped. The cap here rolls the
+    surface over through the last `_tip_cap_length_mm` of semi-span by scaling section
+    THICKNESS along a circular arc while leaving the local trapezoid CHORD alone.
+    Scaling thickness only matters: the projected planform is still exactly the
+    trapezoid, so the built wing's area still equals the `b^2/AR` every other module
+    computed from, and no "the CAD is a different aeroplane" gap opens up.
+
+    The roll stops where the section reaches one minimum printable wall rather than
+    running to a zero-thickness knife edge, so the extreme tip is a small blunt land
+    that a slicer can actually make. Span is preserved to well under a print layer.
+    """
+    def _sec(c, y, zs=1.0, tb=0.0):
+        return _section_face(airfoil, c, y, x_le_root + sweep_off * y / half_span,
+                             mat=mat, z_scale=zs, tip_blend=tb)
+
+    if not tip_cap:
+        half = bd.loft([_sec(c_root, 0.0), _sec(c_tip, half_span)])
+        return half if not mirror else bd.Compound(
+            [half, bd.mirror(half, about=bd.Plane.XZ)])
+
+    from .airfoils import resolve
+    tc = float(resolve(airfoil).max_thickness())
+    cap = _tip_cap_length_mm(airfoil, c_tip)
+    y0 = half_span - cap
+    c0 = c_root + (c_tip - c_root) * (y0 / half_span)
+    min_wall = (mat.n_walls * mat.line_width_mm) if mat is not None else 0.8
+    # stop before the section closes to nothing: leave one printable wall of edge
+    blend_end = min(0.995, max(0.0, 1.0 - min_wall / max(1e-6, tc * c_tip)))
+
+    # HOERNER TIP, not a symmetric round-over. Rules 5 and 6 of his construction --
+    # "the top of the tip to remain in a level plane with the top of the wing" and
+    # "the bottom plane to be brought up in a convex curve" -- make the treatment
+    # ASYMMETRIC, and that asymmetry is the whole mechanism: the closing edge lands at
+    # the TOP of the section, which fixes the separation line there so the tip vortex
+    # leaves at the geometric tip instead of climbing onto the upper surface.
+    #
+    # The previous version rolled BOTH surfaces to the mean line. That is option (A) in
+    # the literature -- geometrically tidy, and described there as neutral-to-slightly
+    # negative because the vortex sheet leaves a rounded surface and the core migrates
+    # inboard over the top. It was chosen for a reason that turned out not to exist
+    # ("span is fixed"), so it is replaced on merit.
+    #
+    # The upsweep is CONVEX in span (rule 6): blend = 1 - cos(pi*u/2). That is zero AND
+    # zero-slope where it leaves the clean wing -- no crease at the junction -- and
+    # closes hard at the tip, which is the sharp edge the whole tip exists to make.
+    # (sin(pi*u/2) was tried first and is exactly backwards: it is CONCAVE, so it leaves
+    # the wing at maximum rate and puts the crease at the junction instead.)
+    #
+    # ONE RULED LOFT, NO BOOLEAN. A single SMOOTH loft through all these sections fails
+    # outright in OCC ("Failed to create valid loft"); lofting the run separately and
+    # fusing it makes an invalid solid across the thin sliver. Ruled costs nothing here:
+    # the main span IS a straight taper, and across an 18 mm tip six ruled steps sit far
+    # below a print layer.
+    faces = [_sec(c_root, 0.0), _sec(c0, y0)]
+    for i in range(1, TIP_CAP_SECTIONS):
+        u = i / (TIP_CAP_SECTIONS - 1)
+        y = y0 + cap * u
+        blend = blend_end * (1.0 - math.cos(0.5 * math.pi * u))   # convex upsweep
+        c_loc = c_root + (c_tip - c_root) * (y / half_span)
+        faces.append(_sec(c_loc, y, tb=blend))
+    try:
+        half = bd.loft(faces, ruled=True)
+    except Exception as exc:                       # pragma: no cover - kernel-dependent
+        # LOUD, not silent. The first version of this swallowed the failure and returned
+        # the uncapped wing, so the cap read as "built" while the geometry was identical
+        # to the old one. A fallback that hides a missing feature is worse than no
+        # fallback: it turns a build error into a silently wrong shape.
+        import warnings
+        warnings.warn(f"wing tip cap loft failed ({type(exc).__name__}: {exc}); "
+                      "falling back to the UNCAPPED tip -- the built wing is not the "
+                      "one this module describes", RuntimeWarning, stacklevel=2)
+        half = bd.loft([_sec(c_root, 0.0), _sec(c_tip, half_span)])
     if not mirror:
         return half
     other = bd.mirror(half, about=bd.Plane.XZ)
@@ -73,11 +197,17 @@ SPAR_SOCKET_CLEARANCE_MM = 0.25  # FDM clearance around the bought carbon tube
 
 
 def _wing(dv: DesignVars, area_m2: float, x_le_root_mm: float, spar_channel: bool = True,
-          lay: Layout | None = None, js: dict | None = None):
+          lay: Layout | None = None, js: dict | None = None, mat=None):
     c_root, c_tip = [c * MM for c in _trapezoid_chords(area_m2, dv.span_m, dv.taper)]
     half = dv.span_m / 2 * MM
     sweep_off = half * math.tan(math.radians(dv.sweep_deg))
-    wing = _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off)
+    # tip_cap is passed EXPLICITLY. It was briefly the default, and the horizontal
+    # stabiliser (solid.py `_tail`, which builds through the same loft) silently grew a
+    # Hoerner tip it was never given -- and its 0.8 mm swept-up sliver made the
+    # bed-splitting boolean in `printing._split_for_bed` return None on the smoke
+    # design. A wing decision must not leak into the tail through a default.
+    wing = _lofted_surface(dv.airfoil, c_root, c_tip, half, x_le_root_mm, sweep_off,
+                           mat=mat, tip_cap=True)
     if not spar_channel:
         return wing                       # solid wing (drill the spar channel yourself)
     return _wing_with_channel(dv, wing, area_m2, x_le_root_mm, lay, js)
@@ -195,25 +325,58 @@ def _tail_control_boxes(lay: Layout):
     return e_box, r_box
 
 
-WING_FAIRING_FRAC = 0.06     # fillet size as a fraction of root chord (Hoerner 4-8%)
+# Junction fillet RADIUS as a fraction of root chord -- single source in config, because
+# `weights` charges the fillet's mass from the same number and importing `solid` from
+# `weights` is a cycle. VERIFIED 2026-09-03 against Hoerner p.8-12 by reading the source,
+# not the comment that used to cite it: the number survives, the way the code applied it
+# did not (it was a chord scale, giving 1.45 mm of offset where 14.5 mm was intended).
+from .config import WING_FAIRING_FRAC   # noqa: E402  (0.06 = Hoerner's 4-8% band midpoint)
+# How far outboard the fillet dies away, in radii. A fillet is a corner blend: it decays
+# over roughly its own radius, not over half a chord.
+WING_FAIRING_DECAY_RADII = 2.0
 
 
 def _wing_root_fairings(dv: DesignVars, lay: Layout):
-    """Wing-root fairing: a MULTI-SECTION cosine-blend loft (proper fairing surface).
+    """Wing-root fairing: a cosine-blend loft that puts a REAL radius in the corner.
 
-    Sections from deep inside the pod out to the clean wing, each an airfoil scaled
-    by 1 + 2*ff*g(t) with the cosine blend g(t) = (1+cos(pi t))/2 — g has ZERO slope
-    at both ends, so the fairing leaves the pod smoothly and lands TANGENT on the
-    wing (no crease), unlike the old 2-section linear loft (slab-sided). Size ff
-    from Hoerner 4-8%-of-chord junction-fillet guidance; smooth spline sections
-    throughout. Geometry only — no drag number claimed.
+    [2026-09-03 DEFECT FIX] This function carried the right constant and applied it the
+    wrong way, twice over:
+
+      * MAGNITUDE. It scaled the section CHORD by (1 + 2*ff*g). Scaling a 242 mm chord
+        by 1.12 grows the half-thickness from 14.5 to 16.2 mm -- about 1.5 mm of surface
+        offset at the pod wall, where Hoerner's r = 0.06*c_root asks for 14.5 mm. Ten
+        times too small, and the docstring claimed the source's number while building
+        a tenth of it.
+      * EXTENT. It blended out to `fus_width/2 + 0.5*c_root` = 171 mm from the
+        centreline. A fillet is a local corner blend; it should die away over about its
+        own radius, not over half the wing.
+
+    Now the section is OFFSET outward by r*g -- chord grows by 2*r*g, thickness by the
+    same, and the leading edge eases forward by r*g -- which is what a rolling-ball
+    fillet of radius r looks like in section. g(t) = (1+cos(pi t))/2 still has zero
+    slope at both ends, so the fairing leaves the pod smoothly and lands TANGENT on the
+    clean wing with no crease.
+
+    NO DRAG NUMBER IS CLAIMED, and that is deliberate. Measured against Hoerner's own
+    junction relation this fillet is worth roughly 0.7-3 drag counts, i.e. 0.15-0.65% of
+    cruise drag -- while the tool's own `drag_margin` of 1.35 is 105-140 counts of
+    modelling slop, and the VLM cannot see a fillet at all. The justification is
+    STRUCTURAL (an acute corner at the highest-moment station) and MANUFACTURING (a
+    slicer cannot fit two perimeters into an acute corner), not drag.
+
+    Not attempted here: Hoerner's strong lever is a fairing extended >= 1 chord AFT of
+    the trailing edge (interference drag x0.10 against x0.80 for radius alone, Fig.30).
+    That is a separate body past the TE, and its only payoff is the drag this tool
+    cannot measure, so it is left undone rather than half-done.
     """
     Cr, Ct = [c * MM for c in _trapezoid_chords(dv.wing_area_m2, dv.span_m, dv.taper)]
     b2 = dv.span_m / 2 * MM
     tan_sweep = math.tan(math.radians(dv.sweep_deg))
-    ff = WING_FAIRING_FRAC
+    r = WING_FAIRING_FRAC * Cr                        # the fillet RADIUS, in mm
+    tc = float(__import__("tiltrotor.airfoils", fromlist=["resolve"])
+               .resolve(dv.airfoil).max_thickness())
     y_in = max(lay.fus_width_mm * 0.15, 1.0)          # sunk deep: always intersects pod
-    y_out = lay.fus_width_mm / 2 + 0.5 * Cr           # blend back to the wing outboard
+    y_out = lay.fus_width_mm / 2 + WING_FAIRING_DECAY_RADII * r
     n_sec = 6
     out = []
     for sgn in (1, -1):
@@ -223,11 +386,17 @@ def _wing_root_fairings(dv: DesignVars, lay: Layout):
             g = 0.5 * (1.0 + math.cos(math.pi * t))   # 1 -> 0, zero-slope both ends
             y = y_in + (y_out - y_in) * t
             c_loc = Cr - (Cr - Ct) * (y / b2)         # local wing chord at this station
-            c = c_loc * (1.0 + 2.0 * ff * g)          # enlarged near the pod
-            x = y * tan_sweep - ff * Cr * g           # LE eases forward near the pod
-            faces.append(_section_face(dv.airfoil, c, sgn * y, x))
+            off = r * g                               # surface offset at this station
+            c = c_loc + 2.0 * off
+            # thickness must grow by the same 2*off, which for a section scaled about
+            # its own chord means scaling z by more than the chord grew
+            # `_section_face` multiplies the unit z by z_scale AND by the chord, so the
+            # built thickness is tc * c * z_scale. Solve that for the thickness we want.
+            z_scale = (tc * c_loc + 2.0 * off) / max(1e-6, tc * c)
+            x = y * tan_sweep - off                   # LE eases forward by the offset
+            faces.append(_section_face(dv.airfoil, c, sgn * y, x, z_scale=z_scale))
         try:
-            out.append(bd.loft(faces))
+            out.append(bd.loft(faces, ruled=True))
         except Exception:
             try:
                 out.append(bd.loft([faces[0], faces[-1]]))   # robust 2-section fallback
@@ -535,7 +704,7 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
         # CLEAN aerodynamic shape: one continuous wing through the pod (the buried
         # carbon spar is the only internal feature). No plug-in split, no mount lugs,
         # no external bolt/pin hardware — the model shows the optimal OML, not joinery.
-        wing = _wing(dv, dv.wing_area_m2, 0.0, spar_channel=sc, lay=lay)
+        wing = _wing(dv, dv.wing_area_m2, 0.0, spar_channel=sc, lay=lay, mat=inp.material)
         # Control surfaces are NOT cut here (user direction 2026-07-21: "내가 자를게" —
         # the user cuts ailerons/elevator/rudder themselves in CAD). The wing and tail
         # ship as WHOLE smooth bodies; sizing guidance stays in flight.control_surfaces
@@ -543,16 +712,33 @@ def build_parts(dv: DesignVars, inp: DesignInputs, res: Result,
         parts["wing"] = wing
         if sc:
             parts["spar"] = _spar_rod(dv, dv.wing_area_m2, 0.0)   # carbon rod (separate)
-        # Fairing REMOVED (user decision 2026-07-21): analysis never saw it (VLM thin
-        # surface), interference drag lives in the global drag_margin; the user prefers
-        # the clean junction. _wing_root_fairings stays available if wanted later.
+        # ROOT FILLET (2026-09-03, `inp.wing_root_fillet`, default on). This reverses the
+        # 2026-07-21 removal, on a different argument: not the interference drag the VLM
+        # cannot see, but the acute printed corner at the wing-pod junction -- the
+        # highest-moment station on the airframe and a place a slicer cannot fit two
+        # perimeters. See config.DesignInputs.wing_root_fillet for both sides.
+        #
+        # Its OWN body, not fused into the pod. Fusing it there was tried and
+        # `test_the_solid_is_the_aeroplane_the_numbers_describe` caught it immediately:
+        # the fairing reaches half a root chord past the pod on each side, so the
+        # fuselage part's bounding box went 116 -> 377 mm and no longer matched
+        # `lay.fus_width_mm`. Keeping it separate also follows this function's own rule
+        # that every element is its own STEP body the builder can hide or delete.
+        # Field read directly, NOT `getattr(inp, ..., False)`: the dataclass default is
+        # True, so a False fallback would give one input two defaults -- the exact defect
+        # `test_no_getattr_default_disagrees_with_the_dataclass` exists to catch, and it
+        # caught this one within the hour.
+        if inp.wing_root_fillet:
+            fair = _wing_root_fairings(dv, lay)
+            if fair is not None:
+                parts["root_fillet"] = fair
         parts["fuselage"] = fuselage
     else:
         half_area = dv.wing_area_m2 / 2
         c_r = _trapezoid_chords(half_area, dv.span_m, dv.taper)[0] * MM
-        parts["wing_front"] = _wing(dv, half_area, 0.0, spar_channel=sc, lay=lay)
+        parts["wing_front"] = _wing(dv, half_area, 0.0, spar_channel=sc, lay=lay, mat=inp.material)
         parts["wing_rear"] = _wing(dv, half_area, REAR_WING_X_LE_OVER_ROOT * c_r,
-                                   spar_channel=sc, lay=lay)
+                                   spar_channel=sc, lay=lay, mat=inp.material)
     # A TANDEM has no `lay.tail`, but since 2026-08-29 it HAS a fin on an aft boom that
     # the analysis sizes, charges mass for and gives to AVL. Drawing the aircraft without
     # it would mean the solid is not the aeroplane the numbers describe.

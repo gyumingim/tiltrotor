@@ -213,7 +213,7 @@ def stall_progression(dv, inp, res, n_stations: int = 21) -> dict:
     from .aero import cruise_polar
     from .geometry import build_airplane
     try:
-        pol = cruise_polar(build_airplane(dv, inp.n_wings),
+        pol = cruise_polar(build_airplane(dv, inp.n_wings, material=inp.material),
                            inp.mission.cruise_speed_ms, inp.mission.altitude_m)
         cl_max_section = float(np.max(pol["CL"]))
     except Exception:

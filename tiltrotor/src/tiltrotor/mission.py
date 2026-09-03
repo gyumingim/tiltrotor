@@ -577,7 +577,7 @@ def mass_growth_factor(dv, inp, deltas=(0.05, 0.10, 0.20)) -> dict:
 
 def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
              tol: float = 1e-3) -> Result:
-    ap = build_airplane(dv, n_wings=inp.n_wings)
+    ap = build_airplane(dv, n_wings=inp.n_wings, material=inp.material)
     m = inp.mission
     atmo = aero._atmosphere(m.altitude_m)
     rho = atmo.density()
@@ -667,6 +667,12 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
         rx = [x for x, _ in rotor_positions(dv, inp)]
         boom_len_m = (max(rx) - min(rx)) + 0.10 if len(rx) > 1 else fL
         fuselage_kg = weights.fuselage_group_mass_kg(fL, fW, fH, boom_len_m, 2, inp.material)
+        # The wing-root fillets ride with the pod group. They are DRAWN by `solid` and
+        # were charged nowhere until 2026-09-03 -- 122 g of printed structure that
+        # becomes +288 g of MTOW at this design's 2.36x growth, enough on its own to
+        # take disk loading past its limit. A part that is drawn and not weighed is this
+        # project's oldest defect shape.
+        fuselage_kg += weights.root_fillet_mass_kg(dv, inp)
     except Exception:
         fuselage_kg = None
 
@@ -764,8 +770,9 @@ def evaluate(dv: DesignVars, inp: DesignInputs, max_iter: int = 40,
                   _fL, _fW, _fH, _, _ = nominal_fuselage_m(dv, inp, batt_kg)
                   _rx = [x for x, _ in rotor_positions(dv, inp, batt_kg)]
                   _bl = (max(_rx) - min(_rx)) + 0.10 if len(_rx) > 1 else _fL
-                  fuselage_kg = weights.fuselage_group_mass_kg(_fL, _fW, _fH, _bl, 2,
-                                                               inp.material)
+                  fuselage_kg = (weights.fuselage_group_mass_kg(_fL, _fW, _fH, _bl, 2,
+                                                                inp.material)
+                                 + weights.root_fillet_mass_kg(dv, inp))
               except Exception:
                   pass
           new_mtow = weights.mtow_kg(dv, m.payload_kg, batt_kg, rotor_kg,

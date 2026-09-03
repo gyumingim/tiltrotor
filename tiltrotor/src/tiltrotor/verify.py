@@ -58,7 +58,7 @@ def _full_airplane(dv: DesignVars, inp: DesignInputs, x_cg_mac: float | None = N
     """
     x_ref = (X_AC_WING if x_cg_mac is None else float(x_cg_mac)) * dv.mean_chord_m
     if not (inp.add_tail and inp.n_wings == 1):
-        ap = build_airplane(dv, n_wings=inp.n_wings)
+        ap = build_airplane(dv, n_wings=inp.n_wings, material=inp.material)
         ap.xyz_ref = [x_ref, 0, 0]
         # A TANDEM still needs a fin. Without one this geometry has no vertical surface
         # at all and AVL returns Cn_beta +0.001 against +0.060 for the monoplane -- an

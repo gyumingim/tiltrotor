@@ -1,0 +1,647 @@
+"""Refined OML for the 2026 reconnaissance quadplane — same decisions, better shape.
+
+The baseline generator (`generate_recon_vtol.py`) is a PLACEMENT check: it proves where
+things go. Its outer mould line is hand-placed ellipses, a motor cylinder sticking out
+of the pod tail, three stacked primitives for each nacelle, a fairing blob that does not
+follow the wing section, and a wing tip that is a flat cut. This file takes every
+decided number from that baseline UNCHANGED -- span, area, planform, section, stations,
+tubes, tail -- and rebuilds the surfaces as things that can be printed and flown:
+
+  * pod: LV-Haack nose / constant mid / Haack boat-tail (minimum drag for a given
+    volume), with an asymmetric section whose upper half rises to meet the wing under-
+    surface -- the shoulder IS the wing-body fairing, no separate blob -- and a tail
+    cone that closes onto the pusher motor housing instead of ending 40 mm short of it;
+  * wing: three-station Nimbus planform as decided, NACA 4415 root to tip, incidence,
+    washout and dihedral carried in the CAD, trailing edge opened to the printable
+    minimum wall, and a HOERNER tip (upper surface level, lower surface swept up to a
+    sharp top edge) over the last 1.5 tip-thicknesses;
+  * paired main spars at 15 mm vertical separation instead of 10 -- same two tubes,
+    1.9x the bending stiffness of the pair, because the parallel-axis term goes as the
+    separation squared and the 30 mm section has the room;
+  * nacelles: one lofted teardrop pylon from boom to motor cup, not a cylinder stack;
+  * boom saddles under the wing, ogive boom tail caps, thickness-tapered fin tips,
+    faired camera blisters, leg sockets.
+
+Everything is a SEPARATE body in the STEP so the builder can keep, hide or replace any
+one. Coordinate frame (mm): +X aft, +Y right, +Z up, wing-root leading edge at X=0,
+wing datum at Z = wing_z_mm.
+
+The printed mass is reported by the same shell+infill rule the sizing tool uses, against
+the 3.5 kg design point minus the BOM's electrics -- because a shape that looks better
+and busts the mass class is not better.
+"""
+from __future__ import annotations
+
+import json
+import math
+import struct
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import build123d as bd
+
+from generate_recon_vtol import MAT, P, _cylinder_axis, _swept_prop_blade   # decisions
+from tiltrotor import airfoils
+from tiltrotor.layout import haack
+from tiltrotor.solid import _section_face, export_stl_bytes
+
+OUT = ROOT / "outputs" / "recon_vtol_baseline"
+PARTS = OUT / "oml_parts"
+
+MIN_WALL = MAT.n_walls * MAT.line_width_mm              # 1.2 mm for 3 x 0.4 PETG
+CARBON_DENSITY_G_CM3 = 1.60
+
+# --- pod ---------------------------------------------------------------------------
+POD_NOSE_X = P.pod_nose_x_mm                            # -330
+POD_TAIL_X = 460.0          # was 420: the tail cone now houses the pusher motor
+POD_HALF_W = 68.0           # baseline max half-width, keeps the equipment envelope
+POD_R_DOWN = 62.0           # baseline max half-height below the centreline
+POD_NOSE_LEN = 250.0        # LV-Haack nose
+POD_TAIL_LEN = 260.0        # Haack boat-tail
+MOTOR_HOUSING_R = 20.0      # LC3536 is 35 mm dia; 1.2 mm wall + clearance
+# the shoulder: extra height above the centreline under the wing, so the pod's own
+# skin rises to the wing lower surface instead of a separate fairing body
+SHOULDER_X0, SHOULDER_X1 = -70.0, 250.0
+# --- spars -------------------------------------------------------------------------
+SPAR_SEP_MM = 15.0          # was 10; see docstring
+SPAR_MID_Z_OFF = 7.5        # pair centre above the wing datum (30% chord of a 4415)
+# --- nacelles / motors -------------------------------------------------------------
+MOTOR_R, MOTOR_H = 17.5, 36.0
+NACELLE_BASE_Z_OFF = 8.0    # boom top
+NACELLE_TOP_Z_OFF = 35.0    # motor cup base above the wing datum
+# --- legs --------------------------------------------------------------------------
+LEG_R, LEG_LEN = 5.0, 175.0
+FOOT_R, FOOT_H = 16.0, 8.0
+
+
+# ====================================================================================
+# helpers
+# ====================================================================================
+def _closed_spline_face(pts) -> bd.Face:
+    """Smooth periodic B-spline through 3-D points (same recipe as solid._ellipse_face)."""
+    try:
+        return bd.make_face(bd.Spline(*pts, *pts[:1]))
+    except Exception:
+        return bd.make_face(bd.Polyline(*pts, close=True))
+
+
+def _pod_section(x: float, half_w: float, r_down: float, r_up: float, n: int = 24):
+    """YZ section at station x: two half-ellipses sharing the horizontal axis.
+
+    Lower half radius `r_down`, upper half `r_up`; both meet the widest point with a
+    horizontal tangent, so the join is C1 and the loft stays smooth.
+    """
+    th = np.linspace(0.0, 2 * np.pi, n, endpoint=False)
+    pts = []
+    for t in th:
+        y = half_w * math.cos(t)
+        z = (r_up if math.sin(t) >= 0 else r_down) * math.sin(t)
+        pts.append((float(x), float(y), float(z)))
+    return _closed_spline_face(pts)
+
+
+def _pod_scale(x: float) -> float:
+    """Longitudinal size factor 0..1: Haack nose, constant mid, Haack boat-tail."""
+    L = POD_TAIL_X - POD_NOSE_X
+    u = (x - POD_NOSE_X) / L
+    u_nose = POD_NOSE_LEN / L
+    u_tail0 = 1.0 - POD_TAIL_LEN / L
+    base = MOTOR_HOUSING_R / POD_R_DOWN                 # closes onto the motor housing
+    if u <= u_nose:
+        return max(0.02, haack(u / u_nose))
+    if u >= u_tail0:
+        return base + (1.0 - base) * haack((1.0 - u) / (1.0 - u_tail0))
+    return 1.0
+
+
+def _wing_lower_z_at(x_mm: float, y_mm: float) -> float:
+    """Z of the wing LOWER surface at (x, y) for the ROOT-panel section (chord 200)."""
+    c = P.root_chord_mm
+    af = np.asarray(airfoils.resolve(P.airfoil).coordinates, dtype=float)
+    i_le = int(np.argmin(af[:, 0]))
+    lo = af[i_le:]                                       # LE -> TE along the lower surface
+    order = np.argsort(lo[:, 0])
+    z_unit = float(np.interp(x_mm / c, lo[order, 0], lo[order, 1]))
+    # incidence rotates the section nose-up about the LE; small angle, applied to z
+    inc = math.radians(P.wing_incidence_deg)
+    z_rot = z_unit * c * math.cos(inc) - x_mm * math.sin(inc)
+    return P.wing_z_mm + abs(y_mm) * math.tan(math.radians(P.dihedral_deg)) + z_rot
+
+
+def _shoulder_bump(x: float) -> float:
+    """Extra upper radius under the wing: 0 outside, cosine window inside."""
+    if x <= SHOULDER_X0 or x >= SHOULDER_X1:
+        return 0.0
+    u = (x - SHOULDER_X0) / (SHOULDER_X1 - SHOULDER_X0)
+    # target: the pod top meets the wing lower surface at the spar station
+    z_wing = _wing_lower_z_at(min(max(x, 0.0), P.root_chord_mm), 0.0)
+    peak = max(0.0, z_wing - POD_R_DOWN * _pod_scale(x))
+    return peak * 0.5 * (1.0 - math.cos(2 * math.pi * u)) if 0.0 < u < 1.0 else 0.0
+
+
+def _mesh_props(shape, tol=0.3, ang=0.15):
+    """(surface m2, volume cm3) from the tessellation -- Shape.volume is not trusted
+    on spline lofts (measured 24% low on a constant prism, 2026-09-03)."""
+    d = export_stl_bytes(shape, tolerance=tol, angular_tolerance=ang)
+    n = struct.unpack_from("<I", d, 80)[0]
+    raw = np.frombuffer(bytearray(d[84:84 + 50 * n]), dtype=np.uint8).reshape(n, 50)
+    f = raw[:, :48].copy().view(np.float32).reshape(n, 12).astype(np.float64)
+    t = f[:, 3:12].reshape(n, 3, 3)
+    a, b, c = t[:, 0], t[:, 1], t[:, 2]
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1).sum()
+    vol = abs(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6.0
+    return area / 1e6, vol / 1e3, d
+
+
+# Bodies that are HOLLOW enclosures (an equipment bay is a shell, not a gyroid-filled
+# solid) -- the infill term does not apply to them. Everything else printed is a filled
+# body: wing, stab, fins, saddles, pylons, caps, feet, sockets.
+HOLLOW = {"printed_pod"}
+
+
+def _printed_mass_g(area_m2: float, vol_cm3: float, hollow: bool = False,
+                    walls: int = MAT.n_walls, infill: float = MAT.infill_fraction,
+                    density: float = MAT.density_kg_m3) -> float:
+    """Shell + infill, the sizing tool's own rule, in grams.
+
+    `hollow` drops the infill term (a pod is a bay, not a filled solid); the other
+    keyword arguments let the same body be priced under a different print spec, which
+    is how the material-variant table below is produced."""
+    t = walls * MAT.line_width_mm / 1000.0
+    shell = area_m2 * t                                  # m3
+    fill = 0.0 if hollow else max(vol_cm3 / 1e6 - shell, 0.0) * infill
+    return (shell + fill) * density * 1000.0
+
+
+# ====================================================================================
+# wing
+# ====================================================================================
+def _wing_half(sign: int) -> bd.Solid:
+    """Nimbus planform + Hoerner tip, one RULED loft (a smooth loft through a swept-up
+    tip fails in OCC; ruled is exact on a straight taper anyway)."""
+    b2 = P.span_mm / 2
+    tc = float(airfoils.resolve(P.airfoil).max_thickness())
+    cap = 1.5 * tc * P.tip_chord_mm                      # Hoerner: 1-2 thicknesses
+    y_cap0 = b2 - cap
+    blend_end = min(0.995, max(0.0, 1.0 - MIN_WALL / (tc * P.tip_chord_mm)))
+
+    def chord_at(y):
+        if y <= P.straight_panel_mm:
+            return P.root_chord_mm
+        u = (y - P.straight_panel_mm) / (b2 - P.straight_panel_mm)
+        return P.root_chord_mm + (P.tip_chord_mm - P.root_chord_mm) * u
+
+    def twist_at(y):
+        if y <= P.straight_panel_mm:
+            return P.wing_incidence_deg
+        u = (y - P.straight_panel_mm) / (b2 - P.straight_panel_mm)
+        return P.wing_incidence_deg + P.washout_deg * u
+
+    stations = [0.0, P.straight_panel_mm, y_cap0]
+    N = 7
+    for i in range(1, N):
+        stations.append(y_cap0 + cap * i / (N - 1))
+    faces = []
+    for y in stations:
+        blend = 0.0
+        if y > y_cap0:
+            u = (y - y_cap0) / cap
+            blend = blend_end * (1.0 - math.cos(0.5 * math.pi * u))   # convex upsweep
+        sec = _section_face(P.airfoil, chord_at(y), sign * y, 0.0, mat=MAT,
+                            tip_blend=blend)
+        z = P.wing_z_mm + y * math.tan(math.radians(P.dihedral_deg))
+        faces.append(bd.Pos(0, 0, z) * bd.Rot(0, -twist_at(y), 0) * sec)
+    return bd.loft(faces, ruled=True)
+
+
+def _wing() -> bd.Compound:
+    return bd.Compound([_wing_half(-1), _wing_half(1)], label="printed_wing_shell")
+
+
+# ====================================================================================
+# spars
+# ====================================================================================
+def _main_spars() -> bd.Compound:
+    """Paired 10x8 tubes at 15 mm vertical separation over the straight panel, one 8 mm
+    tube through the taper. Same tubes as the baseline; the pair is 1.9x stiffer."""
+    pieces = []
+    z_mid = P.wing_z_mm + SPAR_MID_Z_OFF
+    for sign in (-1, 1):
+        axis = (0.0, sign, math.tan(math.radians(P.dihedral_deg)))
+        for z_off in (-SPAR_SEP_MM / 2, SPAR_SEP_MM / 2):
+            pieces.append(_cylinder_axis(P.spar_od_mm / 2, P.spar_reinforced_run_mm,
+                                         (P.spar_x_mm, 0.0, z_mid + z_off), axis))
+        y0 = sign * (P.spar_reinforced_run_mm - 8)
+        z0 = z_mid + P.spar_reinforced_run_mm * math.tan(math.radians(P.dihedral_deg))
+        pieces.append(_cylinder_axis(P.outer_spar_od_mm / 2,
+                                     P.span_mm / 2 - P.spar_reinforced_run_mm + 8,
+                                     (P.spar_x_mm, y0, z0), axis))
+    return bd.Compound(pieces, label="carbon_main_spars")
+
+
+def spar_pair_stiffness() -> dict:
+    """EI of the tube pair about its own mid-height, baseline vs this separation."""
+    ro, ri = P.spar_od_mm / 2, P.spar_id_mm / 2
+    I1 = math.pi * (ro ** 4 - ri ** 4) / 4
+    A = math.pi * (ro ** 2 - ri ** 2)
+    out = {}
+    for name, d in (("baseline_10mm", P.spar_pair_separation_mm), ("oml_15mm", SPAR_SEP_MM)):
+        I = 2 * I1 + 2 * A * (d / 2) ** 2
+        out[name] = {"separation_mm": d, "I_mm4": I, "EI_Nm2": 70e9 * I * 1e-12}
+    out["ratio"] = out["oml_15mm"]["I_mm4"] / out["baseline_10mm"]["I_mm4"]
+    return out
+
+
+# ====================================================================================
+# pod + pusher
+# ====================================================================================
+def _pod() -> bd.Solid:
+    xs = list(np.linspace(POD_NOSE_X + 3.0, POD_TAIL_X, 30))
+    faces = []
+    for x in xs:
+        s = _pod_scale(x)
+        hw, rd = POD_HALF_W * s, POD_R_DOWN * s
+        ru = rd + _shoulder_bump(x)
+        faces.append(_pod_section(x, max(hw, 1.5), max(rd, 1.5), max(ru, 1.5)))
+    return bd.loft(faces, ruled=False)
+
+
+def _pusher() -> dict:
+    """Motor inside the tail-cone housing, spinner continuing the cone, two blades."""
+    x_disc = P.pusher_x_mm                                # 485, the decided prop plane
+    motor = _cylinder_axis(MOTOR_R, MOTOR_H, (POD_TAIL_X - MOTOR_H + 2, 0, 0), (1, 0, 0))
+    spinner = (bd.Pos(POD_TAIL_X, 0, 0) * bd.Rot(0, 90, 0)
+               * bd.Cone(bottom_radius=MOTOR_HOUSING_R, top_radius=3.5,
+                         height=(x_disc + 20) - POD_TAIL_X))
+    blades = []
+    for angle in (0, 180):
+        blades.append(bd.Pos(x_disc, 0, 0) * bd.Rot(0, 90, 0) * bd.Rot(0, 0, angle)
+                      * _swept_prop_blade(P.pusher_radius_mm, 34, 15, 5))
+    return {"pusher_motor": motor, "pusher_spinner": spinner,
+            "pusher_prop": bd.Compound(blades)}
+
+
+# ====================================================================================
+# booms, saddles, caps, nacelles, legs
+# ====================================================================================
+def _booms() -> bd.Compound:
+    return bd.Compound([
+        _cylinder_axis(P.boom_od_mm / 2, P.boom_x_end_mm - P.boom_x_start_mm,
+                       (P.boom_x_start_mm, y, P.wing_z_mm), (1, 0, 0))
+        for y in (-P.boom_y_mm, P.boom_y_mm)], label="carbon_twin_booms")
+
+
+def _boom_saddles() -> bd.Compound:
+    """Streamlined sleeve from the boom up to the wing lower surface, over the chord."""
+    pieces = []
+    for sy in (-1, 1):
+        y = sy * P.boom_y_mm
+        faces = []
+        for x in (-25.0, 20.0, 70.0, 130.0, 190.0, 225.0):
+            xc = min(max(x, 2.0), P.root_chord_mm - 2.0)
+            z_top = _wing_lower_z_at(xc, y) + 1.5            # tuck into the skin
+            z_bot = P.wing_z_mm - P.boom_od_mm / 2 - 1.0    # wrap under the boom
+            # ends taper to the boom, middle spans boom-to-wing
+            w = 11.0 if -20.0 < x < 220.0 else 8.6
+            zc, rz = 0.5 * (z_top + z_bot), 0.5 * (z_top - z_bot)
+            if not (-20.0 < x < 220.0):
+                zc, rz = P.wing_z_mm, P.boom_od_mm / 2 + 0.6
+            faces.append(bd.Pos(0, y, zc) * _pod_section(x, w, rz, rz))
+        pieces.append(bd.loft(faces, ruled=False))
+    return bd.Compound(pieces, label="printed_boom_saddles")
+
+
+def _boom_tail_caps() -> bd.Compound:
+    pieces = []
+    for y in (-P.boom_y_mm, P.boom_y_mm):
+        pieces.append(bd.Pos(P.boom_x_end_mm, y, P.wing_z_mm) * bd.Rot(0, 90, 0)
+                      * bd.Cone(bottom_radius=P.boom_od_mm / 2 + 0.6, top_radius=2.0,
+                                height=28.0))
+    return bd.Compound(pieces, label="printed_boom_tail_caps")
+
+
+def _nacelles() -> dict:
+    pylons, motors, props = [], [], []
+    z0 = P.wing_z_mm + NACELLE_BASE_Z_OFF
+    z1 = P.wing_z_mm + NACELLE_TOP_Z_OFF
+    for x in (P.rotor_front_x_mm, P.rotor_rear_x_mm):
+        for y in (-P.boom_y_mm, P.boom_y_mm):
+            # teardrop pylon: streamwise-long footprint on the boom, round cup at the top
+            faces = []
+            for u in (0.0, 0.35, 0.7, 1.0):
+                z = z0 + (z1 - z0) * u
+                rx = 30.0 + (MOTOR_R + 1.5 - 30.0) * u
+                ry = 10.5 + (MOTOR_R + 1.5 - 10.5) * u
+                th = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+                pts = [(float(x + rx * math.cos(t)), float(y + ry * math.sin(t)), float(z))
+                       for t in th]
+                faces.append(_closed_spline_face(pts))
+            # motor cup: short cylinder the motor sits in. NOT unioned with the loft --
+            # their coincident top/bottom faces gave OCC 12 null-triangulation faces in
+            # the STL. Two clean solids in one compound tessellate without a hole.
+            cup = bd.Pos(x, y, z1 + 3.0) * bd.Cylinder(radius=MOTOR_R + 1.5, height=6.0)
+            pylons.append(bd.loft(faces, ruled=False))
+            pylons.append(cup)
+            motors.append(bd.Pos(x, y, z1 + 6.0 + MOTOR_H / 2)
+                          * bd.Cylinder(radius=MOTOR_R, height=MOTOR_H))
+            hub_z = z1 + 6.0 + MOTOR_H
+            hub = bd.Pos(x, y, hub_z + 7.0) * bd.Cone(bottom_radius=12, top_radius=7,
+                                                      height=14)
+            blades = [bd.Pos(x, y, hub_z + 14.0) * bd.Rot(0, 0, a)
+                      * _swept_prop_blade(P.rotor_radius_mm, 42, 18, 6) for a in (0, 180)]
+            props.append(bd.Compound([hub, *blades]))
+    return {"printed_nacelle_pylons": bd.Compound(pylons),
+            "lift_motors": bd.Compound(motors),
+            "lift_props": bd.Compound(props)}
+
+
+def _legs() -> dict:
+    legs, feet, sockets = [], [], []
+    for x in (P.rotor_front_x_mm, P.rotor_rear_x_mm):
+        for y in (-P.boom_y_mm, P.boom_y_mm):
+            top = P.wing_z_mm - P.boom_od_mm / 2
+            legs.append(_cylinder_axis(LEG_R, LEG_LEN, (x, y, top), (0, 0, -1)))
+            feet.append(bd.Pos(x, y, top - LEG_LEN - FOOT_H / 2)
+                        * bd.Cylinder(radius=FOOT_R, height=FOOT_H))
+            sockets.append(bd.Pos(x, y, top - 9.0) * bd.Cylinder(radius=LEG_R + 3.0,
+                                                                  height=18.0))
+    return {"carbon_landing_legs": bd.Compound(legs),
+            "printed_feet": bd.Compound(feet),
+            "printed_leg_sockets": bd.Compound(sockets)}
+
+
+# ====================================================================================
+# tail
+# ====================================================================================
+def _h_stab() -> bd.Solid:
+    z = P.wing_z_mm
+    secs = []
+    for y in (-P.tail_span_mm / 2, P.tail_span_mm / 2):
+        secs.append(bd.Pos(0, 0, z) * bd.Rot(0, -P.tail_incidence_deg, 0)
+                    * _section_face("naca0010", P.tail_chord_mm, y, P.tail_x_le_mm,
+                                    mat=MAT))
+    return bd.loft(secs)
+
+
+def _fin_section(chord: float, z: float, x_le: float, t_scale: float = 1.0) -> bd.Face:
+    """naca0012 in the X-Y plane at height z, thickness scaled (for the tip taper)."""
+    co = np.array(airfoils.resolve("naca0012").coordinates, dtype=float)
+    co[:, 1] *= t_scale
+    co = airfoils.open_trailing_edge(co, airfoils.printable_te_over_chord(chord / 1000, MAT))
+    pts = [(float(x * chord + x_le), float(zt * chord), float(z)) for x, zt in co]
+    if len(pts) > 80:
+        step = max(1, len(pts) // 80)
+        pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
+    try:
+        spline = bd.Spline(*pts)
+        edges = [spline]
+        if abs(pts[0][0] - pts[-1][0]) > 1e-9 or abs(pts[0][1] - pts[-1][1]) > 1e-9:
+            edges.append(bd.Line(pts[-1], pts[0]))
+        return bd.make_face(bd.Wire(edges))
+    except Exception:
+        return bd.make_face(bd.Polyline(*pts, close=True))
+
+
+def _fins() -> bd.Compound:
+    pieces = []
+    z0, z1 = P.wing_z_mm, P.wing_z_mm + P.fin_height_mm
+    tc = 0.12
+    cap = 1.5 * tc * P.fin_tip_chord_mm
+    t_end = max(0.06, MIN_WALL / (tc * P.fin_tip_chord_mm))
+    for y in (-P.boom_y_mm, P.boom_y_mm):
+        faces = []
+        for z in (z0, z1 - cap, z1 - cap * 0.5, z1 - cap * 0.15, z1):
+            u = (z - z0) / (z1 - z0)
+            chord = P.fin_root_chord_mm + (P.fin_tip_chord_mm - P.fin_root_chord_mm) * u
+            x_le = P.tail_x_le_mm + 15.0 * u
+            ts = 1.0
+            if z > z1 - cap:
+                v = (z - (z1 - cap)) / cap
+                ts = 1.0 - (1.0 - t_end) * (1.0 - math.cos(0.5 * math.pi * v))
+            faces.append(bd.Pos(0, y, 0) * _fin_section(chord, z, x_le, ts))
+        pieces.append(bd.loft(faces, ruled=True))
+    return bd.Compound(pieces, label="printed_twin_fins")
+
+
+# ====================================================================================
+# cameras
+# ====================================================================================
+def _cameras() -> bd.Compound:
+    nose = bd.Pos(POD_NOSE_X + 14, 0, -4) * bd.Sphere(16)
+    nose_lens = _cylinder_axis(11, 7, (POD_NOSE_X - 1, 0, -4), (-1, 0, 0))
+    # belly dome: a low loft of ellipses, bottom at z = -70
+    faces = []
+    for z, rx, ry in ((-56.0, 34.0, 26.0), (-63.0, 30.0, 23.0), (-68.0, 20.0, 15.0),
+                      (-70.0, 8.0, 6.0)):
+        th = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+        faces.append(_closed_spline_face(
+            [(float(-95 + rx * math.cos(t)), float(ry * math.sin(t)), float(z)) for t in th]))
+    belly = bd.loft(faces, ruled=False)
+    belly_lens = bd.Pos(-95, 0, -73) * bd.Cylinder(radius=14, height=6)
+    return bd.Compound([nose, nose_lens, belly, belly_lens],
+                       label="forward_and_downward_cameras")
+
+
+# ====================================================================================
+# assembly + checks + export
+# ====================================================================================
+def build_parts() -> dict:
+    parts = {"printed_pod": _pod(), "printed_wing_shell": _wing(),
+             "carbon_main_spars": _main_spars(), "carbon_twin_booms": _booms(),
+             "printed_boom_saddles": _boom_saddles(),
+             "printed_boom_tail_caps": _boom_tail_caps()}
+    parts.update(_nacelles())
+    parts.update(_pusher())
+    parts["printed_h_stab"] = _h_stab()
+    parts["printed_twin_fins"] = _fins()
+    parts["cameras"] = _cameras()
+    parts.update(_legs())
+    return parts
+
+
+BOUGHT = {"carbon_main_spars", "carbon_twin_booms", "lift_motors", "lift_props",
+          "pusher_motor", "pusher_prop", "carbon_landing_legs", "cameras"}
+
+
+def _slab_chord(w, y):
+    s = w & (bd.Pos(0, y, 0) * bd.Box(4000, 0.3, 4000))
+    b = s.bounding_box()
+    return (b.max.X - b.min.X) if b.max.X - b.min.X > 0 else 0.0
+
+
+def verify(parts: dict) -> dict:
+    wing = parts["printed_wing_shell"]
+    wb = wing.bounding_box()
+    span = wb.max.Y - wb.min.Y
+    # projected planform by chord integration over the span (both halves)
+    n = 60
+    area = 0.0
+    for i in range(n):
+        y = (i + 0.5) / n * (P.span_mm / 2)
+        area += _slab_chord(wing, y) * (P.span_mm / 2 / n)
+    area *= 2
+    # trailing edge on the built solid at three stations
+    te = {}
+    for y in (100.0, 700.0, 850.0):
+        s = wing & (bd.Pos(0, y, 0) * bd.Box(4000, 0.3, 4000))
+        b = s.bounding_box()
+        t = s & (bd.Pos(b.max.X - 0.2, y, 0) * bd.Box(0.4, 0.3, 4000))
+        tb = t.bounding_box()
+        te[f"y{int(y)}"] = float(tb.max.Z - tb.min.Z)
+    prop_plane = P.pusher_x_mm
+    htail_clear = P.tail_x_le_mm - prop_plane
+    wing_top_at_boom = _wing_lower_z_at(60.0, P.boom_y_mm) + 0.15 * P.root_chord_mm
+    hub_z = P.wing_z_mm + NACELLE_TOP_Z_OFF + 6.0 + MOTOR_H + 14.0
+    lift_clear = hub_z - wing_top_at_boom
+    assembly = bd.Compound(list(parts.values()))
+    ab = assembly.bounding_box()
+    checks = {
+        "projected_span_mm": float(span),
+        "planform_area_mm2": float(area),
+        "planform_area_target_mm2": P.wing_area_mm2,
+        "planform_error_pct": float(100 * (area / P.wing_area_mm2 - 1)),
+        "trailing_edge_mm": te, "min_wall_mm": MIN_WALL,
+        "h_tail_pusher_plane_clearance_mm": float(htail_clear),
+        "lift_prop_plane_to_wing_top_mm": float(lift_clear),
+        "assembly_bbox_mm": {"x": [float(ab.min.X), float(ab.max.X)],
+                             "y": [float(ab.min.Y), float(ab.max.Y)],
+                             "z": [float(ab.min.Z), float(ab.max.Z)]},
+        "spar_pair": spar_pair_stiffness(),
+    }
+    checks["pass"] = (abs(span - P.span_mm) < 1.0 and abs(checks["planform_error_pct"]) < 1.0
+                      and htail_clear >= 120.0 and lift_clear >= 35.0
+                      and all(v >= MIN_WALL - 0.1 for v in te.values()))
+    return checks
+
+
+def mass_report(parts: dict, meshes: dict) -> dict:
+    printed, carbon = {}, {}
+    for name, (area, vol) in meshes.items():
+        if name in BOUGHT:
+            continue
+        printed[name] = round(_printed_mass_g(area, vol, hollow=name in HOLLOW), 1)
+    # The same bodies under other print specs. The baseline's PETG / 3 walls / 6% is
+    # inherited, not decided, and the class reference (Titan Cobra, same span and MTOW)
+    # builds its entire airframe from 1.5 kg of single-wall LW-PLA. LW-PLA foams to
+    # roughly 0.5-0.8 g/cm3 depending on settings -- 0.70 is used here and is an
+    # ASSUMPTION, not a datasheet value. Thinner walls also lower skin-buckling margin
+    # (measured this morning on the other airframe: 2->1 wall took it 1.08 -> 0.07), so
+    # a lighter row is only viable with the load moved into the spars. That is what the
+    # rows are for: to show the SIZE of the gap, not to pick a spec.
+    variants = {}
+    for label, walls, infill, dens in (("PETG 3w 6% (baseline spec)", 3, 0.06, 1270.0),
+                                       ("PETG 2w 5%", 2, 0.05, 1270.0),
+                                       ("PETG 1w 3%", 1, 0.03, 1270.0),
+                                       ("PLA 1w 3%", 1, 0.03, 1240.0),
+                                       ("LW-PLA 1w 3% (Cobra spec, rho 0.70 assumed)",
+                                        1, 0.03, 700.0)):
+        tot = sum(_printed_mass_g(a, v, hollow=n in HOLLOW, walls=walls, infill=infill,
+                                  density=dens)
+                  for n, (a, v) in meshes.items() if n not in BOUGHT)
+        variants[label] = round(tot, 1)
+    # carbon by geometry (tube walls), 1.6 g/cm3
+    ro, ri = P.spar_od_mm / 2, P.spar_id_mm / 2
+    spar_pair = 4 * math.pi * (ro ** 2 - ri ** 2) * P.spar_reinforced_run_mm / 1000 * CARBON_DENSITY_G_CM3
+    outer = 2 * math.pi * (4 ** 2 - 3 ** 2) * (P.span_mm / 2 - P.spar_reinforced_run_mm + 8) / 1000 * CARBON_DENSITY_G_CM3
+    boom = 2 * math.pi * (8 ** 2 - 7 ** 2) * (P.boom_x_end_mm - P.boom_x_start_mm) / 1000 * CARBON_DENSITY_G_CM3
+    legs = 4 * math.pi * (LEG_R ** 2 - (LEG_R - 1) ** 2) * LEG_LEN / 1000 * CARBON_DENSITY_G_CM3
+    carbon = {"main_spar_pair_10x8": round(spar_pair, 1), "outer_spars_8x6": round(outer, 1),
+              "booms_16x14": round(boom, 1), "legs_10x8": round(legs, 1)}
+    # BOM electrics (RECON_VTOL_BOM_DRAFT + typical masses), for the airframe budget
+    electrics = {"motors_5x95": 475, "battery_4S_8Ah": 700, "escs_5x35": 175,
+                 "fc_gps_rx": 90, "servos_4x20": 80, "cameras": 60, "wiring_power": 90}
+    tot_print = sum(printed.values())
+    tot_carbon = sum(carbon.values())
+    tot_elec = sum(electrics.values())
+    return {"printed_g": printed, "printed_total_g": round(tot_print, 1),
+            "printed_total_by_spec_g": variants,
+            "carbon_g": carbon, "carbon_total_g": round(tot_carbon, 1),
+            "electrics_assumed_g": electrics, "electrics_total_g": tot_elec,
+            "airframe_total_g": round(tot_print + tot_carbon, 1),
+            "all_up_estimate_g": round(tot_print + tot_carbon + tot_elec, 1),
+            "design_point_g": P.design_mtow_kg * 1000,
+            "margin_to_design_point_g": round(P.design_mtow_kg * 1000
+                                              - (tot_print + tot_carbon + tot_elec), 1),
+            "rule": "shell (area x wall) + infill x remaining volume, PETG 1270 kg/m3, "
+                    "3 walls x 0.4 mm, 6% infill; carbon 1.6 g/cm3 on tube wall area; "
+                    "electrics are BOM-draft class masses, not weighed parts"}
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    PARTS.mkdir(parents=True, exist_ok=True)
+    print("[1/4] building parts ...", flush=True)
+    parts = build_parts()
+    print("[2/4] geometry checks ...", flush=True)
+    checks = verify(parts)
+    print(json.dumps({k: v for k, v in checks.items() if k != "spar_pair"}, indent=1))
+    print("      spar pair I: baseline %.0f -> oml %.0f mm4  (x%.2f)" % (
+        checks["spar_pair"]["baseline_10mm"]["I_mm4"], checks["spar_pair"]["oml_15mm"]["I_mm4"],
+        checks["spar_pair"]["ratio"]), flush=True)
+
+    print("[3/4] meshes + mass ...", flush=True)
+    meshes, manifest = {}, []
+    for name, shape in parts.items():
+        area, vol, stl = _mesh_props(shape)
+        meshes[name] = (area, vol)
+        (PARTS / f"{name}.stl").write_bytes(stl)
+        ntri = struct.unpack_from("<I", stl, 80)[0]
+        bb = shape.bounding_box()
+        manifest.append({"name": name, "triangles": ntri, "volume_cm3": round(vol, 2),
+                         "surface_m2": round(area, 5), "bought": name in BOUGHT,
+                         "bbox_min": [round(bb.min.X, 2), round(bb.min.Y, 2), round(bb.min.Z, 2)],
+                         "bbox_max": [round(bb.max.X, 2), round(bb.max.Y, 2), round(bb.max.Z, 2)]})
+        print("      %-26s %7d tri  %8.1f cm3" % (name, ntri, vol), flush=True)
+    mass = mass_report(parts, meshes)
+    print("      printed %.0f g + carbon %.0f g = airframe %.0f g; with electrics %.0f g "
+          "vs design point %.0f g  (margin %+.0f g)" % (
+              mass["printed_total_g"], mass["carbon_total_g"], mass["airframe_total_g"],
+              mass["all_up_estimate_g"], mass["design_point_g"],
+              mass["margin_to_design_point_g"]), flush=True)
+    meta = {"span_mm": P.span_mm, "total_length_mm": checks["assembly_bbox_mm"]["x"][1]
+            - checks["assembly_bbox_mm"]["x"][0],
+            "c_root_mm": P.root_chord_mm, "c_tip_mm": P.tip_chord_mm,
+            "fus_len_mm": POD_TAIL_X - POD_NOSE_X, "fus_dia_mm": 2 * POD_HALF_W,
+            "rotor_radius_mm": P.rotor_radius_mm, "rotor_lat_sep_mm": 2 * P.boom_y_mm,
+            "rotor_long_sep_mm": P.rotor_rear_x_mm - P.rotor_front_x_mm,
+            "tail_arm_mm": P.tail_x_le_mm + 0.25 * P.tail_chord_mm - 0.25 * P.root_chord_mm,
+            "mtow_kg": P.design_mtow_kg, "aspect_ratio": P.span_mm ** 2 / P.wing_area_mm2,
+            "taper": P.tip_chord_mm / P.root_chord_mm, "sweep_deg": 0.0,
+            "twist_deg": P.washout_deg, "airfoil": P.airfoil,
+            "cruise_LD": None, "static_margin": None,
+            "printed_mass_g": mass["printed_total_g"],
+            "all_up_estimate_g": mass["all_up_estimate_g"]}
+    (PARTS / "manifest.json").write_text(json.dumps({"parts": manifest, "meta": meta}, indent=1),
+                                        encoding="utf-8")
+
+    print("[4/4] STEP ...", flush=True)
+    assembly = bd.Compound(list(parts.values()), label="recon_quadplane_oml")
+    step = OUT / "recon_quadplane_oml.step"
+    bd.export_step(assembly, str(step))
+    record = {"decisions_from": "tools/generate_recon_vtol.py Baseline (unchanged)",
+              "baseline": asdict(P), "material": asdict(MAT),
+              "oml_parameters": {"pod_tail_x_mm": POD_TAIL_X, "pod_half_w_mm": POD_HALF_W,
+                                 "pod_r_down_mm": POD_R_DOWN, "nose_len_mm": POD_NOSE_LEN,
+                                 "tail_len_mm": POD_TAIL_LEN,
+                                 "motor_housing_r_mm": MOTOR_HOUSING_R,
+                                 "spar_separation_mm": SPAR_SEP_MM,
+                                 "shoulder_x_mm": [SHOULDER_X0, SHOULDER_X1]},
+              "geometry_checks": checks, "mass": mass,
+              "status": "Refined OML on the approved decisions. Geometry and mass screen "
+                        "only -- propulsion bench data, structural FEM, stability and a "
+                        "flight-test programme remain open."}
+    (OUT / "recon_quadplane_oml.json").write_text(json.dumps(record, indent=2),
+                                                  encoding="utf-8")
+    print("wrote", step, "(%.1f MB)" % (step.stat().st_size / 1e6))
+    print("OML DONE" if checks["pass"] else "OML DONE -- CHECKS FAILED")
+
+
+if __name__ == "__main__":
+    main()

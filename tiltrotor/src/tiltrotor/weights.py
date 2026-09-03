@@ -90,6 +90,61 @@ def printed_boom_mass_kg(boom_len_m: float, n_booms: int, mat: MaterialSpec) -> 
     return ann_area * boom_len_m * n_booms * mat.density_kg_m3
 
 
+# Wing-root fillet, as `solid._wing_root_fairings` actually builds it: the section is
+# offset outward by r*g over a spanwise run of 2r on each side. MEASURED on the reference
+# airframe (r = 0.06*c_root = 14.51 mm, c_root = 241.9 mm) by differencing the built
+# solid against the wing and the pod:
+#
+#     net volume  379.7 cm3      net surface  0.0675 m2
+#
+# Both scale as r * (a length) * (a length), so per side they go as r * c_root * (2r) --
+# i.e. as r^2 * c_root. The coefficients below are that measurement divided through by
+# r^2*c_root, so the model tracks a change of radius or chord instead of freezing one
+# aircraft's numbers.
+FILLET_VOLUME_COEFF = 379.7e3 / (14.51 ** 2 * 241.9)      # mm3 per mm3 of r^2*c_root
+FILLET_AREA_COEFF = 0.0675e6 / (14.51 ** 2 * 241.9)       # mm2 per mm3 of r^2*c_root
+
+
+def printed_fillet_mass_kg(r_mm: float, c_root_mm: float, mat: MaterialSpec) -> float:
+    """Printed mass of BOTH wing-root fillets, shell + infill, non-optimum included.
+
+    This exists because the fillet was added to the CAD on 2026-09-03 and NOT charged
+    anywhere -- not in weights, not in the BOM, not in mission. That is the same defect
+    the tandem fin cost this project on 2026-08-29 (142 g priced, 166 g built, ~56 g of
+    unbudgeted MTOW after growth), and it matters more here: 122 g of fillet becomes
+    +288 g of MTOW at the 2.36x growth factor, which takes disk loading from 245.7 to
+    258.0 N/m2 against a 250 limit. A part that is drawn and not weighed can bust a
+    binding constraint in silence.
+    """
+    if r_mm <= 0 or c_root_mm <= 0:
+        return 0.0
+    scale = (r_mm ** 2) * c_root_mm
+    V = FILLET_VOLUME_COEFF * scale / 1e9          # m^3
+    S = FILLET_AREA_COEFF * scale / 1e6            # m^2
+    t_shell = mat.n_walls * mat.line_width_mm / 1000.0
+    shell = S * t_shell
+    infill = max(V - shell, 0.0) * mat.infill_fraction
+    return (shell + infill) * mat.density_kg_m3 * STRUCT_NON_OPTIMUM_FACTOR
+
+
+def root_fillet_mass_kg(dv: DesignVars, inp) -> float:
+    """THE root fillet's mass for this design — 0 when it is not fitted.
+
+    One place, so `mission` and `bom` cannot disagree about whether the aircraft has
+    fillets. Reads `inp.wing_root_fillet` as a FIELD, not through a getattr default:
+    the dataclass default is what decides, and a fallback here would be a second one.
+    """
+    if not inp.wing_root_fillet:
+        return 0.0
+    from .config import WING_FAIRING_FRAC
+    from .geometry import _trapezoid_chords
+    n_panels = max(1, int(inp.n_wings or 1))
+    c_root_mm = _trapezoid_chords(dv.wing_area_m2 / n_panels, dv.span_m,
+                                  dv.taper)[0] * 1000.0
+    return n_panels * printed_fillet_mass_kg(WING_FAIRING_FRAC * c_root_mm,
+                                             c_root_mm, inp.material)
+
+
 def fuselage_group_mass_kg(fus_len_m: float, fus_w_m: float, fus_h_m: float,
                            boom_len_m: float, n_booms: int, mat: MaterialSpec) -> float:
     """Physical printed fuselage GROUP = pod shell + boom sleeves, times the airframe

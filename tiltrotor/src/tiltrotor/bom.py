@@ -161,11 +161,19 @@ def compute_bom(dv: DesignVars, inp: DesignInputs, res: Result) -> list[BomRow]:
         _fL, _fW, _fH, _, _ = nominal_fuselage_m(dv, inp, res.battery_kg)
         _rx = [x for x, _ in rotor_positions(dv, inp, res.battery_kg)]
         _boom = (max(_rx) - min(_rx)) + 0.10 if len(_rx) > 1 else _fL
-        fus_boom_g = weights.fuselage_group_mass_kg(_fL, _fW, _fH, _boom, 2,
-                                                    inp.material) * 1000
+        fus_boom_g = (weights.fuselage_group_mass_kg(_fL, _fW, _fH, _boom, 2,
+                                                     inp.material)
+                      + weights.root_fillet_mass_kg(dv, inp)) * 1000
     except Exception:
         fus_boom_g = weights.FUSELAGE_MASS_FRACTION * res.mtow_kg * 1000
     rows.append(BomRow("Structure", "Fuselage+booms (printed)", 1, fus_boom_g, ""))
+    # The fillet is listed separately as well as folded into the group above ONLY when
+    # it is fitted, so the builder can see it; the qty-0 row is skipped rather than
+    # printed as a zero, which would read as "make one, of nothing".
+    _fil_g = weights.root_fillet_mass_kg(dv, inp) * 1000
+    if _fil_g > 0:
+        rows.append(BomRow("Structure", "  of which wing-root fillets", 1, 0.0,
+                           f"{_fil_g:.0f} g, included in the row above"))
     # Carbon spar rod threaded through the printed wing segments (align + strength).
     from .solid import SPAR_TUBE_DIAMETER_MM
     spar_g = weights.spar_mass_kg(dv, 1) * 1000      # one rod, per panel

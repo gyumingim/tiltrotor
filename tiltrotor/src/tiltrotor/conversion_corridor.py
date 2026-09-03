@@ -227,7 +227,7 @@ def conversion_corridor(dv, inp, res, tilts_deg=None) -> dict:
     v_dive = DIVE_FACTOR * v_cruise                   # structural / gust dive speed
 
     # wing CLmax + reference area from the SAME AeroBuildup polar the tool uses
-    ap = build_airplane(dv, n_wings=inp.n_wings)
+    ap = build_airplane(dv, n_wings=inp.n_wings, material=inp.material)
     extra_CDA = _cruise_extra_CDA(dv, inp)
     polar = aero.cruise_polar(ap, v_cruise, inp.mission.altitude_m, extra_CDA)
     CLmax = float(np.max(polar["CL"]))

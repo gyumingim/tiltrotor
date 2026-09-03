@@ -48,6 +48,19 @@ def _split_for_bed(sol, bed_mm: float):
         dims[ai] = seg - 0.05          # tiny gap so cuts are clean
         slab = bd.Pos(*center) * bd.Box(*dims)
         piece = sol & slab
+        # OCC's boolean can return None on a very thin end of a solid (measured
+        # 2026-09-03 on a stabiliser tip that had grown a 0.8 mm Hoerner sliver). Retry
+        # with the cut plane nudged by half a print layer -- the standard workaround for
+        # a boolean that lands on a tangency -- and if that fails too, say so. Dropping
+        # the segment silently would print an aircraft with a piece missing.
+        if piece is None:
+            center[ai] += 0.1
+            piece = sol & (bd.Pos(*center) * bd.Box(*dims))
+        if piece is None:
+            raise RuntimeError(
+                f"bed split failed: the boolean returned nothing for segment {i + 1}/{n} "
+                f"of a {span:.0f} mm part along axis {'XYZ'[ai]} -- the solid probably "
+                "has a sliver too thin for OCC at that station")
         if piece.volume > 1.0:
             out.append(piece)
     return out

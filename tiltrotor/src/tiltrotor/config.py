@@ -56,6 +56,16 @@ GIMBAL_FREQ_RATIO_ASSUMED = 1.05
 # means the aeroplane being analysed is not the one being drawn, and nothing would raise.
 REAR_WING_X_LE_OVER_ROOT = 2.5
 CARBON_SPAR_DIAMETER_MM = 8.0     # spanwise carbon spar rod (geometry AND structures)
+# Wing-root junction fillet RADIUS as a fraction of root chord. Hoerner, Fluid-Dynamic
+# Drag, Ch. VIII §4 "Fairing Of Junctions", p.8-12: "4 to 8% of the wing chord"; 0.06 is
+# the band midpoint, verified against the source text 2026-09-03.
+# It lives HERE, not in `solid`, because `weights` needs it to charge the fillet's mass
+# and importing `solid` from `weights` is a cycle (solid -> mission -> weights). That
+# cycle silently swallowed the fillet charge on first attempt: the mass function returned
+# early when the fillet was OFF and never hit the import, so the bug only appeared with
+# it ON -- as MTOW going DOWN 371 g when a 122 g part was added, because the exception
+# dropped `mission` onto its legacy fuselage-fraction path.
+WING_FAIRING_FRAC = 0.06
 
 
 class TiltConfig(str, Enum):
@@ -356,6 +366,37 @@ class DesignInputs:
     #                                   (structures/fem EI includes I_spar — the real build
     #                                   needs it); set True to cut the channel + emit the
     #                                   rod body for printing.
+    # WING-ROOT FILLET. REVERSES the 2026-07-21 "fairing removed" call, and the reversal
+    # is deliberate rather than a slip, so both sides are written down:
+    #   removed then, because the VLM cannot see a fairing (thin lifting surfaces),
+    #     interference drag already rides in the global drag_margin, and the user
+    #     preferred the clean junction visually;
+    #   re-added now, because the reason is no longer the drag the tool cannot measure.
+    #     The wing passes through the pod at an acute included angle, and an acute
+    #     printed corner is both a stress concentration at the highest-moment station
+    #     and a place the slicer cannot fit two perimeters -- the same manufacturing
+    #     argument that opened the trailing edge. No drag benefit is claimed anywhere.
+    # [2026-09-03, SAME DAY REVERSAL — on a measurement I did not have that morning.]
+    # Default is OFF. Re-adding it was argued on structure and printability; then the
+    # mass was actually weighed and the argument does not survive:
+    #
+    #   net added material   379.7 cm3, 0.0675 m2 of surface
+    #   printed (shell+infill, x1.4 non-optimum)          122 g
+    #   through the 2.36x mass growth factor        MTOW +288 g
+    #   disk loading              245.7 -> 258.0 N/m2, LIMIT 250   <-- busts it
+    #
+    # against a drag credit of 0.7-3 counts, which is inside the tool's own 1.35
+    # drag_margin (105-140 counts) and which nothing here can measure anyway. Buying an
+    # unmeasurable benefit with a BINDING constraint is the wrong trade.
+    #
+    # Two things would change this back. (1) `_wing_root_fairings` offsets the whole
+    # section instead of filling the corner, so it uses ~8x the material of a true
+    # rolling-ball fillet of the same Hoerner radius (43.7 cm3, ~15 g, MTOW +35 g, disk
+    # 247.2 — affordable). A real corner fillet is worth building if OCC will make one.
+    # (2) its mass is now charged (weights.printed_fillet_mass_kg), so turning it on is
+    # at least honest rather than silent — it was NOT charged when first added, which is
+    # this project's oldest defect shape and I reintroduced it.
+    wing_root_fillet: bool = False
     airfoils: list[str] = field(default_factory=lambda: list(AIRFOIL_CANDIDATES))
 
 

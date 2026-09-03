@@ -25,7 +25,7 @@ def _trapezoid_chords(area_m2: float, span_m: float, taper: float) -> tuple[floa
 
 
 def build_wing(name: str, area_m2: float, dv: DesignVars, x_le: float = 0.0,
-               z_le: float = 0.0) -> asb.Wing:
+               z_le: float = 0.0, material=None) -> asb.Wing:
     """One symmetric trapezoidal wing: sweep, washout, DIHEDRAL and INCIDENCE.
 
     Dihedral raises the tip by half_span*tan(gamma) and is the geometry AVL needs to
@@ -33,6 +33,21 @@ def build_wing(name: str, area_m2: float, dv: DesignVars, x_le: float = 0.0,
     result this project has published was for a flat wing. Incidence is applied as a
     twist offset on BOTH sections (it rotates the whole surface relative to the body
     datum), so the tip's total twist stays incidence + washout.
+
+    `material` (a MaterialSpec) gives each section the PRINTABLE trailing edge the CAD
+    will actually build -- 0.80 mm of wall, which is 0.33% of the 242 mm root chord but
+    0.77% of the 104 mm tip, so root and tip are genuinely different sections. Passing
+    it is what keeps the polar and the solid one aeroplane: NeuralFoil is XFOIL-trained
+    and XFOIL models a blunt trailing edge with a source panel (Drela, AIAA-89-2166), so
+    the polar sees the base drag itself and nothing needs to add it separately.
+    Measured 2026-09-03 at cruise CL 0.669: section cd +0.20% at the root, +0.75% at
+    mid-span, +1.60% at the tip. (Hoerner's own h/c correlation predicts 2.3-4x more,
+    but it was fitted at Re 1e6-6e6 with a turbulent trailing-edge boundary layer and
+    this wing runs 1.4e5-3.3e5 -- outside it. The Hoerner band, 1.8-2.4 drag counts on
+    the whole wing, is carried as the conservative upper bound, not as the number.)
+
+    Leaving `material` None keeps the sharp catalogue section, i.e. an aeroplane that
+    cannot be printed. Every call site passes it; `test_printability` holds that.
     """
     c_root, c_tip = _trapezoid_chords(area_m2, dv.span_m, dv.taper)
     half_span = dv.span_m / 2
@@ -40,15 +55,20 @@ def build_wing(name: str, area_m2: float, dv: DesignVars, x_le: float = 0.0,
     gamma = float(getattr(dv, "dihedral_deg", 0.0) or 0.0)
     z_tip = z_le + half_span * np.tand(gamma)
     inc = float(getattr(dv, "incidence_deg", 0.0) or 0.0)
-    from .airfoils import resolve
-    af = resolve(dv.airfoil)
+    from .airfoils import resolve, with_printable_te
+    if material is None:
+        af_root = af_tip = resolve(dv.airfoil)
+    else:
+        af_root = with_printable_te(dv.airfoil, c_root, material)
+        af_tip = with_printable_te(dv.airfoil, c_tip, material)
     return asb.Wing(
         name=name,
         symmetric=True,
         xsecs=[
-            asb.WingXSec(xyz_le=[x_le, 0, z_le], chord=c_root, twist=inc, airfoil=af),
+            asb.WingXSec(xyz_le=[x_le, 0, z_le], chord=c_root, twist=inc,
+                         airfoil=af_root),
             asb.WingXSec(xyz_le=[x_tip, half_span, z_tip], chord=c_tip,
-                         twist=inc + dv.twist_deg, airfoil=af),
+                         twist=inc + dv.twist_deg, airfoil=af_tip),
         ],
     )
 
@@ -94,22 +114,27 @@ def wing_panels(dv: DesignVars, n_wings: int = 1) -> list:
     raise ValueError(f"n_wings must be 1 or 2, got {n_wings}")
 
 
-def build_airplane(dv: DesignVars, n_wings: int = 1) -> asb.Airplane:
+def build_airplane(dv: DesignVars, n_wings: int = 1, material=None) -> asb.Airplane:
     """Assemble the lifting surfaces.
 
     n_wings == 1 : single main wing carrying the full planform area.
     n_wings == 2 : tandem — area split evenly, rear wing placed one fuselage
                    length aft (approximated as 2.5 * root chord).
+
+    `material` flows to `build_wing` so the polar is computed on the PRINTABLE section
+    (see there). Every one of this function's eleven call sites already holds an
+    `inp` -- they all pass `inp.n_wings` -- so every one passes `inp.material` too;
+    a site that quietly did not would be analysing a wing nobody can print.
     """
     if n_wings == 1:
-        wings = [build_wing("Main", dv.wing_area_m2, dv)]
+        wings = [build_wing("Main", dv.wing_area_m2, dv, material=material)]
     elif n_wings == 2:
         half_area = dv.wing_area_m2 / 2
         c_root, _ = _trapezoid_chords(half_area, dv.span_m, dv.taper)
         wings = [
-            build_wing("Front", half_area, dv, x_le=0.0),
+            build_wing("Front", half_area, dv, x_le=0.0, material=material),
             build_wing("Rear", half_area, dv,
-                       x_le=REAR_WING_X_LE_OVER_ROOT * c_root),
+                       x_le=REAR_WING_X_LE_OVER_ROOT * c_root, material=material),
         ]
     else:
         raise ValueError(f"n_wings must be 1 or 2, got {n_wings}")
