@@ -135,15 +135,34 @@ def _wing_lower_z_at(x_mm: float, y_mm: float) -> float:
     return P.wing_z_mm + abs(y_mm) * math.tan(math.radians(P.dihedral_deg)) + z_rot
 
 
+SHOULDER_TUCK_MM = 0.5      # pod top sits this far below the wing skin: touching, not through
+
+
 def _shoulder_bump(x: float) -> float:
-    """Extra upper radius under the wing: 0 outside, cosine window inside."""
-    if x <= SHOULDER_X0 or x >= SHOULDER_X1:
+    """Extra upper radius under the wing so the pod top FOLLOWS the wing lower surface.
+
+    [2026-09-04] The first version was a cosine window peaking mid-chord: it met the
+    wing at the spar station and left the pod top 4 mm short of the skin at the leading
+    edge and 9 mm short at the trailing edge -- a visible gap at both ends. Now, over the
+    whole chord the target is the wing lower surface itself (minus a tuck so the bodies
+    touch rather than intersect), and the shoulder fades to nothing over 70 mm ahead of
+    the LE and 50 mm behind the TE with a smoothstep.
+    """
+    c = P.root_chord_mm
+    fade_in, fade_out = 70.0, 50.0
+    if x <= -fade_in or x >= c + fade_out:
         return 0.0
-    u = (x - SHOULDER_X0) / (SHOULDER_X1 - SHOULDER_X0)
-    # target: the pod top meets the wing lower surface at the spar station
-    z_wing = _wing_lower_z_at(min(max(x, 0.0), P.root_chord_mm), 0.0)
-    peak = max(0.0, z_wing - POD_R_DOWN * _pod_scale(x))
-    return peak * 0.5 * (1.0 - math.cos(2 * math.pi * u)) if 0.0 < u < 1.0 else 0.0
+    xc = min(max(x, 0.0), c)
+    target = _wing_lower_z_at(xc, 0.0) - SHOULDER_TUCK_MM - POD_R_DOWN * _pod_scale(x)
+    if target <= 0.0:
+        return 0.0
+    if x < 0.0:
+        u = (x + fade_in) / fade_in
+    elif x > c:
+        u = (c + fade_out - x) / fade_out
+    else:
+        return target
+    return target * (u * u * (3.0 - 2.0 * u))
 
 
 def _mesh_props(shape, tol=0.3, ang=0.15):
@@ -183,20 +202,95 @@ def _printed_mass_g(area_m2: float, vol_cm3: float, hollow: bool = False,
 # ====================================================================================
 # wing
 # ====================================================================================
-def _wing_half(sign: int) -> bd.Solid:
-    """Nimbus planform + Hoerner tip, one RULED loft (a smooth loft through a swept-up
-    tip fails in OCC; ruled is exact on a straight taper anyway)."""
+# --- wing planform / stations (2026-09-04 wing pass) --------------------------------
+PRINT_SEGMENT_MM = 225.0    # 900 mm half-span on a 250 mm bed = 4 segments; loft stations
+#                             sit on the joints so each printed piece is one clean loft panel
+CAP_THICKNESSES = 2.0       # Hoerner run: was 1.5 (36 mm, ~32 deg mean upsweep); 2.0 = 48 mm
+CAP_SECTIONS = 12           # was 7; ruled panels between them, so more = smaller ridges
+TE_BLEND_HALF_MM = 60.0     # the y=700 planform corner is rounded over +/- this
+
+
+def _tip_chord_effective() -> float:
+    """Tip chord that keeps the planform at EXACTLY `wing_area_mm2` once the y=700
+    trailing-edge corner is rounded.
+
+    Rounding a convex corner cuts inside it: the smoothed hinge below loses
+    slope * L^2 / 6 per side against the sharp corner. That area is put back on the
+    tip chord (each mm of tip chord is half the taper span of area per side). The slope
+    depends on the tip chord, so iterate; it converges in two passes.
+    """
+    b2 = P.span_mm / 2
+    taper_span = b2 - P.straight_panel_mm
+    c_tip = P.tip_chord_mm
+    for _ in range(3):
+        slope = (P.root_chord_mm - c_tip) / taper_span
+        loss = slope * TE_BLEND_HALF_MM ** 2 / 6.0
+        c_tip = P.tip_chord_mm + loss / (taper_span / 2.0)
+    return c_tip
+
+
+def planform_chord(y: float) -> float:
+    """Chord at span station y: constant, then a C1-rounded corner into the taper.
+
+    The decision doc's planform is a straight 200 mm panel to y=700 and a straight taper
+    to the tip, which meets at a CORNER on the trailing edge. A corner is a crease in the
+    skin and a kink a viewer sees at once; the doc itself calls the outer panel a "mild
+    taper". Here the drop below the constant chord is a smoothed hinge,
+        drop = slope * L * f((y - 700)/L),   f(t) = 0 | (t+1)^2/4 | t   for t <= -1 | |t|<1 | t >= 1
+    which is zero and flat at y = 700 - L, meets the taper line tangentially at 700 + L,
+    and never lies OUTSIDE the decided planform. The lost sliver is returned on the tip
+    chord (`_tip_chord_effective`), so the area is still 352,000 mm^2.
+    """
+    b2 = P.span_mm / 2
+    slope = (P.root_chord_mm - _tip_chord_effective()) / (b2 - P.straight_panel_mm)
+    L = TE_BLEND_HALF_MM
+    t = (y - P.straight_panel_mm) / L
+    if t <= -1.0:
+        f = 0.0
+    elif t < 1.0:
+        f = (t + 1.0) ** 2 / 4.0
+    else:
+        f = t
+    return P.root_chord_mm - slope * L * f
+
+
+def wing_stations() -> list:
+    """Every loft station on a half-span, sorted: print joints, the rounded corner, the
+    taper, and the Hoerner cap."""
     b2 = P.span_mm / 2
     tc = float(airfoils.resolve(P.airfoil).max_thickness())
-    cap = 1.5 * tc * P.tip_chord_mm                      # Hoerner: 1-2 thicknesses
+    cap = CAP_THICKNESSES * tc * P.tip_chord_mm
+    y_cap0 = b2 - cap
+    st = set()
+    y = 0.0
+    while y < P.straight_panel_mm:                       # print joints: 0, 225, 450, 675
+        st.add(round(y, 3)); y += PRINT_SEGMENT_MM
+    L = TE_BLEND_HALF_MM
+    for y in (P.straight_panel_mm - L, P.straight_panel_mm - L / 2, P.straight_panel_mm,
+              P.straight_panel_mm + L / 2, P.straight_panel_mm + L):
+        st.add(round(y, 3))
+    st.add(round(0.5 * (P.straight_panel_mm + L + y_cap0), 3))     # mid-taper
+    st.add(round(y_cap0, 3))
+    for i in range(1, CAP_SECTIONS):
+        st.add(round(y_cap0 + cap * i / (CAP_SECTIONS - 1), 3))
+    return sorted(s for s in st if s <= b2 + 1e-6)
+
+
+def _wing_half(sign: int) -> bd.Solid:
+    """Nimbus planform, rounded corner, Hoerner tip -- one RULED loft.
+
+    Ruled on purpose. With stations every 225 mm a SMOOTH loft now succeeds in OCC (the
+    earlier failure was station spacing, not smoothness), but measured on the built mesh
+    it is WORSE: a B-spline through identical sections is still a spline, and its
+    facet-to-facet angle on the straight panel came out 0.89 deg median against 0.01 for
+    ruled -- which is exact for an extrusion. Ruled also puts a real face edge at every
+    print joint.
+    """
+    b2 = P.span_mm / 2
+    tc = float(airfoils.resolve(P.airfoil).max_thickness())
+    cap = CAP_THICKNESSES * tc * P.tip_chord_mm
     y_cap0 = b2 - cap
     blend_end = min(0.995, max(0.0, 1.0 - MIN_WALL / (tc * P.tip_chord_mm)))
-
-    def chord_at(y):
-        if y <= P.straight_panel_mm:
-            return P.root_chord_mm
-        u = (y - P.straight_panel_mm) / (b2 - P.straight_panel_mm)
-        return P.root_chord_mm + (P.tip_chord_mm - P.root_chord_mm) * u
 
     def twist_at(y):
         if y <= P.straight_panel_mm:
@@ -204,20 +298,23 @@ def _wing_half(sign: int) -> bd.Solid:
         u = (y - P.straight_panel_mm) / (b2 - P.straight_panel_mm)
         return P.wing_incidence_deg + P.washout_deg * u
 
-    stations = [0.0, P.straight_panel_mm, y_cap0]
-    N = 7
-    for i in range(1, N):
-        stations.append(y_cap0 + cap * i / (N - 1))
     faces = []
-    for y in stations:
+    for y in wing_stations():
         blend = 0.0
-        if y > y_cap0:
+        if y > y_cap0 + 1e-6:
             u = (y - y_cap0) / cap
             blend = blend_end * (1.0 - math.cos(0.5 * math.pi * u))   # convex upsweep
-        sec = _section_face(P.airfoil, chord_at(y), sign * y, 0.0, mat=MAT,
+        sec = _section_face(P.airfoil, planform_chord(y), sign * y, 0.0, mat=MAT,
                             tip_blend=blend)
         z = P.wing_z_mm + y * math.tan(math.radians(P.dihedral_deg))
-        faces.append(bd.Pos(0, 0, z) * bd.Rot(0, -twist_at(y), 0) * sec)
+        # SIGN. In this frame (+X aft, +Z up) a positive rotation about +Y drops the
+        # trailing edge, i.e. is NOSE-UP -- so +incidence is Rot(0, +inc, 0). The
+        # baseline generator wrote Rot(0, -twist, 0) and this file copied it; measured on
+        # the built root section (2026-09-04) the lower surface rose 13.4 mm from x=30 to
+        # x=195, which is the 4415's own 6 mm plus 2 deg NOSE-DOWN. That made the CAD
+        # wing -2 deg where RECON_VTOL_BASELINE.md analyses +2, and turned the -2 deg
+        # washout into +2 deg wash-IN (tip at higher incidence than root).
+        faces.append(bd.Pos(0, 0, z) * bd.Rot(0, +twist_at(y), 0) * sec)
     return bd.loft(faces, ruled=True)
 
 
@@ -262,8 +359,21 @@ def spar_pair_stiffness() -> dict:
 # ====================================================================================
 # pod + pusher
 # ====================================================================================
+def _pod_stations() -> list:
+    """Loft stations along the pod: 30 mm over the body, but 5 mm through the shoulder
+    ramps. A smooth loft overshoots where its input changes fast, and the shoulder's
+    fade-in/out are the only fast changes on the pod: sampled every ~27 mm the pod top
+    poked 3.2 mm THROUGH the wing skin at the leading edge (measured 2026-09-04) while
+    the mid-chord sat at the intended +0.5 mm."""
+    c = P.root_chord_mm
+    st = set(np.round(np.linspace(POD_NOSE_X + 3.0, POD_TAIL_X, 30), 3))
+    for a, b in ((-75.0, 30.0), (c - 30.0, c + 55.0)):
+        st.update(np.round(np.arange(a, b + 1e-6, 5.0), 3))
+    return sorted(s for s in st if POD_NOSE_X + 3.0 <= s <= POD_TAIL_X)
+
+
 def _pod() -> bd.Solid:
-    xs = list(np.linspace(POD_NOSE_X + 3.0, POD_TAIL_X, 30))
+    xs = _pod_stations()
     faces = []
     for x in xs:
         s = _pod_scale(x)
@@ -298,22 +408,48 @@ def _booms() -> bd.Compound:
         for y in (-P.boom_y_mm, P.boom_y_mm)], label="carbon_twin_booms")
 
 
+def _saddle_section(x: float, y: float, z_top: float, half_w: float, n: int = 28) -> bd.Face:
+    """D-shaped YZ section: a flat top that sits on the wing skin, rounded flanks, and a
+    semicircle wrapping under the boom. Replaces the two-half-ellipse pod section that
+    was borrowed here, whose pointed top touched the wing along a line."""
+    r_boom = P.boom_od_mm / 2 + 0.6
+    z_boom = P.wing_z_mm
+    pts = []
+    # top edge, right to left, slightly crowned so the loft stays smooth
+    for t in np.linspace(1.0, -1.0, 7):
+        pts.append((float(x), float(y + half_w * t), float(z_top - 0.4 * (1 - t * t) * 0)))
+    # left flank down to the boom, then the underside semicircle, then the right flank
+    for a in np.linspace(math.pi, 2 * math.pi, n - 7 - 2)[1:-1]:
+        pts.append((float(x), float(y + r_boom * math.cos(a)), float(z_boom + r_boom * math.sin(a))))
+    return _closed_spline_face(pts)
+
+
 def _boom_saddles() -> bd.Compound:
-    """Streamlined sleeve from the boom up to the wing lower surface, over the chord."""
+    """Printed sleeve tying each boom into the wing lower surface over the chord.
+
+    [2026-09-04] Ten stations, and the top of every section is the ACTUAL wing lower
+    surface at that (x, y) -- sampled from the section coordinates with incidence and
+    dihedral applied -- so the sleeve follows the skin instead of approximating it.
+    """
     pieces = []
+    c = P.root_chord_mm
     for sy in (-1, 1):
         y = sy * P.boom_y_mm
         faces = []
-        for x in (-25.0, 20.0, 70.0, 130.0, 190.0, 225.0):
-            xc = min(max(x, 2.0), P.root_chord_mm - 2.0)
-            z_top = _wing_lower_z_at(xc, y) + 1.5            # tuck into the skin
-            z_bot = P.wing_z_mm - P.boom_od_mm / 2 - 1.0    # wrap under the boom
-            # ends taper to the boom, middle spans boom-to-wing
-            w = 11.0 if -20.0 < x < 220.0 else 8.6
-            zc, rz = 0.5 * (z_top + z_bot), 0.5 * (z_top - z_bot)
-            if not (-20.0 < x < 220.0):
-                zc, rz = P.wing_z_mm, P.boom_od_mm / 2 + 0.6
-            faces.append(bd.Pos(0, y, zc) * _pod_section(x, w, rz, rz))
+        xs = [-30.0, -10.0] + list(np.linspace(5.0, c - 5.0, 7)) + [c + 10.0, c + 30.0]
+        for x in xs:
+            inside = 0.0 <= x <= c
+            if inside:
+                z_top = _wing_lower_z_at(x, y) + 1.0          # tuck 1 mm into the skin
+                w = 11.0
+            else:                                            # ends fair down onto the boom
+                d = min(abs(x), abs(x - c)) if x < 0 else abs(x - c)
+                u = max(0.0, 1.0 - d / 32.0)
+                z_top = P.wing_z_mm + P.boom_od_mm / 2 + 0.6 + (
+                    (_wing_lower_z_at(0.0 if x < 0 else c, y) + 1.0)
+                    - (P.wing_z_mm + P.boom_od_mm / 2 + 0.6)) * (u * u * (3 - 2 * u))
+                w = 8.6 + (11.0 - 8.6) * u
+            faces.append(_saddle_section(x, y, z_top, w))
         pieces.append(bd.loft(faces, ruled=False))
     return bd.Compound(pieces, label="printed_boom_saddles")
 
@@ -384,7 +520,10 @@ def _h_stab() -> bd.Solid:
     z = P.wing_z_mm
     secs = []
     for y in (-P.tail_span_mm / 2, P.tail_span_mm / 2):
-        secs.append(bd.Pos(0, 0, z) * bd.Rot(0, -P.tail_incidence_deg, 0)
+        # same sign convention as the wing: +Y rotation = nose-up, so the decided -3 deg
+        # (leading edge DOWN, to counter the wing's nose-down moment) is Rot(0, -3, 0).
+        # The baseline's Rot(0, -tail_incidence, 0) gave +3 -- the wrong way for trim.
+        secs.append(bd.Pos(0, 0, z) * bd.Rot(0, +P.tail_incidence_deg, 0)
                     * _section_face("naca0010", P.tail_chord_mm, y, P.tail_x_le_mm,
                                     mat=MAT))
     return bd.loft(secs)
@@ -495,6 +634,18 @@ def verify(parts: dict) -> dict:
         t = s & (bd.Pos(b.max.X - 0.2, y, 0) * bd.Box(0.4, 0.3, 4000))
         tb = t.bounding_box()
         te[f"y{int(y)}"] = float(tb.max.Z - tb.min.Z)
+    # INCIDENCE SIGN GUARD. The built root section must agree with `_wing_lower_z_at`
+    # (which assumes nose-up) to within a print layer at the trailing edge; with the sign
+    # reversed they disagree by 13 mm there, and the shoulder and saddles -- both aimed
+    # by that formula -- land in the wrong place while every other check still passes.
+    def _built_lower(x):
+        s = wing & (bd.Pos(float(x), 0.0, 0.0) * bd.Box(0.4, 3.0, 4000.0))
+        b = s.bounding_box()
+        return float(b.min.Z)
+    inc_disagreement = {x: _built_lower(x) - _wing_lower_z_at(float(x), 0.0)
+                        for x in (60.0, 130.0, 195.0)}
+    te_lower_built = _built_lower(195.0)
+    le_lower_built = _built_lower(5.0)
     prop_plane = P.pusher_x_mm
     htail_clear = P.tail_x_le_mm - prop_plane
     wing_top_at_boom = _wing_lower_z_at(60.0, P.boom_y_mm) + 0.15 * P.root_chord_mm
@@ -514,10 +665,21 @@ def verify(parts: dict) -> dict:
                              "y": [float(ab.min.Y), float(ab.max.Y)],
                              "z": [float(ab.min.Z), float(ab.max.Z)]},
         "spar_pair": spar_pair_stiffness(),
+        "incidence": {"built_lower_minus_formula_mm": inc_disagreement,
+                      "root_te_lower_z_mm": te_lower_built,
+                      "root_le_lower_z_mm": le_lower_built,
+                      "nose_up": bool(te_lower_built < le_lower_built + 8.0)},
+        "wing_pass": {"loft_stations_mm": wing_stations(),
+                      "print_segment_mm": PRINT_SEGMENT_MM,
+                      "tip_chord_effective_mm": float(_tip_chord_effective()),
+                      "te_corner_blend_half_mm": TE_BLEND_HALF_MM,
+                      "hoerner_run_mm": float(CAP_THICKNESSES * 0.15 * P.tip_chord_mm),
+                      "cap_sections": CAP_SECTIONS},
     }
     checks["pass"] = (abs(span - P.span_mm) < 1.0 and abs(checks["planform_error_pct"]) < 1.0
                       and htail_clear >= 120.0 and lift_clear >= 35.0
-                      and all(v >= MIN_WALL - 0.1 for v in te.values()))
+                      and all(v >= MIN_WALL - 0.1 for v in te.values())
+                      and all(abs(d) < 1.5 for d in inc_disagreement.values()))
     return checks
 
 

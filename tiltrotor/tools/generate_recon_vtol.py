@@ -97,7 +97,12 @@ def _wing_half(sign: int) -> bd.Solid:
         sec = _section_face(P.airfoil, chord, y, 0.0, mat=MAT)
         # Rotate around the local leading edge: the CAD must carry the same
         # incidence and washout as the AeroBuildup model, not just list them.
-        faces.append(bd.Pos(0, 0, z) * bd.Rot(0, -twist, 0) * sec)
+        # [2026-09-04 SIGN FIX] In this frame (+X aft, +Z up) a positive rotation about
+        # +Y drops the trailing edge = nose-UP, so +incidence is Rot(0, +twist, 0). With
+        # the minus sign the built root section measured 2 deg NOSE-DOWN, and the -2 deg
+        # washout became +2 deg wash-in -- while RECON_VTOL_BASELINE.md's AeroBuildup
+        # numbers assume +2/-2. The comment above states the intent; the code now does it.
+        faces.append(bd.Pos(0, 0, z) * bd.Rot(0, +twist, 0) * sec)
     return bd.loft(faces, ruled=False)
 
 
@@ -209,10 +214,10 @@ def _h_tail() -> bd.Compound:
     """Conventional H-tail: horizontal stabilizer plus two outward vertical fins."""
     z = P.wing_z_mm + (P.boom_y_mm * 0.0)  # same datum as the boom centreline
     hstab = bd.loft([
-        bd.Pos(0, 0, z) * bd.Rot(0, -P.tail_incidence_deg, 0)
+        bd.Pos(0, 0, z) * bd.Rot(0, +P.tail_incidence_deg, 0)   # [2026-09-04] sign, see _wing_half
         * _section_face("naca0010", P.tail_chord_mm, -P.tail_span_mm / 2,
                         P.tail_x_le_mm, mat=MAT),
-        bd.Pos(0, 0, z) * bd.Rot(0, -P.tail_incidence_deg, 0)
+        bd.Pos(0, 0, z) * bd.Rot(0, +P.tail_incidence_deg, 0)   # [2026-09-04] sign, see _wing_half
         * _section_face("naca0010", P.tail_chord_mm, P.tail_span_mm / 2,
                         P.tail_x_le_mm, mat=MAT),
     ])
