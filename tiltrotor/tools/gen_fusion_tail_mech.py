@@ -14,7 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TE, HINGE = 1058.5, 1028.5
 STAB_LE_ROOT, STAB_LE_TIP, C_R, C_T, Z_STAB, INC = 958.5, 978.5, 100.0, 80.0, 275.3, 2.0
 FIN_X, FIN_LE_ROOT, FIN_C_R, FIN_C_T, FIN_Z0, FIN_ZT = 420.0, 948.5, 110.0, 80.0, 15.3, 275.3
-ROD_D, ROD_CLR, GAP, LE_MARGIN = 2.0, 0.2, 0.5, 0.3
+ROD_D, ROD_CLR, GAP, LE_MARGIN = 3.0, 0.2, 0.5, 0.3        # hinge pins Ø3 carbon (Ø2 was only +10 % stiffness for the elevator strip)
+SPAR_D, SPAR_CLR = 5.0, 0.3                                 # structural rods: stab full span + one per fin
+SPAR_Y = 978.5 + 0.30 * 80.0                                # 1002.5: max-thickness line of the tip chord (44 % of the root chord)
+FIN_SPAR_Z0, FIN_SPAR_Z1 = 26.0, 268.0                      # 2.5 mm above the boom bore (top 23.45) up to below the stab spar
 ELEV_X0, ELEV_X1 = 10.5, 415.5            # elevator halves; fixed centre strip |x| <= 10, fin surface at ~416.9
 RUD_Z0, RUD_Z1 = 25.8, 270.7              # rudder; fixed root strip 15.3..25.3, stab underside 271.2
 SERVO = dict(lx=22.5, ly=22.8, h=12.0)
@@ -32,9 +35,16 @@ def main():
     r_e, r_f = min(t_stab, t_fin) / 2 - LE_MARGIN, min(t_stab, t_fin) / 2 - LE_MARGIN
     print("elevator hinge axis z %.2f (root %.2f / tip %.2f), stab thickness at hinge %.2f mm, round r %.2f, recess %.2f" % (z_h, z_r, z_t, t_stab, r_e, r_e + GAP))
     print("rudder: fin thickness at hinge %.2f mm, round r %.2f, recess %.2f; rod d %.1f bore %.1f" % (t_fin, r_f, r_f + GAP, ROD_D, ROD_D + ROD_CLR))
+    ds_r, ds_t = (SPAR_Y - STAB_LE_ROOT) / math.cos(a), (SPAR_Y - STAB_LE_TIP) / math.cos(a)
+    spar_z = Z_STAB + 0.5 * (ds_r + ds_t) * math.sin(a)
+    t_spar = min(naca_t(0.10, ds_r / C_R) * C_R, naca_t(0.10, ds_t / C_T) * C_T)
+    print("stab spar Ø%.0f at Y %.1f, z %.2f; stab thickness there %.1f mm (wall %.2f each side); fin spar z %.0f..%.0f" % (
+        SPAR_D, SPAR_Y, spar_z, t_spar, (t_spar - SPAR_D - SPAR_CLR) / 2, FIN_SPAR_Z0, FIN_SPAR_Z1))
+    assert (t_spar - SPAR_D - SPAR_CLR) / 2 >= 1.0, "stab spar wall too thin"
     P = dict(HINGE=HINGE, ZH=z_h, RE=r_e, RECE=r_e + GAP, RF=r_f, RECF=r_f + GAP, ROD_R=ROD_D / 2, BORE_R=(ROD_D + ROD_CLR) / 2, GAP=GAP,
              EX0=ELEV_X0, EX1=ELEV_X1, RZ0=RUD_Z0, RZ1=RUD_Z1, FINX=FIN_X, SLX=SERVO["lx"], SLY=SERVO["ly"], SH=SERVO["h"],
-             STAB_TOP=Z_STAB + 6.6, FIN_CAP_TOP=287.3, BOOM_BOT=7.3)
+             STAB_TOP=Z_STAB + 6.6, FIN_CAP_TOP=287.3, BOOM_BOT=7.3,
+             SPAR_R=SPAR_D / 2, SPAR_BORE_R=(SPAR_D + SPAR_CLR) / 2, SPAR_Y=SPAR_Y, SPAR_Z=spar_z, FZ0=FIN_SPAR_Z0, FZ1=FIN_SPAR_Z1)
     A = r'''import adsk.core, adsk.fusion, math
 P = __P__
 def Pt(x, y, z): return adsk.core.Point3D.create(x/10.0, y/10.0, z/10.0)
@@ -137,7 +147,16 @@ def run(_context: str):
         tmpbody(box(hxr, YH + 8.0, P['RZ0'] + 10.0, 12.0, 12.0, 2.0), 'horn_rud_' + tag)
         combine('rudder_' + tag, [tmpbody(box(x + s*1.5, YH + 8.0, P['RZ0'] + 10.0, 3.0, 12.4, 2.4), 'tmp_slot')], CUT)
         tmpbody(cyl((hxr, 1012.0, zb), (hxr, YH + 8.0, P['RZ0'] + 10.0), 0.6), 'pushrod_rud_' + tag)
-    for n in ('hstab', 'elevator_R', 'elevator_L', 'fin_R', 'rudder_R', 'fin_L', 'rudder_L', 'hinge_rod_elevator', 'hinge_rod_rudder_R'):
+    # ================= STRUCTURAL CARBON: Ø5 stab spar through both fin tips, Ø5 vertical spar in each fin =================
+    SY, SZ = P['SPAR_Y'], P['SPAR_Z']
+    for n in ('hstab', 'fin_R', 'fin_L'):
+        combine(n, [tmpbody(cyl((-425.0, SY, SZ), (425.0, SY, SZ), P['SPAR_BORE_R']), 'tmp_bore')], CUT)
+    tmpbody(cyl((-425.0, SY, SZ), (425.0, SY, SZ), P['SPAR_R']), 'spar_hstab_5mm')
+    for s, tag in ((1, 'R'), (-1, 'L')):
+        x = s*P['FINX']
+        combine('fin_' + tag, [tmpbody(cyl((x, SY, P['FZ0']), (x, SY, P['FZ1']), P['SPAR_BORE_R']), 'tmp_bore')], CUT)
+        tmpbody(cyl((x, SY, P['FZ0']), (x, SY, P['FZ1']), P['SPAR_R']), 'spar_fin_5mm_' + tag)
+    for n in ('hstab', 'elevator_R', 'elevator_L', 'fin_R', 'rudder_R', 'fin_L', 'rudder_L', 'hinge_rod_elevator', 'hinge_rod_rudder_R', 'spar_hstab_5mm', 'spar_fin_5mm_R'):
         print('%-20s %s' % (n, bbs(find(n))))
     print('bodies', root.bRepBodies.count, '| timeline', des.timeline.count)
 '''
@@ -153,7 +172,8 @@ def run(_context: str):
         for n in names:
             b = root.bRepBodies.itemByName(n)
             if b: b.moveToComponent(occ)
-    fixed = ['hstab', 'fin_R', 'fin_L', 'hinge_rod_elevator', 'hinge_rod_rudder_R', 'hinge_rod_rudder_L', 'boom_R_16x14_v2', 'boom_L_16x14_v2']
+    fixed = ['hstab', 'fin_R', 'fin_L', 'hinge_rod_elevator', 'hinge_rod_rudder_R', 'hinge_rod_rudder_L', 'boom_R_16x14_v2', 'boom_L_16x14_v2',
+             'spar_hstab_5mm', 'spar_fin_5mm_R', 'spar_fin_5mm_L']
     for tag in ('R', 'L'): fixed += ['servo_fairing_elev_' + tag, 'servo_9g_elev_' + tag, 'servo_bay_rud_' + tag, 'servo_9g_rud_' + tag, 'pushrod_elev_' + tag, 'pushrod_rud_' + tag]
     move(fixed, occW)
     def rod_face(name):
