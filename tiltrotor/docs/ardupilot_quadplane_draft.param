@@ -1,0 +1,76 @@
+# ArduPlane QuadPlane draft for the recon quadplane v21 (2 m SD7062 wing, Pi-tail, 4 x 13 in lift, 15 in pusher, 6S)
+# Draft only: verify every value against the ArduPilot wiki before the first flight. Channel/servo numbers assume:
+#   SERVO1 aileron L, SERVO2 aileron R, SERVO3 elevator L, SERVO4 elevator R, SERVO5 rudder L, SERVO6 rudder R,
+#   SERVO7 pusher ESC, SERVO9..12 lift motors 1..4 (Quad X: 1 front-right, 2 rear-left, 3 front-left, 4 rear-right)
+Q_ENABLE,1
+Q_FRAME_CLASS,1          # quad
+Q_FRAME_TYPE,1           # X (motors at the four boom corners: Y 97 / 685, x +-420)
+Q_M_PWM_MIN,1000
+Q_M_PWM_MAX,2000
+Q_M_SPIN_ARM,0.10
+Q_M_SPIN_MIN,0.15
+Q_M_HOVER_LEARN,2        # learn hover throttle (expected ~0.45-0.5: hover 611 W of ~1500 W total)
+Q_M_THST_EXPO,0.65
+Q_ASSIST_SPEED,11        # m/s: quad assists below this (stall ~10.8 m/s clean)
+Q_ASSIST_ANGLE,30
+Q_TRANSITION_MS,4000
+Q_TRANS_DECEL,2.0
+Q_TILT_ENABLE,0
+Q_OPTIONS,0
+Q_A_ANG_RLL_P,4.5
+Q_A_ANG_PIT_P,4.5
+Q_A_RAT_RLL_P,0.12
+Q_A_RAT_PIT_P,0.12
+Q_A_RAT_YAW_P,0.25       # yaw authority is only motor torque differential (flat quad); low gain
+Q_WP_SPEED,300
+Q_LAND_FINAL_SPD,0.6
+Q_LAND_SPEED,1.0         # touchdown ~1 m/s: legs sized for 1.5 m/s (9 g peak)
+# ---- fixed wing ----
+AIRSPEED_MIN,13          # m/s (stall 10.8 clean; margin 1.2)
+AIRSPEED_MAX,21          # 15x10 on 340 KV/6S tops out ~21 m/s level
+TRIM_ARSPD_CM,1500       # cruise 15 m/s (best endurance 12-14, best range 14-16)
+ARSPD_FBW_MIN,13
+ARSPD_FBW_MAX,21
+TECS_CLMB_MAX,2.0        # m/s: 15x10 has ~2-2.5 m/s climb margin at 16 m/s
+TECS_SINK_MIN,1.2
+TECS_SINK_MAX,3.0
+THR_MAX,90
+THR_MIN,0
+STAB_PITCH_DOWN,2
+PTCH_LIM_MAX_DEG,20
+PTCH_LIM_MIN_DEG,-15
+ROLL_LIMIT_DEG,40        # 92-110 deg/s roll available at 20 deg aileron; 40 deg bank is plenty for recon
+LIM_PITCH_MAX,2000
+LIM_PITCH_MIN,-1500
+KFF_RDDRMIX,0.3          # adverse yaw is small (Cn_da +0.008); start low
+MIXING_GAIN,0.5
+# ---- servo functions ----
+SERVO1_FUNCTION,4        # aileron
+SERVO2_FUNCTION,4        # aileron (set SERVO2_REVERSED as needed)
+SERVO3_FUNCTION,19       # elevator (split L)
+SERVO4_FUNCTION,19       # elevator (split R)
+SERVO5_FUNCTION,21       # rudder L
+SERVO6_FUNCTION,21       # rudder R
+SERVO7_FUNCTION,70       # throttle (pusher ESC)
+SERVO9_FUNCTION,33       # motor 1
+SERVO10_FUNCTION,34      # motor 2
+SERVO11_FUNCTION,35      # motor 3
+SERVO12_FUNCTION,36      # motor 4
+SERVO1_MIN,1100
+SERVO1_MAX,1900
+SERVO2_MIN,1100
+SERVO2_MAX,1900
+# aileron travel: +-25 deg mechanical (joint limits); differential (up 25 / down 15) via SERVO trim/min/max asymmetry
+# ---- battery (6S2P 21700 8.4 Ah) ----
+BATT_MONITOR,4
+BATT_CAPACITY,8400
+BATT_LOW_MAH,2100        # 25 % reserve (hover reserve 3 min = 31 Wh ~ 1400 mAh at 22 V)
+BATT_CRT_MAH,1200
+BATT_ARM_VOLT,24.6
+BATT_LOW_VOLT,21.0
+BATT_CRT_VOLT,20.4
+BATT_FS_LOW_ACT,2        # RTL
+BATT_FS_CRT_ACT,1        # land (QLAND for quadplane via Q_OPTIONS if desired)
+# ---- airspeed sensor strongly recommended (transition logic); if none: ARSPD_TYPE,0 and use synthetic airspeed ----
+ARSPD_TYPE,1
+ARSPD_USE,1

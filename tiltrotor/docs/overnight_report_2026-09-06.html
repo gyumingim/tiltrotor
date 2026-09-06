@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>야간 작업 보고 v17→v19</title>
+<style>
+:root{--bg:#f4f4f0;--fg:#1c1b19;--mute:#6b675e;--line:#d9d6cc;--card:#fff;--acc:#245c8a;--soft:#e3edf5;--ok:#1f7a4d;--warn:#b05a00;--bad:#b0192a}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#16181a;--fg:#e9e7e1;--mute:#a3a096;--line:#33363a;--card:#1e2124;--acc:#7fb3e0;--soft:#1e2c39;--ok:#6fcf97;--warn:#f0a35a;--bad:#ff8a8a}}
+:root[data-theme="dark"]{--bg:#16181a;--fg:#e9e7e1;--mute:#a3a096;--line:#33363a;--card:#1e2124;--acc:#7fb3e0;--soft:#1e2c39;--ok:#6fcf97;--warn:#f0a35a;--bad:#ff8a8a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.65 -apple-system,"Segoe UI","Malgun Gothic",Roboto,sans-serif}
+main{max-width:1120px;margin:0 auto;padding:36px 24px 80px}
+h1{font-size:28px;margin:0 0 4px;line-height:1.2}h2{font-size:19px;margin:40px 0 10px;padding-top:12px;border-top:1px solid var(--line)}h3{font-size:15px;margin:18px 0 6px;color:var(--acc)}
+.sub{color:var(--mute);margin:0 0 20px}
+.box{background:var(--card);border-left:5px solid var(--acc);padding:12px 16px;border-radius:0 8px 8px 0;margin:10px 0}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--card);margin:8px 0}
+table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:12px;letter-spacing:.03em;text-transform:uppercase;color:var(--mute);white-space:nowrap}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ok{color:var(--ok);font-weight:600}.warn{color:var(--warn);font-weight:600}.bad{color:var(--bad);font-weight:600}
+.imgs{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px}.imgs figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px}.imgs img{width:100%;height:auto;border-radius:4px}.imgs figcaption{font-size:12px;color:var(--mute);padding:4px 2px 0}
+code{font-family:Consolas,Menlo,monospace;font-size:13px;background:var(--soft);padding:1px 5px;border-radius:4px}
+ul{padding-left:20px}li{margin:3px 0}.note{color:var(--mute);font-size:13.5px}
+</style></head><body><main>
+<h1>야간 작업 보고 v17→v19</h1>
+<p class="sub">2026-09-06 밤 · 정찰 쿼드플레인 · 퓨전 문서 "제목 없음" v17 → v19 · 저장소 브랜치 feat/tiltrotor-designer</p>
+
+<div class="box"><b>한 줄 요약.</b> 결정 7개를 제가 정해 퓨전에 반영했고(붙임각 +1°, 붐 18×16, 푸셔 4110+15인치, 리프트 4010+13인치, 6S2P 배터리, MG90S 서보, 랜딩기어), 무게·CG·안정성·구조를 숫자로 검산했으며(정적여유 17 %, 날개 여유 2.9, 붐 1차 모드 15 Hz), 루트 페어링을 넣고, 출력 부품 22종 STL을 마스터 모델에서 바로 추출했습니다. <b>포드 분할은 지시대로 보류.</b></div>
+
+<div class="imgs">
+<figure><img src="report_assets/fusion_v21_iso.png" alt="v21 등각"><figcaption>v21 등각 뷰 (퓨전 뷰포트 캡처): 페어링·나셀·다리·새들 포함</figcaption></figure>
+<figure><img src="report_assets/fusion_v21_side.png" alt="v21 측면"><figcaption>측면: 꼬리 +1°, 랜딩기어, 15인치 푸셔, 배터리·카메라·FC 자리</figcaption></figure>
+<figure><img src="report_assets/fusion_v19_top.png" alt="v19 평면"><figcaption>평면 (v19 캡처): 13인치 리프트 4개, 루트 페어링</figcaption></figure>
+<figure><img src="report_assets/fusion_v21_front.png" alt="v21 정면"><figcaption>정면: 다리 15° 벌림 + 페어링, 지상고 40</figcaption></figure>
+</div>
+
+<h2>1. 제가 정한 것 (근거 포함)</h2>
+<div class="tw"><table><thead><tr><th>항목</th><th>결정</th><th>근거</th></tr></thead><tbody>
+<tr><td>수평꼬리 붙임각</td><td><b>+1°</b> (−2°에서 변경, 스파 축 기준 회전, 핀 힌지 구멍 재가공)</td><td>VLM 트림: CG 426, 15~18 m/s에서 엘리베이터 −0.1~+1.6°. −2°는 +6.8° 다운 엘리베이터를 상시 잡아야 함. 추력선이 CG 아래 34 mm라 파워온 시 −0.2~−1.3° 추가, 허용 범위.</td></tr>
+<tr><td>붐</td><td><b>18×16 카본</b> (16×14에서)</td><td>꼬리 그룹 500 g을 넣으면 16×14의 1차 굽힘 모드 13 Hz → 18×16 15 Hz, 응력 여유 4.2, 2 g 꼬리 처짐 11 mm, 붐당 +10 g. 20×18은 18 Hz/+19 g로 선택지.</td></tr>
+<tr><td>후방 푸셔</td><td><b>5008/5010급 340 KV (Ø56 × 26, ~130 g), APC 15×10E 프롭, 6S</b></td><td>필요 출력: 순항 80 W, 상승 300 W. 가진 M5015(267 g)는 CG를 437로 밀어 정적여유 12 %(점성 보정 시 ~7 %)라 부적합. Ø56 벨이면 포드 꼬리 링 Ø58.5에 그대로 맞아 "모터까지 매끄럽게" 유지됩니다. (4110으로 링을 Ø43으로 줄이는 시도는 프로파일 스케치 편집이 컴포넌트 안 몸체에 전파되지 않아 되돌렸습니다.)</td></tr>
+<tr><td>리프트 모터·프롭</td><td><b>4010급 380 KV ×4, 13인치, 6S</b></td><td>호버 1.15 kg/모터에 2:1 여유 필요 → 13인치+4010이 2.1~2.3 kg. 11인치로는 1.3 kg뿐. 뒷 로터 디스크가 날개 뒷전 위로 15 mm 겹침(허용).</td></tr>
+<tr><td>배터리</td><td><b>6S2P 21700 (Molicel P42A급) 8.4 Ah, 850 g, 63×42×140, 노즈 Y 0~140</b></td><td>순항 80 W×60분 + 호버 580 W×2분 + 20 % 예비 = 125 Wh 필요, 186 Wh 확보. 노즈 타원 안에 Y 0부터 들어감. 무거운 노즈 배터리가 CG를 앞으로 당김.</td></tr>
+<tr><td>서보</td><td><b>MG90S급 메탈기어 9 g ×6 (2.2 kgf·cm)</b></td><td>힌지 모멘트 최대 0.43 kgf·cm(에일러론, 25 m/s) → 여유 5.</td></tr>
+<tr><td>랜딩기어</td><td><b>Ø8 카본 다리 4개 × 245 mm, 15° 벌림, 모터 자리 붐 클램프, 발판 Ø28</b></td><td>15인치 프롭 팁 지상고 40 mm → 지면 z −230.5. 1.5 m/s 접지: 5.1 J, 피크 9.2 g, 다리 214 MPa(여유 2.3).</td></tr>
+<tr><td>루트 페어링</td><td><b>최대 로프트 페어링</b> (아래·옆 12 mm, 윗면 0.5 mm, 뒷전 뒤 25 mm 커스프, 스팬 34~150 mm)</td><td>지시대로 최대. 룰드 로프트 4쌍/측, 좌우 +189 cm³ 결합.</td></tr>
+<tr><td>카메라·FC·ESC 자리</td><td>카메라 Y 145~235, FC 300~360, ESC/PDB 390~450 (자리표시 몸체)</td><td>배터리 뒤 순서 배치. 세부는 님 담당.</td></tr>
+</tbody></table></div>
+
+<h2>2. 무게·CG</h2>
+<p>퓨전 62개 몸체의 부피·면적·무게중심을 읽어(fz_dump_bodies) PLA 규칙(껍질 0.8 mm + 5 % 속 + 끝층)으로 인쇄 질량을 계산하고, 비인쇄 항목은 결정값으로 넣었습니다. 도구 <code>tools/mass_cg_v17.py</code>.</p>
+<div class="tw"><table><thead><tr><th>구성</th><th class="n">질량</th><th>CG Y</th><th>정적여유 (VLM NP 462)</th><th>판정</th></tr></thead><tbody>
+<tr><td>M5015 푸셔 + 배터리 Y 130 (v17 원안)</td><td class="n">4.80 kg</td><td>457 (61 % c)</td><td>2.5 %</td><td class="bad">불안정 수준</td></tr>
+<tr><td>M5015 푸셔 + 배터리 노즈 Y 70</td><td class="n">4.76 kg</td><td>437 (51 %)</td><td>12.5 %</td><td class="warn">점성 보정 시 ~7 %</td></tr>
+<tr><td><b>4110 푸셔 + 배터리 노즈 Y 70 (채택)</b></td><td class="n"><b>4.61 kg</b></td><td><b>426 (45 %)</b></td><td><b>17 %</b></td><td class="ok">목표 15~20 %</td></tr>
+<tr><td>+ LW-PLA 꼬리 (선택)</td><td class="n">4.42 kg</td><td>400 (32 %)</td><td>31 %</td><td class="warn">과안정, 불필요</td></tr>
+</tbody></table></div>
+<p class="note">인쇄 PLA 합계 2.23 kg (날개 8세그먼트 1333, 포드 껍질 363, 꼬리 그룹 ~460, 에일러론 70), 비인쇄 2.39 kg. 원래 설계점 CG 391(28 % c)은 중립점 추정이 보수적이어서 나온 값이고, VLM으로 중립점이 462임이 확인돼 CG 415~430이 적정입니다.</p>
+
+<h2>3. 공력·안정성 (AeroSandbox VLM)</h2>
+<p>날개·수평꼬리·핀(끝판)을 VLM으로, 포드는 Munk 식으로 넣었습니다. 조종면은 패널 비틀림 × τ로 모사. 도구 <code>tools/vlm_check_v17.py [V] [CG]</code>.</p>
+<div class="tw"><table><thead><tr><th>항목</th><th>값</th><th>비고</th></tr></thead><tbody>
+<tr><td>양력 기울기 CLα</td><td>5.72 /rad</td><td>AR 10</td></tr>
+<tr><td>중립점</td><td>460~463 mm</td><td>붙임각과 무관, 핀 끝판 효과 포함</td></tr>
+<tr><td>정적여유 @CG 426</td><td>17~18 %</td><td>점성 보정(꼬리 효율 −20 %)하면 11~13 %</td></tr>
+<tr><td>트림 (CG 426, 18 m/s, 몸통 0°)</td><td>꼬리 −2°: 엘리베이터 +6.8° / 0°: +3.3° / <b>+1°: +1.6°</b></td><td>15 m/s에서는 +1°가 −0.1°</td></tr>
+<tr><td>파워온 피치</td><td>추력 3 N: −0.3° / 12 N: −1.3° 엘리베이터</td><td>추력선 CG 아래 34 mm</td></tr>
+<tr><td>방향 안정 Cnβ</td><td>+0.12 /rad</td><td>쌍핀, 충분</td></tr>
+<tr><td>상반각 효과 Clβ</td><td>−0.005 /rad</td><td>상반각 0°라 거의 없음. FC가 잡음. 원하면 2° 상반각</td></tr>
+<tr><td>롤 Clδa / Clp</td><td>−0.19 / −0.61</td><td>20° 에일러론 롤률 92°/s (15 m/s), 110°/s (18 m/s)</td></tr>
+<tr><td>러더 Cnδr</td><td>+0.08 /rad</td><td>역요 Cnδa +0.008 (작음)</td></tr>
+</tbody></table></div>
+
+<h2>4. 구조 테스트</h2>
+<p>퓨전 API는 FEA를 노출하지 않아 보·판·전단 식과 저장소의 1-D 외팔보 FEM(tiltrotor.fem)으로 계산했습니다. PLA 벽방향 50 MPa, 층간 25 MPa, 카본 500 MPa. 도구 <code>tools/structural_tests_v17.py</code>.</p>
+<div class="tw"><table><thead><tr><th>부위 · 하중</th><th>결과</th><th>여유</th></tr></thead><tbody>
+<tr><td>날개, 6 g 극한 (타원 분포)</td><td>루트 모멘트 56 N·m, 스파 14×12 172 MPa / 12×10 147 MPa, 껍질 8.6 MPa, 팁 처짐 47 mm (1 g: 8 mm)</td><td class="ok">카본 2.9, 껍질 2.9, 앞스파 단독 1.1</td></tr>
+<tr><td>붐 18×16, 2 g 꼬리 + 로터 돌풍</td><td>120 MPa, 처짐 10.9 mm, 1차 모드 15 Hz (로터 1/rev 100 Hz)</td><td class="ok">4.2</td></tr>
+<tr><td>수평꼬리, 30 N (핀 사이 840 지지)</td><td>Ø5 봉 116 MPa, 껍질 5.2 MPa, 처짐 28 mm</td><td class="ok">4.3</td></tr>
+<tr><td>핀, 손 2 kgf 옆하중 (붐에서 260 외팔)</td><td>Ø5 봉 176 MPa, 껍질 8.4 MPa, 팁 13 mm</td><td class="ok">2.8</td></tr>
+<tr><td>에일러론 / 엘리베이터 반쪽 / 러더 (25 m/s)</td><td>힌지 모멘트 0.43 / 0.30 / 0.18 kgf·cm, 비틀림 1.5 / 3.2 / 1.2°</td><td class="ok">서보 3.5 / 5 / 8</td></tr>
+<tr><td>착륙 1.5 m/s, 4다리</td><td>5.1 J, 피크 405 N (9.2 g), 다리 214 MPa, 클램프 101 N</td><td class="ok">2.3</td></tr>
+<tr><td>날개 뒷전 2.5 mm (앞서 계산)</td><td>10 mm 폭당 71 N에 파손</td><td class="ok">손으로 못 부러뜨림</td></tr>
+</tbody></table></div>
+<p class="note">주의: 날개 처짐 47 mm/6 g는 스파 2개+껍질만 본 값이고 5 % 속은 무시(보수적). 붐 1차 모드는 붐 끝에 꼬리 절반(250 g)을 단 외팔보로, 실제는 수평꼬리가 두 붐을 묶어 더 굳습니다. 20×18이면 18 Hz.</p>
+
+<h2>5. 출력 부품 v002 (마스터 모델에서 직접 추출)</h2>
+<p>퓨전 몸체를 임시 복사·분할해 STL로 내보내고 undo로 원복하는 방식입니다(<code>tools/fusion_scripts/fz_export_print_parts.py</code>). 폴더 <code>tiltrotor/outputs/print/v002_fusion/</code>. 안쪽 날개 세그먼트 6개는 동일 부품 <code>wing_identical/wing_segment_250.stl</code>(167 g). 포드는 보류.</p>
+<div class="tw"><table><thead><tr><th>부품</th><th>크기 mm</th><th class="n">PLA g</th><th>개수</th><th>비고</th></tr></thead><tbody>
+<tr><td>wing_outer R/L</td><td>250 × 201 × 30.5</td><td class="n">158</td><td>2</td><td>바깥 세그먼트: 고정 75 % + 팁 블록, 힌지 오목, 봉 구멍, 서보 포켓. 세워서</td></tr>
+<tr><td>aileron R/L</td><td>209 × 56 × 15</td><td class="n">35</td><td>2</td><td>Ø3.2 봉 구멍, 반원 앞전</td></tr>
+<tr><td>elevator R/L in·out</td><td>202.5 × 33 × 6.4</td><td class="n">21</td><td>4</td><td>405 반쪽을 다시 2등분(베드 250), Ø3 봉이 이음</td></tr>
+<tr><td>rudder R/L</td><td>244 × 33 × 6.2</td><td class="n">24</td><td>2</td><td>세워서</td></tr>
+<tr><td>hstab_in R/L</td><td>212.5 × 100 × 10</td><td class="n">44</td><td>2</td><td>Ø5.3 스파 + Ø3.2 힌지 구멍</td></tr>
+<tr><td>hstab_tip R/L</td><td>212.5 × 90 × 16</td><td class="n">39</td><td>2</td><td>핀 꼭대기 캡과 한 몸</td></tr>
+<tr><td>fin_upper R/L</td><td>121 × 95 × 9.4</td><td class="n">25</td><td>2</td><td>Ø5.3 스파가 상하 이음</td></tr>
+<tr><td>tail_root R/L</td><td>161 × 124 × 26</td><td class="n">54</td><td>2</td><td>핀 뿌리 + 서보 포드, Ø18.3 붐 구멍</td></tr>
+<tr><td>clamp_leg / mount_lift / foot</td><td>26³ / 30×30×3 / Ø28×6</td><td class="n">9 / 6 / 6</td><td>4 each</td><td>자리표시 수준</td></tr>
+</tbody></table></div>
+<p class="note">추출 부품 합계 약 960 g + 안쪽 날개 6 × 167 g = 1.96 kg + 포드 363 g. 모두 250 × 250 × 250 안에 들어갑니다(엘리베이터 반쪽 405는 못 들어가 4등분).</p>
+
+<h2>5b. 일반 배치도 (수치 기반 도면)</h2>
+<figure style="margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px"><img src="ga_v20.png" alt="GA v20" style="width:100%;height:auto"><figcaption class="note">tools/draw_ga_v20.py — 평면·측면, CG 426 / 중립점 462, 지면과 프롭 지상고</figcaption></figure>
+
+<h2>5c. 임무·추진 검산 (tools/mission_propulsion_v20.py)</h2>
+<p>항력 계수 조립: 날개 0.0146 + 포드 0.0031 + 꼬리 0.0038 + 붐 0.0018 + <b>리프트 모터 캔 0.0071 + 멈춘 13인치 프롭 0.0115 + 다리 4개 0.0196</b> + 기타 0.0015 = CD0 0.063. 다리·모터·정지 프롭가 60 %입니다. 순항 전력 = 항력×속도/(프롭 0.65 × 모터 0.85) + 항전 12 W, 배터리 149 Wh 사용 가능(80 %), 호버 3분 31 Wh 선공제.</p>
+<div class="tw"><table><thead><tr><th>구성</th><th>CD0</th><th>최적 순항</th><th>L/D</th><th class="n">전력</th><th class="n">체공</th><th class="n">항속</th></tr></thead><tbody>
+<tr><td>지금 모델 그대로</td><td>0.063</td><td>12~14 m/s</td><td>10</td><td class="n">110~131 W</td><td class="n">0.9~1.1 h</td><td class="n">46~47 km</td></tr>
+<tr><td>다리 페어링 + 모터 나셀</td><td>0.043</td><td>14 m/s</td><td>12</td><td class="n">107 W</td><td class="n">1.1 h</td><td class="n">56 km</td></tr>
+<tr><td>+ 접이식 리프트 프롭</td><td>0.033</td><td>14~16 m/s</td><td>13.7</td><td class="n">95~110 W</td><td class="n">1.1~1.25 h</td><td class="n">62~63 km</td></tr>
+</tbody></table></div>
+<p><b>호버</b>: 45 N, 디스크 하중 132 N/m², 전기 611 W = 27.5 A (모터당 150 W). 팩 연속 90 A 대비 31 %. 13×4.4는 호버 5000 rpm, 2:1 여유 7100 rpm (380 KV 무부하 8400) — 맞음.<br>
+<b>푸셔 프롭</b>: 340 KV/6S의 부하 상한 ~6400 rpm에서 15×8은 20 m/s, <b>15×10은 21 m/s</b>, 14×12는 23 m/s가 수평비행 최고속. 25 m/s 대시가 필요하면 400 KV 이상 또는 14×12. 순항 효율은 15×10이 좋아 이걸 채택. 3 m/s 상승은 15×10 6340 rpm(≈ 상한)이라 상승률은 2~2.5 m/s로 보는 게 안전.</p>
+<p class="note">다리 페어링(익형 단면 슬리브)과 모터 나셀은 출력물로 쉽게 추가할 수 있어 v21에 자리표시로 넣었습니다. 접이식 프롭은 구매 결정.</p>
+
+<h2>5d. 공탄성·강성 (tools/aeroelastic_quick_v20.py)</h2>
+<div class="tw"><table><thead><tr><th>항목</th><th>값</th><th>판정</th></tr></thead><tbody>
+<tr><td>비틀림 강성 GJ (0.8 mm 껍질 셀 + 스파)</td><td>146 N·m² (껍질 132, 스파 14)</td><td>껍질이 지배</td></tr>
+<tr><td>굽힘 강성 EI / 탄성축</td><td>280 N·m² / 30 % c (공력중심 24 %)</td><td>e = 11.6 mm</td></tr>
+<tr><td>1차 굽힘 / 비틀림 주파수</td><td>11.5 Hz / 74 Hz (비 6.4)</td><td class="ok">플러터 위험 낮음 (비 < 2면 정밀 해석 필요)</td></tr>
+<tr><td>비틀림 발산 속도 / 에일러론 반전</td><td>211 m/s / ~92 m/s</td><td class="ok">대시 25 m/s 대비 여유 큼</td></tr>
+<tr><td>6 g·25 m/s 팁 비틀림</td><td>−0.27°</td><td class="ok"></td></tr>
+</tbody></table></div>
+
+<h2>6. 퓨전 버전 기록</h2>
+<div class="tw"><table><thead><tr><th>버전</th><th>내용</th><th>STEP</th></tr></thead><tbody>
+<tr><td>v17</td><td>핀 속 푸시로드 채널 (밤 시작 시점)</td><td>recon_shape_v17.step</td></tr>
+<tr><td>v18</td><td>붐 18×16 + 구멍 재가공, 리프트 13인치/4010, 푸셔 4110/15인치, 배터리·카메라·FC·ESC 자리, 랜딩기어 4각, 꼬리 붙임각 +1°</td><td>recon_shape_v18.step</td></tr>
+<tr><td>v19</td><td>루트 페어링 결합 (좌우 각 4 룰드 로프트)</td><td>recon_shape_v19.step</td></tr>
+<tr><td>v20</td><td>푸셔 자리표시 5008급 Ø56 × 26 (포드 링 Ø58.5 유지), 15인치 프롭</td><td>recon_shape_v20.step</td></tr>
+<tr><td>v21</td><td>날개–붐 새들 2 (Y 335~536, 붐 감쌈, 구조 연결 누락분), 서보 포드 뚜껑 2, 리프트 모터 나셀 4 (돔 Ø54), 다리 페어링 4 (타원 24×10 슬리브) — 자리표시</td><td>recon_shape_v21.step</td></tr>
+</tbody></table></div>
+<p class="note">타임라인 경고 2개(CutPasteBodies2/3 "본체 참조 손실, 캐시 형상")는 붐 16×14를 삭제할 때 남은 이동 피쳐의 흔적으로, 실제 몸체에는 영향이 없습니다. 지워도 되지만 건드리지 않았습니다.</p>
+<p class="note">몸체 82개(루트 32: 모터·프롭·내부·다리, airframe_fixed 38, 조종면 컴포넌트 6×2), 조인트 6개, 타임라인 390. 모든 스크립트는 <code>tiltrotor/tools/</code>와 <code>tiltrotor/tools/fusion_scripts/</code>에 커밋되어 있어 값만 바꿔 재실행할 수 있습니다.</p>
+
+<h2>6b. ArduPilot 초안</h2>
+<p><code>outputs/ardupilot_quadplane_draft.param</code>: Q_FRAME quad-X, 리프트 모터 4개 (SERVO9~12), 에일러론 2·엘리베이터 2·러더 2·푸셔 ESC, 어시스트 속도 11 m/s, 실속 여유 13 m/s 최소, 순항 15 m/s, 최고 21 m/s(15×10/340 KV 한계), 상승 2 m/s, 배터리 8400 mAh 25 % 예비, 러더 믹싱 0.3(역요 작음). 첫 비행 전 위키로 값 검증 필요.</p>
+
+<h2>7. 남은 것 / 아침에 볼 것</h2>
+<ul>
+<li><b>푸셔 모터</b>: Ø56급(5008/5010 340 KV)이면 지금 포드 그대로. M5015를 꼭 쓰려면 노즈 밸러스트 100 g 또는 LW-PLA 꼬리가 필요합니다. 퓨전의 푸셔 자리표시는 아직 Ø41.5(4110)로 그려져 있어 Ø56으로 바꿔야 합니다(자리표시일 뿐).</li>
+<li><b>간섭 검사</b> (tools/clearance_checks_v19.py): 앞·뒤 디스크 간격 258 mm, 뒤 디스크가 날개 뒷전 위 16 mm 겹침(디스크 면적의 5 %, 허용), 디스크–날개 수직 13 mm, 푸셔–핀 앞전 142 mm, 프롭 지상고 40 mm, 다리 발 x ±485(프롭 밖), 전복각 좌우 61° / 앞뒤 44°. 모두 통과.</li>
+<li><b>포드 분할</b>(보류): 날개 관통 슬롯 방식이면 안쪽 날개 세그먼트가 그대로 쓰이고, 루트 박스 방식이면 가운데 세그먼트 2개가 달라집니다.</li>
+<li><b>상반각 0°</b>: Clβ가 거의 0이라 FC 없이 손으로 날리면 나선 발산이 느립니다. 자동비행이면 무시 가능.</li>
+<li>서보·혼·푸시로드·클램프·마운트는 자리표시 몸체입니다. 실물 치수로 교체 필요.</li>
+<li>VLM은 비점성이라 꼬리 효율을 20 % 깎아 읽는 게 안전하고, 무게 모델은 슬라이서 실측으로 보정하면 좋습니다(첫 세그먼트 출력 후 무게 비교).</li>
+<li>테스트 결과 JSON: <code>tiltrotor/outputs/tests/</code>, 무게 JSON: <code>tiltrotor/outputs/fusion/mass_cg_v17.json</code>.</li>
+</ul>
+</main></body></html>
