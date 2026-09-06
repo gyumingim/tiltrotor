@@ -97,7 +97,16 @@ def open_trailing_edge(coordinates, h_over_c: float,
     # with a real gap, so the existing orientation is the honest one to keep.
     base = c[0] - c[-1]
     n = float(np.hypot(*base))
-    base = base / n if n > 1e-12 else np.array([0.0, 1.0])
+    if n < 0.3 * float(h_over_c):
+        # [2026-09-04] the residual gap is too small to carry a direction: on a
+        # Hoerner-blended tip section it had rotated to 85.7 deg from vertical and the
+        # opening pushed the TE +/-0.58 mm sideways into a self-crossing outline. Use
+        # the chord normal instead.
+        base = np.array([-chord_vec[1], chord_vec[0]]) / math.sqrt(chord_sq)
+        if float(base @ (c[0] - c[-1])) < 0.0:
+            base = -base
+    else:
+        base = base / n
 
     xoc = ((c - le) @ chord_vec) / chord_sq        # chordwise projection, 0 at LE, 1 at TE
     arg = np.minimum((1.0 - xoc) * (1.0 / max(1e-9, blend_distance) - 1.0), 15.0)
@@ -106,7 +115,7 @@ def open_trailing_edge(coordinates, h_over_c: float,
     return c + (0.5 * dgap * sign * tfac)[:, None] * base[None, :]
 
 
-def hoerner_tip_section(coordinates, blend: float):
+def hoerner_tip_section(coordinates, blend: float, min_gap_over_c: float = 0.0):
     """Raise the LOWER surface toward the upper one — one station of a Hoerner tip.
 
     Hoerner's six construction rules for a wing tip, verbatim:
@@ -129,6 +138,15 @@ def hoerner_tip_section(coordinates, blend: float):
     `blend` runs 0 (clean section) to 1 (lower surface merged into the upper). The
     chord is never touched, so the projected planform is exactly the trapezoid the
     analysis uses.
+
+    `min_gap_over_c` keeps the lower surface at least that far (in chords) below the
+    upper one -- the PRINTABLE wall. [2026-09-04, adversarial review] Without it the
+    blend closed the opened trailing edge and the subsequent `open_trailing_edge` tried
+    to re-open it along the section's TE base vector, which by then had rotated towards
+    horizontal: the TE points were pushed +/-0.58 mm in X and the gap went NEGATIVE
+    (self-crossing outline). Built, the last 8 mm of the Hoerner cap had a 0.20-0.62 mm
+    trailing edge against a 1.2 mm wall, and verify() never sampled inside the cap.
+    Clamping here means the later open() finds the gap already there and does nothing.
     """
     c = np.array(coordinates, dtype=float)
     b = float(np.clip(blend, 0.0, 1.0))
@@ -139,7 +157,11 @@ def hoerner_tip_section(coordinates, blend: float):
     lo_x = c[i_le + 1:, 0]
     z_up_at_lo = np.interp(lo_x, up_x, up_z)
     out = c.copy()
-    out[i_le + 1:, 1] = c[i_le + 1:, 1] + (z_up_at_lo - c[i_le + 1:, 1]) * b
+    raised = c[i_le + 1:, 1] + (z_up_at_lo - c[i_le + 1:, 1]) * b
+    if min_gap_over_c > 0.0:
+        raised = np.minimum(raised, z_up_at_lo - float(min_gap_over_c))
+        raised = np.maximum(raised, c[i_le + 1:, 1])           # never below the original
+    out[i_le + 1:, 1] = raised
     return out
 
 

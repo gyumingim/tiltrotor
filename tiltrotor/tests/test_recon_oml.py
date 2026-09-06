@@ -104,19 +104,28 @@ def test_planform_area_is_the_decided_352000(wing):
     assert 2 * area == pytest.approx(P.wing_area_mm2, rel=1e-3)
 
 
-def test_te_corner_is_rounded_and_never_outside_the_decided_planform():
-    ys = np.arange(600.0, 801.0, 1.0)
+def test_te_corner_is_rounded_and_the_planform_excursion_is_bounded():
+    """C1 corner, monotone chord, and an HONEST bound on how far the built planform
+    departs from the DECIDED (160 mm tip) one. The first version compared against the
+    two-line planform drawn with the effective tip, which the function lies inside by
+    construction -- a test that cannot fail. Against the decided lines it is inside the
+    corner and outside along the taper (+1.17 mm at the tip); that is the price of
+    holding the area, and it is bounded here so it cannot grow unnoticed."""
+    ys = np.arange(600.0, 901.0, 1.0)
     c = np.array([g.planform_chord(y) for y in ys])
     slope = np.gradient(c, ys)
-    assert np.abs(np.diff(slope)).max() < 0.01, "slope jump: the corner is not C1"
-    # the decided two-line planform (with the effective tip chord) is an upper bound
-    b2 = P.span_mm / 2
-    c_tip = g._tip_chord_effective()
-    two_line = np.where(ys <= P.straight_panel_mm, P.root_chord_mm,
-                        P.root_chord_mm + (c_tip - P.root_chord_mm)
-                        * (ys - P.straight_panel_mm) / (b2 - P.straight_panel_mm))
-    assert np.all(c <= two_line + 1e-9)
+    assert np.abs(np.diff(slope[:200])).max() < 0.01, "slope jump: the corner is not C1"
     assert np.all(np.diff(c) <= 1e-9), "chord must not increase outboard"
+    b2 = P.span_mm / 2
+    decided = np.where(ys <= P.straight_panel_mm, P.root_chord_mm,
+                       P.root_chord_mm + (P.tip_chord_mm - P.root_chord_mm)
+                       * (ys - P.straight_panel_mm) / (b2 - P.straight_panel_mm))
+    excursion = c - decided
+    assert excursion.max() < 1.5, f"built planform {excursion.max():.2f} mm outside decided"
+    assert excursion.min() > -3.0, f"built planform {excursion.min():.2f} mm inside decided"
+    # and the two areas balance: what the corner cuts, the tip returns
+    dy = ys[1] - ys[0]
+    assert abs(excursion.sum() * dy) < 5.0, "net area change vs the decided planform"
 
 
 def test_leading_edge_stays_straight(wing):

@@ -56,11 +56,12 @@ def _section_face(airfoil: str, chord_mm: float, y_mm: float, x_le_mm: float,
         import numpy as _np
         coords = _np.array(coords, dtype=float)
         coords[:, 1] = coords[:, 1] * float(z_scale)
+    gap = printable_te_over_chord(chord_mm / MM, mat) if mat is not None else 0.0
     if tip_blend > 0.0:
-        coords = hoerner_tip_section(coords, tip_blend)
+        # the blend must not close the printable gap -- see hoerner_tip_section
+        coords = hoerner_tip_section(coords, tip_blend, min_gap_over_c=gap)
     if mat is not None:
-        coords = open_trailing_edge(
-            coords, printable_te_over_chord(chord_mm / MM, mat))
+        coords = open_trailing_edge(coords, gap)
     pts = [(float(x * chord_mm + x_le_mm), float(y_mm), float(z * chord_mm))
            for x, z in coords]
     # thin to <=80 spline points (keep ends): 160-pt knot vectors made OCC's

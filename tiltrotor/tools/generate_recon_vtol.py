@@ -213,13 +213,14 @@ def _lift_groups() -> bd.Compound:
 def _h_tail() -> bd.Compound:
     """Conventional H-tail: horizontal stabilizer plus two outward vertical fins."""
     z = P.wing_z_mm + (P.boom_y_mm * 0.0)  # same datum as the boom centreline
+    # [2026-09-04] sign (see _wing_half) AND pivot: the section is built at x_le = 0,
+    # rotated about its own leading edge, then translated to the tail LE. Rotating a
+    # section built at x = 650 about the origin lifted the stab 34 mm off the datum.
     hstab = bd.loft([
-        bd.Pos(0, 0, z) * bd.Rot(0, +P.tail_incidence_deg, 0)   # [2026-09-04] sign, see _wing_half
-        * _section_face("naca0010", P.tail_chord_mm, -P.tail_span_mm / 2,
-                        P.tail_x_le_mm, mat=MAT),
-        bd.Pos(0, 0, z) * bd.Rot(0, +P.tail_incidence_deg, 0)   # [2026-09-04] sign, see _wing_half
-        * _section_face("naca0010", P.tail_chord_mm, P.tail_span_mm / 2,
-                        P.tail_x_le_mm, mat=MAT),
+        bd.Pos(P.tail_x_le_mm, 0, z) * bd.Rot(0, +P.tail_incidence_deg, 0)
+        * _section_face("naca0010", P.tail_chord_mm, -P.tail_span_mm / 2, 0.0, mat=MAT),
+        bd.Pos(P.tail_x_le_mm, 0, z) * bd.Rot(0, +P.tail_incidence_deg, 0)
+        * _section_face("naca0010", P.tail_chord_mm, P.tail_span_mm / 2, 0.0, mat=MAT),
     ])
     fins = []
     for y in (-P.boom_y_mm, P.boom_y_mm):
