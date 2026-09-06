@@ -52,9 +52,8 @@ def run(_context: str):
     finally:
         bf.finishEdit()
     manifest = []
-    for k in range(bf.bodies.count):
-        b = bf.bodies.item(k); name = b.name[len('print_'):]
-        note = dict(made).get(name, '')
+    for k, (name, note) in enumerate(made):              # creation order == bf.bodies order (renames of copied bodies do not stick)
+        b = bf.bodies.item(k)
         path = os.path.join(OUT, name + '.stl')
         opts = em.createSTLExportOptions(b, path); opts.meshRefinement = adsk.fusion.MeshRefinementSettings.MeshRefinementHigh
         ok = em.execute(opts)
