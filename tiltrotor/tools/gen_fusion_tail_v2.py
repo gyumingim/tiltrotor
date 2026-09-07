@@ -11,7 +11,8 @@ Frame: Fusion document frame, Y aft, x span, z up, mm. Writes outputs/fusion/fz_
   s1 retire the old tail (rename old6_*, hide; delete tail joints and elevator/rudder occurrences)
   s2 stab + fins (lofts, corner cuts, TE rounds, fin top trim, stab pocket, spar bores + spars)
   s3 boom-end pods (loft, boom bore, join into the fins, servo pockets, pushrod channel)
-  s4 elevators + rudders (intersection copies aft of the hinge axis, side gaps, half-round LE r about the axis, recess r+0.5 in the fixed part, hinge bores + rods)
+  s4 elevators + rudders (intersection copies aft of the hinge axis, side gaps, half-round LE r about the axis, shoulder caps
+     (thickness 2r for 8 mm aft of the axis so the corners clear the recess at +-25 deg), recess r+0.5 in the fixed part, hinge bores + rods)
   s5 components + revolute joints, servo/horn/pushrod placeholders
 """
 import math, sys
@@ -359,6 +360,8 @@ def run(_context: str):
         xr0, xr1 = x0 - P['GAP'], x1 + P['GAP']
         c.combine('hstab', [c.tmpbody(c.box(0.5*(xr0 + xr1), P['SPLIT_E'] + 40.0, ZH, xr1 - xr0, 80.0, 60.0), 'tmp_remove')], CUT)
         c.combine('elevator_' + tag, [c.tmpbody(c.cyl((x0, YH, ZH), (x1, YH, ZH), P['RE']), 'tmp_round')], JOIN)
+        xc = 0.5*(x0 + x1)
+        c.combine('elevator_' + tag, [c.tmpbody(c.box(xc, YH + P['CAP_L']/2, ZH + P['RE'] + 5.0, x1 - x0 + 2.0, P['CAP_L'], 10.0), 'tmp_cap'), c.tmpbody(c.box(xc, YH + P['CAP_L']/2, ZH - P['RE'] - 5.0, x1 - x0 + 2.0, P['CAP_L'], 10.0), 'tmp_cap')], CUT)   # shoulders: thickness 2r for CAP_L aft of the axis
         c.combine('hstab', [c.tmpbody(c.cyl((xr0, YH, ZH), (xr1, YH, ZH), P['RECE']), 'tmp_recess')], CUT)
     c.combine('hstab', [c.tmpbody(c.cyl((-425.0, YH, ZH), (425.0, YH, ZH), P['BORE_R']), 'tmp_bore')], CUT)
     for tag in ('R', 'L'): c.combine('elevator_' + tag, [c.tmpbody(c.cyl((-425.0, YH, ZH), (425.0, YH, ZH), P['BORE_R']), 'tmp_bore')], CUT)
@@ -371,6 +374,8 @@ def run(_context: str):
         zr0, zr1 = z0 - P['GAP'], z1 + P['GAP']
         c.combine('fin_' + tag, [c.tmpbody(c.box(x, P['SPLIT_R'] + 40.0, 0.5*(zr0 + zr1), 40.0, 80.0, zr1 - zr0), 'tmp_remove')], CUT)
         c.combine('rudder_' + tag, [c.tmpbody(c.cyl((x, YH, z0), (x, YH, z1), P['RF']), 'tmp_round')], JOIN)
+        zc = 0.5*(z0 + z1)
+        c.combine('rudder_' + tag, [c.tmpbody(c.box(x + P['RF'] + 5.0, YH + P['CAP_L']/2, zc, 10.0, P['CAP_L'], z1 - z0 + 2.0), 'tmp_cap'), c.tmpbody(c.box(x - P['RF'] - 5.0, YH + P['CAP_L']/2, zc, 10.0, P['CAP_L'], z1 - z0 + 2.0), 'tmp_cap')], CUT)
         c.combine('fin_' + tag, [c.tmpbody(c.cyl((x, YH, zr0), (x, YH, zr1), P['RECF']), 'tmp_recess')], CUT)
         c.combine('fin_' + tag, [c.tmpbody(c.cyl((x, YH, P['RODZ0']), (x, YH, P['RODZ1']), P['BORE_R']), 'tmp_bore')], CUT)
         c.combine('rudder_' + tag, [c.tmpbody(c.cyl((x, YH, P['RODZ0']), (x, YH, P['RODZ1']), P['BORE_R']), 'tmp_bore')], CUT)
@@ -476,7 +481,7 @@ def main():
     P3 = dict(FINX=FIN_X, END_Y=POD_END[0], END_Z=POD_END[1], SPAR_Y=SPAR_Y, FZ1=FIN_SPAR_Z1, SPAR_BORE_R=(SPAR_D + SPAR_CLR) / 2, BY0=BOOM_Y0, BY1=BOOM_Y1, BOOMZ=BOOM_Z, BW=BOOM_W + BOOM_CLR, BH=BOOM_H + BOOM_CLR,
               ESY=ELEV_SV["y"], ESZ=ELEV_SV["z"], CHY=CH_Y, CH_Z1=250.0, RSY=RUD_SV["y"], RSZ=RUD_SV["z"], SVL=SVL, SVW=SVW, SVH=SVH, CLR=CLR)
     P4 = dict(HINGE=HINGE, ZH=z_h, EX0=ELEV_X0, EX1=ELEV_X1, SPLIT_E=HINGE, RE=r_e, RECE=r_e + GAP, GAP=GAP, FINX=FIN_X, RZ0=RUD_Z0, RZ1=RUD_Z1,
-              SPLIT_R=HINGE, RF=r_f, RECF=r_f + GAP, RODZ0=20.0, RODZ1=258.0, ROD_R=ROD_D / 2, BORE_R=(ROD_D + ROD_CLR) / 2)
+              SPLIT_R=HINGE, RF=r_f, RECF=r_f + GAP, RODZ0=20.0, RODZ1=258.0, CAP_L=8.0, ROD_R=ROD_D / 2, BORE_R=(ROD_D + ROD_CLR) / 2)
     P5 = dict(FINX=FIN_X, ESY=ELEV_SV["y"], ESZ=ELEV_SV["z"], CHY=CH_Y, CH_Z1=250.0, RSY=RUD_SV["y"], RSZ=RUD_SV["z"], SVL=SVL, SVW=SVW, SVH=SVH, EH=ELEV_HORN, RH=RUD_HORN)
     out = ROOT / "outputs" / "fusion"; out.mkdir(parents=True, exist_ok=True)
     def poles_lit(poles): return "[\n" + ",\n".join("(%.5f, %.5f, %.5f)" % tuple(p) for p in poles) + "\n]"
