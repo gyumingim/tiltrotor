@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>상용 UAV H테일 구조 조사</title>
+<style>
+:root{--bg:#f6f5f1;--fg:#1d1c1a;--mute:#6d685f;--line:#dbd7ce;--card:#fff;--acc:#2a6f4e;--acc-soft:#e4f0e9;--warn:#b0192a}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171819;--fg:#ebe9e3;--mute:#a09c93;--line:#34363a;--card:#1f2124;--acc:#7fcaa0;--acc-soft:#1f3328;--warn:#ff8a8a}}
+:root[data-theme="dark"]{--bg:#171819;--fg:#ebe9e3;--mute:#a09c93;--line:#34363a;--card:#1f2124;--acc:#7fcaa0;--acc-soft:#1f3328;--warn:#ff8a8a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.65 -apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:40px 24px 80px}
+h1{font-size:30px;margin:0 0 6px;line-height:1.2}h2{font-size:19px;margin:44px 0 10px;padding-top:14px;border-top:1px solid var(--line)}h3{font-size:15.5px;margin:22px 0 6px;color:var(--acc)}
+.sub{color:var(--mute);margin:0 0 24px}
+.box{background:var(--card);border-left:5px solid var(--acc);padding:14px 18px;border-radius:0 8px 8px 0}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--card);margin:10px 0}
+table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:12px;letter-spacing:.03em;text-transform:uppercase;color:var(--mute);white-space:nowrap}
+td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.hi td{background:var(--acc-soft)}
+.eq{background:#eeece6;border-radius:6px;padding:8px 12px;font-family:Consolas,Menlo,monospace;font-size:13.5px;overflow-x:auto}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .eq{background:#26292d}}:root[data-theme="dark"] .eq{background:#26292d}
+.note{color:var(--mute);font-size:13.5px}ul{padding-left:20px}li{margin:4px 0}a{color:inherit}.warn{color:var(--warn);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}.k{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+</style></head><body><main>
+<h1>상용 UAV H테일 구조 조사</h1>
+<p class="sub">쌍붐(twin-boom) 기체의 꼬리 형식·결합 구조·조종면·서보·붐 처리 — 제조사 매뉴얼 4권, 제품 페이지 6개, 논문 4편 · 2026-09-06</p>
+
+<div class="box"><b>요지.</b> "H테일"이라고 팔리는 상용 쌍붐 UAV는 실제로 세 가족입니다: ① <b>H형</b>(수평꼬리가 붐 높이, 핀이 위아래로 관통), ② <b>Π형</b>(핀이 붐에서 위로 서고 수평꼬리가 핀 꼭대기를 잇는 형태 — Mugin, Heron, 우리 설계), ③ <b>역V형</b>(붐 끝에서 두 면이 아래로 모임 — JOUAV CW-25E 이상, TB2, RQ-7, Aerosonde, Penguin). 크기가 작고 전동일수록 ②·③, 크고 무겁고 조종 여유가 필요할수록 ①·②입니다. 구조적으로 상용기가 공통으로 갖는 것은 <b>붐 분할 + 알루미늄/플라스틱 퀵릴리즈 조인트, 조종면 속 카본 튜브 + 힌지 3~4개, 이중 서보(엘리베이터 좌우 독립), 붐 안으로 지나가는 배선과 커넥터</b>이고, 이것들이 지금 우리 모델에 없는 "완성도"의 정체입니다.</div>
+
+<h2>1. 기체별 조사표</h2>
+<div class="tw"><table><thead><tr><th>기체</th><th>급</th><th>꼬리 형식</th><th>붐 / 결합 구조</th><th>조종면·서보</th><th>출처</th></tr></thead><tbody>
+<tr class="hi"><td><b>Mugin-2 Pro 2930</b> (VTOL)</td><td>스팬 2.93 m, 길이 2.03, MTOW 23 kg, 탄소섬유 몰드</td><td><b>Π형 H테일</b>: 핀이 붐 끝에서 위로, 수평꼬리가 핀 상단 연결</td><td>붐을 앞·뒤 두 토막으로 분할(운반), 붐과 내부 리브 보강, VTOL 모터 마운트 내장(<b>5° 오프셋</b>), 배선은 붐 중앙 개구부로 통과, 날개–몸통 D-Sub 15/24핀 커넥터를 알루미늄 리벳으로 고정</td><td>엘리베이터 <b>좌우 분할 + 서보 2개(이중화)</b>, 러더 서보 2개(붐 안), 에일러론 2개. Savox SV-1251MG급</td><td><a href="https://www.muginuav.com/product/mugin-2-pro-2930mm-h-tail-full-carbon-fiber-vtol-uav-platform/">제품</a> · <a href="https://www.muginuav.com/wp-content/uploads/2019/08/Mugin-VTOL-UAV-Electric-Setup-Build-Guide-V1.pdf">빌드 가이드</a></td></tr>
+<tr><td>Mugin-3 3600</td><td>스팬 3.6 m, 길이 2.49, 공허 14 kg, MTOW 30, 캐빈 560×260×270</td><td>Π형 H테일</td><td>두 부분 배송, 유리섬유/탄소</td><td>—</td><td><a href="https://www.muginuav.com/product/mugin-3-3600m-h-tail-uav-platform/">제품</a></td></tr>
+<tr><td>Mugin-5/6 Pro 5000~6000</td><td>MTOW 100 kg</td><td>Π형, 모터 8개</td><td>후방 파워 암에 수직모터·ESC·<b>러더 서보</b>·항법등, 수평꼬리에 <b>엘리베이터 서보 + 서보 리버서</b>, 수평↔수직꼬리 3핀 정의(전원·신호)</td><td>좌우 엘리베이터 별도</td><td><a href="https://sccdn.sechitech.com/muginuav/uploads/2025/06/Mugin-5000-6000-VTOL-UAV-Build-Guide-1.pdf">빌드 가이드</a></td></tr>
+<tr class="hi"><td><b>Makeflyeasy Fighter 2430</b> / Striver mini 2100 (VTOL)</td><td>스팬 2.43 / 2.1 m, 몸통 1.45 / 1.2 m, MTOW 11~13 / 7.5 kg, EPO + 카본</td><td>역T(관통형) 꼬리 — 쌍붐은 VTOL 암만</td><td>수직꼬리–몸통 <b>5점 툴리스 퀵릴리즈</b>(닫으면 양쪽 플라스틱이 상자 구조로 압축·인장·비틀림 저항), <b>9핀 금도금 커넥터</b>로 기계·전기 동시 분리, 수평꼬리 <b>누르면 잠기는 푸시락 퀵릴리즈</b>, 날개 카본 φ14×560 주튜브 + φ12×600 보조 + φ12×1000 외측</td><td>조종면 속에 <b>카본 튜브 매립</b>, 러더 힌지 3개 / 엘리베이터 힌지 4개, <b>좌우 엘리베이터 독립 서보 2개</b>(한쪽 고장 시 귀환), 서보 로커암 매립, 서보 교체 가능 베이</td><td><a href="https://www.uavmodel.com/products/makeflyeasy-fighter-striver-4-1-2430mm-uav-vtol">제품</a> · <a href="https://cdn.shopify.com/s/files/1/0504/9014/6970/files/User_manual_for_fighter_V3.0_1_2.pdf?v=1755245575">매뉴얼</a> · <a href="https://ardupilot.org/plane/docs/common-makeflyeasy-striver-mini-vtol.html">ArduPilot</a></td></tr>
+<tr><td>JOUAV CW-007 / CW-15</td><td>CW-15: 스팬 3.54 m, 페이로드 3 kg, 180분</td><td>십자형(cross) 꼬리 — 관통형과 T형의 절충</td><td>수직꼬리와 꼬리 지주(tail brace)를 하나로 묶어 구조·제작 유리, CW-25E는 10부분 퀵커넥트 분해</td><td>고받음각에서 수직꼬리 효율 확보</td><td><a href="https://www.linkedin.com/pulse/design-jouav-cw-series-drone-tail-jouav">JOUAV 꼬리 설계 글</a> · <a href="https://www.jouav.com/products/cw-15.html">CW-15</a></td></tr>
+<tr><td>JOUAV CW-25E / 30E / 80E</td><td>25~80 kg급 VTOL</td><td><b>쌍붐 + 역V("A")</b></td><td>수평·수직 기능을 두 면으로 → 젖은 면적·간섭 항력 감소, 푸셔 후류·날개 후류 밖으로 배치, 몸통 길이·구조 무게 절감</td><td>—</td><td>같은 글</td></tr>
+<tr><td>UAV Factory Penguin B / C</td><td>스팬 3.3 m, MTOW ~21 kg</td><td>쌍붐 + 역V(안쪽으로 기운 두 면)</td><td>날개 3분할, V꼬리 2분할, 붐 조인트에 <b>산업용 푸시풀 커넥터</b>, <b>알루미늄 퀵릴리즈 붐 조인트</b>, DZUS 1/4턴 패스너, 알루미늄 서보 마운트</td><td>4서보 V꼬리 옵션(면마다 2서보, 이중화)</td><td><a href="https://www.unmannedsystemstechnology.com/wp-content/uploads/2014/11/Penguin-B-Datasheet.pdf">Penguin B 데이터시트</a></td></tr>
+<tr><td>Foxtech Nimbus VTOL</td><td>스팬 1.8 m, MTOW 5~6 kg, EPO</td><td>쌍붐 + 역V</td><td>접이식 다리</td><td>—</td><td><a href="https://www.manualslib.com/manual/1666744/Foxtech-Nimbus-Vtol-V2.html">매뉴얼</a></td></tr>
+<tr><td>Skywalker Titan 2160</td><td>스팬 2.16 m, 몸통 1.23, 쌍발</td><td>V꼬리(단일 몸통)</td><td>날개·꼬리 퀵디태치</td><td>—</td><td><a href="https://www.readymaderc.com/products/details/skywalker-titan-2160mm-pnp">제품</a></td></tr>
+<tr><td>IAI Heron</td><td>MALE</td><td><b>쌍붐, 핀 2개 + 상단 수평꼬리(Π)</b></td><td>붐이 날개에서 뒤로, 두 핀을 수평꼬리가 연결</td><td>—</td><td><a href="https://www.militaryfactory.com/aircraft/detail.php?aircraft_id=823">군용 자료</a></td></tr>
+<tr><td>Bayraktar TB2 / RQ-7 Shadow / Aerosonde</td><td>전술급</td><td>쌍붐 + <b>역V</b> (엘레루더)</td><td>엔진(푸셔)이 두 붐 사이. RQ-7: 역V는 조종면 각도 덕에 자동 협조선회</td><td>—</td><td><a href="https://www.army-technology.com/projects/bayraktar-tb2-tactical-uav/">TB2</a> · <a href="https://en.wikipedia.org/wiki/AAI_RQ-7_Shadow">RQ-7</a> · <a href="https://espo.nasa.gov/aircraft/Mk_44_Aerosonde">Aerosonde</a></td></tr>
+<tr><td>Elbit Hermes 450</td><td>스팬 10.5 m, MTOW 550 kg</td><td>V꼬리 (쌍붐 아님)</td><td>—</td><td>—</td><td><a href="https://en.wikipedia.org/wiki/Elbit_Hermes_450">Wikipedia</a></td></tr>
+</tbody></table></div>
+<p class="note">Aerostar(Aeronautics)는 자료가 사양표만 있어 꼬리 형식 확인 불가(수직안정판 복수 + 꼬리날개 스팬 1.6 m). KDU 붐 장착 역V 개념설계 논문과 Springer 2025 논문은 본문 접근이 막혀 요약만 인용.</p>
+
+<h2>2. 상용기가 공통으로 쓰는 구조 관례</h2>
+<div class="grid">
+<div class="k"><h3>붐</h3><ul><li>운반 길이 때문에 <b>앞·뒤 2토막</b>(Mugin) — 조인트는 알루미늄 슬리브 + 볼트 또는 퀵릴리즈(Penguin)</li><li>붐 안으로 서보·모터 배선, 조인트에 <b>커넥터</b>(D-Sub, 9핀, 푸시풀)</li><li>VTOL 모터 마운트를 붐에 내장, <b>5° 캔트</b>(Mugin: 요 제어력)</li><li>붐 내부 리브로 보강 — 붐은 몸통보다 얕아 피치 강성이 약함(Wikipedia twin-boom)</li></ul></div>
+<div class="k"><h3>수평꼬리 결합</h3><ul><li>핀 상단에 얹는 Π형은 <b>브래킷 + 볼트</b>(Mugin) 또는 <b>푸시락 퀵릴리즈</b>(MFE)</li><li>수평↔수직꼬리 사이에 전원·신호 3핀(Mugin 5/6)</li><li>이음은 "얹기"가 아니라 상자형 결합: MFE는 닫히면 압축·인장·비틀림을 다 받는 임베디드 박스</li></ul></div>
+<div class="k"><h3>조종면</h3><ul><li><b>조종면 안에 카본 튜브</b>(MFE): 긴 얇은 면의 비틀림 방지</li><li>힌지 3~4개, 서보 혼 고정판</li><li><b>엘리베이터 좌우 분할 + 서보 2개</b>(Mugin, MFE, Penguin 옵션) — 한쪽 고장 시 귀환</li><li>서보는 꼬리 안에 매립하되 <b>교체 가능 베이</b>, 알루미늄 서보 마운트(Penguin)</li></ul></div>
+<div class="k"><h3>왜 이 형식들인가</h3><ul><li>푸셔 뒤는 뭉툭한 후류라 <b>중앙 핀은 후류에 잠겨 무력</b> → 핀을 붐 끝으로(KITPLANES)</li><li>핀이 수평꼬리 끝판이 되어 <b>양력 기울기·엘리베이터 효과 증가</b> → 수평꼬리를 작게 할 수 있음(KITPLANES, JOUAV)</li><li>H형(핀 중간에 수평꼬리)은 핀 스파 캔틸레버가 절반 → 구조 유리; Π형은 핀 뿌리에 수평꼬리 하중까지 걸림</li><li>역V는 면이 둘뿐이라 젖은 면적·간섭 항력·무게 최소, 대신 조종 혼합이 필요하고 롤–요 커플링(JOUAV, RQ-7)</li></ul></div>
+</div>
+
+<h2>3. 공식과 설계 규칙 (우리 값 대입)</h2>
+<div class="tw"><table><thead><tr><th>항목</th><th>규칙</th><th>우리</th></tr></thead><tbody>
+<tr><td>수평꼬리 부피계수</td><td class="eq">V_H = S_h·l_h / (S·c) — 0.5~0.7 (소형 UAV), 0.5~1.0 (Raymer 범위)</td><td>0.57</td></tr>
+<tr><td>수직꼬리 부피계수</td><td class="eq">V_V = S_v·l_v / (S·b) — 쌍핀 합계 0.03~0.05</td><td>0.037</td></tr>
+<tr><td>끝판 효과 (H·Π)</td><td class="eq">AR_eff ≈ AR·(1 + 1.9·h/b)  (Hoerner 끝판 근사, h = 끝판 높이)</td><td>Π형은 끝판이 아래로만 260 → h/b 0.31 → AR 9.4 → 14.9, 양력 기울기 <b>+7 %</b>. H형(핀 관통)이면 위아래 → 더 큼</td></tr>
+<tr><td>수평꼬리 AR·테이퍼</td><td>AR 3~6, 테이퍼 0.6~0.8, 두께 8~10 %</td><td>AR 9.4(붐 간격이 스팬을 정함 — 쌍붐 공통), 테이퍼 0.8, NACA 0010</td></tr>
+<tr><td>핀 평면형</td><td>AR 1.3~2, 테이퍼 0.5~0.7, 앞전 후퇴 5~30°</td><td>AR 2.7, 테이퍼 0.73, 후퇴 6.6°</td></tr>
+<tr><td>조종면</td><td>엘리베이터 시위 25~40 %, 러더 25~50 %, 힌지 3개 이상, 좌우 독립 서보</td><td>둘 다 30 mm(33~38 %), 힌지·서보 미정</td></tr>
+<tr><td>꼬리 위치</td><td>푸셔 원판 반경 밖 + 날개 후류 밖 (Π·역V의 이유)</td><td>수평꼬리 z 275 > 프롭 R 229 ✓, 앞전이 프롭 뒤 1.2 R ✓</td></tr>
+<tr><td>붐 강성</td><td>붐+모터 1차 모드를 로터 1/rev(≈100 Hz)에서 20 % 이상 떨어뜨리기, 꼬리 하중 처짐 ≤ 1 % 암</td><td>16×14: 71 Hz, 꼬리 하중 처짐 7.7 mm(1.3 %) — 붐 두 개를 수평꼬리가 묶어 실제는 더 굳음</td></tr>
+<tr><td>플러터·프리플레이</td><td>러더 힌지 유격이 있으면 플러터 속도 아래에서 한계 사이클 진동 발생(2024 연구) → 힌지 유격 최소, 조종면 스파</td><td>조종면 카본 튜브 미정</td></tr>
+</tbody></table></div>
+
+<h2>4. 최근 연구 결과 (형식 비교)</h2>
+<ul>
+<li><b>2025, Aerospace Systems (Springer)</b>: 쌍붐 UAV의 역U(Π)와 역V를 CFD + 종방향 운동방정식으로 비교 — <b>역U가 정적 안정성 23.6 % 높고</b> 파고이드 모드도 우수. <a href="https://link.springer.com/article/10.1007/s42401-025-00344-2">링크</a></li>
+<li><b>2025, Aircraft Eng. &amp; Aerospace Tech. (Emerald)</b>: 관통형·쌍핀(H)·V·역V 4종 CFD(36 m/s, 0/5/7/10°) — <b>V꼬리 항력 최소</b>, <b>쌍핀(H)은 0~10°에서 L/D 최고, 고받음각 안정성 최고</b>, V·역V는 비직교 하중이라 구조 검토 필요. <a href="https://www.emerald.com/aeat/article/doi/10.1108/AEAT-03-2025-0123/1323069/Comparative-aerodynamic-analysis-of-four-tail">링크</a></li>
+<li><b>2024, Chinese J. Aeronautics</b>: 쌍붐 UAV 러더 프리플레이 비선형 공탄성 — 힌지 유격이 플러터 경계 아래에서 LCO 유발. <a href="https://www.sciencedirect.com/science/article/pii/S1000936124001523">링크</a></li>
+<li><b>2016</b>: 쌍붐 H테일 중형 UAV 안정성 동역학 모델 해석. <a href="https://www.researchgate.net/publication/303688168_Stability_analysis_for_a_twin_boom_H-_tail_Medium_Scale_UAV_through_simulated_dynamic_model">링크</a></li>
+<li><b>KITPLANES, H-tails and Triple Tails</b>: 끝판 효과·핀 스파 캔틸레버·푸셔 후류 논리. <a href="https://www.kitplanes.com/h-tails-and-triple-tails/">링크</a></li>
+</ul>
+
+<h2>5. 우리 설계 대비 체크리스트</h2>
+<div class="tw"><table><thead><tr><th>상용 관례</th><th>우리 (Fusion v5)</th><th>할 일</th></tr></thead><tbody>
+<tr><td>Π형 수평꼬리 + 핀, 프롭 후류 밖</td><td>있음 (z 275, V_H 0.57, V_V 0.037)</td><td>—</td></tr>
+<tr><td>수평꼬리–핀 브래킷/퀵릴리즈</td><td class="warn">없음 (얹혀만 있음)</td><td>핀 팁 안에 알루미늄/PLA 브래킷 + M3 2개씩, 또는 푸시락</td></tr>
+<tr><td>조종면 속 카본 튜브 + 힌지 3~4개</td><td class="warn">없음</td><td>엘리베이터 Ø4 카본 봉 매립, 힌지 4개; 러더 3개</td></tr>
+<tr><td>엘리베이터 좌우 분할 + 서보 2개</td><td class="warn">한 몸체, 서보 없음</td><td>중앙 분할, 핀 뿌리 서보 2개(교체 가능 베이)</td></tr>
+<tr><td>러더 서보 붐/핀 안, 배선 붐 통과</td><td class="warn">없음</td><td>핀 뿌리 보스 옆에 서보 베이, 붐 안 배선 + 커넥터</td></tr>
+<tr><td>붐 분할 조인트</td><td>1 m 단일 (운반 가능)</td><td>불필요</td></tr>
+<tr><td>수평꼬리 스파</td><td class="warn">5 mm 봉 (처짐 8 mm)</td><td>6 mm 봉 또는 NACA 0012로 두껍게 해 8 mm 봉</td></tr>
+<tr><td>VTOL 모터 5° 캔트</td><td>0°</td><td>선택 — 요 권한 필요하면 마운트에 5°</td></tr>
+<tr><td>안정성 검산</td><td class="warn">추정식(SM 23 %)</td><td>AVL로 핀 끝판·후류 포함 계산</td></tr>
+</tbody></table></div>
+
+<h2>출처</h2>
+<ul class="note">
+<li>Mugin: <a href="https://www.muginuav.com/product/mugin-2-pro-2930mm-h-tail-full-carbon-fiber-vtol-uav-platform/">Mugin-2 Pro</a>, <a href="https://www.muginuav.com/product/mugin-3-3600m-h-tail-uav-platform/">Mugin-3</a>, <a href="https://www.muginuav.com/wp-content/uploads/2019/08/Mugin-VTOL-UAV-Electric-Setup-Build-Guide-V1.pdf">Mugin-2 빌드 가이드</a>, <a href="https://sccdn.sechitech.com/muginuav/uploads/2025/06/Mugin-5000-6000-VTOL-UAV-Build-Guide-1.pdf">Mugin-5/6 빌드 가이드</a>, <a href="https://www.manualslib.com/manual/1988124/Muginuav-Mugin-2-2930-Vtol.html">ManualsLib</a></li>
+<li>Makeflyeasy: <a href="https://www.uavmodel.com/products/makeflyeasy-fighter-striver-4-1-2430mm-uav-vtol">Fighter 2430 제품 설명</a>, <a href="https://cdn.shopify.com/s/files/1/0504/9014/6970/files/User_manual_for_fighter_V3.0_1_2.pdf?v=1755245575">Fighter V3.0 매뉴얼</a>, <a href="https://ardupilot.org/plane/docs/common-makeflyeasy-striver-mini-vtol.html">Striver mini (ArduPilot)</a></li>
+<li>JOUAV: <a href="https://www.linkedin.com/pulse/design-jouav-cw-series-drone-tail-jouav">The design of JOUAV CW series drone tail (2023)</a>, <a href="https://www.jouav.com/products/cw-15.html">CW-15</a>, <a href="https://www.jouav.com/products/cw-25e.html">CW-25E</a></li>
+<li>UAV Factory: <a href="https://www.unmannedsystemstechnology.com/wp-content/uploads/2014/11/Penguin-B-Datasheet.pdf">Penguin B 데이터시트</a></li>
+<li>군용: <a href="https://www.militaryfactory.com/aircraft/detail.php?aircraft_id=823">IAI Heron</a>, <a href="https://www.army-technology.com/projects/bayraktar-tb2-tactical-uav/">TB2</a>, <a href="https://en.wikipedia.org/wiki/AAI_RQ-7_Shadow">RQ-7</a>, <a href="https://espo.nasa.gov/aircraft/Mk_44_Aerosonde">Aerosonde</a>, <a href="https://en.wikipedia.org/wiki/Elbit_Hermes_450">Hermes 450</a>, <a href="https://en.wikipedia.org/wiki/Twin-boom_aircraft">Twin-boom aircraft</a></li>
+<li>설계 이론: <a href="https://www.kitplanes.com/h-tails-and-triple-tails/">KITPLANES H-tails</a>, <a href="https://computationaldesignlab.github.io/aircraft-design/tail_sizing.html">Tail sizing (Roskam 표)</a>, Hoerner Fluid-Dynamic Lift(끝판), Raymer 6.5</li>
+<li>논문: <a href="https://link.springer.com/article/10.1007/s42401-025-00344-2">Springer 2025 역U vs 역V</a>, <a href="https://www.emerald.com/aeat/article/doi/10.1108/AEAT-03-2025-0123/1323069/Comparative-aerodynamic-analysis-of-four-tail">Emerald 2025 4종 비교</a>, <a href="https://www.sciencedirect.com/science/article/pii/S1000936124001523">CJA 2024 러더 프리플레이</a></li>
+</ul>
+</main></body></html>
