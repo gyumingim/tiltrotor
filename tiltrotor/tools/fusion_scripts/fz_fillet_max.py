@@ -8,7 +8,7 @@ def run(_context: str):
     comp = occs['airframe_fixed'].component; feats = comp.features
     def body():
         for b in comp.bRepBodies:
-            if b.name == 'pod_wing_v5': return b
+            if b.name.split(' (')[0] == 'pod_wing_v5' and b.isVisible: return b
     for f in list(feats.filletFeatures):
         if f.name.startswith('fillet_wing_pod'): print('removed', f.name, '->', f.deleteMe())
     def kinds(b):

@@ -119,7 +119,8 @@ def run(_context: str):
         tmpbody(box(s*P['SX'], hy, hz - P['HORN_H']/2 + 2.0, P['HORN_T'], P['HORN_L'], P['HORN_H']), 'horn_' + tag)   # 2 mm into the slot
         combine('aileron_' + tag, [tmpbody(box(s*P['SX'], hy, hz + 1.0, P['HORN_T'] + 0.4, P['HORN_L'] + 0.4, 3.0), 'tmp_hornslot')], CUT); ail = find('aileron_' + tag)
         tmpbody(tmp.createCylinderOrCone(Pt(s*P['SX'], arm_y, arm_z0 - 10.0), 0.06, Pt(s*P['SX'], hy, hz - P['HORN_H'] + 2.0), 0.06), 'pushrod_' + tag)
-        print(tag, 'aileron', bbs(ail), '| rod', bbs(root.bRepBodies.itemByName('hinge_rod_' + tag)))
+        rods = [b for b in root.bRepBodies if b.name.split(' (')[0] == 'hinge_rod_' + tag]
+        print(tag, 'aileron', bbs(ail), '| rod', bbs(rods[-1]) if rods else 'NOT FOUND', [b.name for b in rods])
     print('main', bbs(main), 'faces', main.faces.count, '| bodies', root.bRepBodies.count, '| timeline', des.timeline.count)
 '''
     B = r'''import adsk.core, adsk.fusion, math
@@ -132,16 +133,16 @@ def run(_context: str):
         occ = existing.get(name)
         if occ is None:
             occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create()); occ.component.name = name
-        for n in bodies:
-            b = root.bRepBodies.itemByName(n)
-            if b: b.moveToComponent(occ)
+        for n in bodies:                                   # match by base name: Fusion may have suffixed "(1)" when an old body held the name
+            for b in list(root.bRepBodies):
+                if b.name.split(' (')[0] == n and b.isVisible: b.moveToComponent(occ); break
         return occ
-    occW = comp('airframe_fixed', ['pod_wing_v5', 'spar_front_14x12', 'spar_rear_12x10', 'hinge_rod_R', 'hinge_rod_L', 'servo_9g_R', 'servo_9g_L'])
+    occW = comp('airframe_fixed', ['pod_wing_v5', 'spar_front_14x12', 'spar_rear_12x10', 'hinge_rod_R', 'hinge_rod_L', 'servo_9g_R', 'servo_9g_L', 'servo_arm_R', 'servo_arm_L', 'pushrod_R', 'pushrod_L'])
     for tag in ('R', 'L'):
         occA = comp('aileron_' + tag, ['aileron_' + tag, 'horn_' + tag])
         rod = None
         for b in occW.bRepBodies:
-            if b.name == 'hinge_rod_' + tag: rod = b
+            if b.name.split(' (')[0] == 'hinge_rod_' + tag and b.isVisible: rod = b
         cyl = None
         for f in rod.faces:
             if f.geometry.objectType.split('::')[-1] == 'Cylinder': cyl = f

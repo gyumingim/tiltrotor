@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build_pod_v5 as P5  # noqa: E402
 
 P5.R, P5.BULGE = 50.0, 0.0
+TAG = sys.argv[1] if len(sys.argv) > 1 else ""            # sketch name suffix so a re-run does not collide with an earlier pod_profile_v6
 st = P5.stations()
 S = r'''import adsk.core, adsk.fusion
 STATIONS = __ST__
@@ -18,8 +19,8 @@ def P(x, y, z): return adsk.core.Point3D.create(x/10.0, y/10.0, z/10.0)
 def run(_context: str):
     app = adsk.core.Application.get(); des = adsk.fusion.Design.cast(app.activeProduct); root = des.rootComponent
     feats = root.features
-    if root.bRepBodies.itemByName('pod_v6') or root.sketches.itemByName('pod_profile_v6'): print('ABORT: pod_v6 exists'); return
-    sk = root.sketches.add(root.yZConstructionPlane); sk.name = 'pod_profile_v6'
+    if root.bRepBodies.itemByName('pod_v6'): print('ABORT: pod_v6 exists in root'); return
+    sk = root.sketches.add(root.yZConstructionPlane); sk.name = 'pod_profile_v6__TAG__'
     col = adsk.core.ObjectCollection.create()
     for y, r in STATIONS: col.add(sk.modelToSketchSpace(P(0, y, r)))
     spl = sk.sketchCurves.sketchFittedSplines.add(col)
@@ -38,5 +39,5 @@ def run(_context: str):
 '''
 out = ROOT / "outputs" / "fusion"; out.mkdir(parents=True, exist_ok=True)
 lit = "[\n" + ",\n".join("[%.4f, %.4f]" % (y, r) for y, r in st) + "\n]"
-(out / "fz_pod_v6.py").write_text(S.replace("__ST__", lit).replace("__YEND__", str(P5.Y_END)), encoding="utf-8")
+(out / "fz_pod_v6.py").write_text(S.replace("__ST__", lit).replace("__YEND__", str(P5.Y_END)).replace("__TAG__", TAG), encoding="utf-8")
 print("pod v6: R %.1f, bulge %.1f, %d stations, end r %.2f -> wrote %s" % (P5.R, P5.BULGE, len(st), st[-1, 1], out / "fz_pod_v6.py"))
