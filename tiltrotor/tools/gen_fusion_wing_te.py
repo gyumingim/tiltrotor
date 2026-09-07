@@ -21,6 +21,7 @@ CHORD, TE_H, INC_DEG = 200.0, float(sys.argv[1]) if len(sys.argv) > 1 else 1.6, 
 LE_Y = 335.0
 DATUM_Z = float(sys.argv[2]) if len(sys.argv) > 2 else 31.25            # chord datum height at the LE (31.25 shoulder, 21.25 = -10)
 FRESH = "--fresh" in sys.argv                                            # do not delete an old wing chain; join to 'pod_v6'
+FLAT_TE = "--flat" in sys.argv                                           # close the TE with a straight line (no semicircle) for fillet experiments
 _DZ = DATUM_Z - 31.25
 BORES = [[370.29483, 35.96187 + _DZ, 7.15], [435.26018, 33.59861 + _DZ, 6.15]]      # (Y, z, r) in the document frame
 SPAN_FULL_CM = 200.0          # setSymmetricExtent(value, isFullLength=True): value is the whole 2000 mm span
@@ -95,7 +96,8 @@ def build_wing(root, feats, pod):
     sk = root.sketches.add(root.yZConstructionPlane); sk.name = 'wing_SD7062_c200_z__DZTAG__'
     cps = [sk.modelToSketchSpace(P(y, z)) for y, z in POLES]
     spl = sk.sketchCurves.sketchFittedSplines.addByNurbsCurve(adsk.core.NurbsCurve3D.createNonRational(cps, DEGREE, KNOTS, False))
-    sk.sketchCurves.sketchArcs.addByThreePoints(spl.endSketchPoint, sk.modelToSketchSpace(P(TE_MID[0], TE_MID[1])), spl.startSketchPoint)
+    if __FLAT__: sk.sketchCurves.sketchLines.addByTwoPoints(spl.endSketchPoint, spl.startSketchPoint)
+    else: sk.sketchCurves.sketchArcs.addByThreePoints(spl.endSketchPoint, sk.modelToSketchSpace(P(TE_MID[0], TE_MID[1])), spl.startSketchPoint)
     for y, z, r in BORES: sk.sketchCurves.sketchCircles.addByCenterRadius(sk.modelToSketchSpace(P(y, z)), r/10.0)
     best = None
     for i in range(sk.profiles.count):
@@ -130,7 +132,8 @@ def main():
     for k, v in {"__POLES__": "[\n" + ",\n".join("[%.5f, %.5f]" % (y, z) for y, z in poles) + "\n]",
                  "__KNOTS__": "[\n" + ",\n".join("%.9f" % t for t in knots) + "\n]", "__DEGREE__": deg,
                  "__TEMID__": "[%.5f, %.5f]" % tuple(arc_mid), "__BORES__": json.dumps(BORES), "__SPANHALF__": SPAN_FULL_CM,
-                 "__FRESH__": "True" if FRESH else "False", "__DZTAG__": ("%.2f" % DATUM_Z).replace(".", "p")}.items():
+                 "__FRESH__": "True" if FRESH else "False", "__FLAT__": "True" if FLAT_TE else "False",
+                 "__DZTAG__": ("%.2f" % DATUM_Z).replace(".", "p") + ("_flat" if FLAT_TE else "")}.items():
         code = code.replace(k, str(v))
     (out / "fz_wing_te.py").write_text(code, encoding="utf-8")
     te_now = te_thickness_over_chord(coords) * CHORD
