@@ -39,7 +39,7 @@ ul{padding-left:20px}li{margin:3px 0}.note{color:var(--mute);font-size:13.5px}
 <tr><td>배터리</td><td><b>6S2P 21700 (Molicel P42A급) 8.4 Ah, 850 g, 63×42×140, 노즈 Y 0~140</b></td><td>순항 80 W×60분 + 호버 580 W×2분 + 20 % 예비 = 125 Wh 필요, 186 Wh 확보. 노즈 타원 안에 Y 0부터 들어감. 무거운 노즈 배터리가 CG를 앞으로 당김.</td></tr>
 <tr><td>서보</td><td><b>MG90S급 메탈기어 9 g ×6 (2.2 kgf·cm)</b></td><td>힌지 모멘트 최대 0.43 kgf·cm(에일러론, 25 m/s) → 여유 5.</td></tr>
 <tr><td>랜딩기어</td><td><b>Ø8 카본 다리 4개 × 245 mm, 15° 벌림, 모터 자리 붐 클램프, 발판 Ø28</b></td><td>15인치 프롭 팁 지상고 40 mm → 지면 z −230.5. 1.5 m/s 접지: 5.1 J, 피크 9.2 g, 다리 214 MPa(여유 2.3).</td></tr>
-<tr><td>루트 페어링</td><td><b>최대 로프트 페어링</b> (아래·옆 12 mm, 윗면 0.5 mm, 뒷전 뒤 25 mm 커스프, 스팬 34~150 mm)</td><td>지시대로 최대. 룰드 로프트 4쌍/측, 좌우 +189 cm³ 결합.</td></tr>
+<tr><td>루트 페어링</td><td class="bad"><b>v19에서 넣었다가 v22에서 제거</b></td><td>아침 확인 결과 블렌드가 아니라 덧살이었음: 뒷전 뒤 4~13 mm 꼬리가 포드 옆 허공에 뜨고, 아랫면 9 mm 살이 포드 옆에서 끊기고, 윗면 1 mm 능선. 로프트 단면을 포드 면으로 자르지 않은 실수. 접합은 v18의 깨끗한 상태로 복귀. 페어링은 퓨전 UI에서 손으로(가이드 레일 로프트) 하는 게 맞음.</td></tr>
 <tr><td>카메라·FC·ESC 자리</td><td>카메라 Y 145~235, FC 300~360, ESC/PDB 390~450 (자리표시 몸체)</td><td>배터리 뒤 순서 배치. 세부는 님 담당.</td></tr>
 </tbody></table></div>
 
@@ -125,6 +125,7 @@ ul{padding-left:20px}li{margin:3px 0}.note{color:var(--mute);font-size:13.5px}
 <tr><td>v19</td><td>루트 페어링 결합 (좌우 각 4 룰드 로프트)</td><td>recon_shape_v19.step</td></tr>
 <tr><td>v20</td><td>푸셔 자리표시 5008급 Ø56 × 26 (포드 링 Ø58.5 유지), 15인치 프롭</td><td>recon_shape_v20.step</td></tr>
 <tr><td>v21</td><td>날개–붐 새들 2 (Y 335~536, 붐 감쌈, 구조 연결 누락분), 서보 포드 뚜껑 2, 리프트 모터 나셀 4 (돔 Ø54), 다리 페어링 4 (타원 24×10 슬리브) — 자리표시</td><td>recon_shape_v21.step</td></tr>
+<tr><td>v22</td><td>잘못된 루트 페어링 제거 (결합 2, 로프트 8, 스케치·평면 20 삭제). pod_wing_v5 6766.7 cm³ / 면 59로 v18과 동일</td><td>recon_shape_v22.step</td></tr>
 </tbody></table></div>
 <p class="note">타임라인 경고 2개(CutPasteBodies2/3 "본체 참조 손실, 캐시 형상")는 붐 16×14를 삭제할 때 남은 이동 피쳐의 흔적으로, 실제 몸체에는 영향이 없습니다. 지워도 되지만 건드리지 않았습니다.</p>
 <p class="note">몸체 82개(루트 32: 모터·프롭·내부·다리, airframe_fixed 38, 조종면 컴포넌트 6×2), 조인트 6개, 타임라인 390. 모든 스크립트는 <code>tiltrotor/tools/</code>와 <code>tiltrotor/tools/fusion_scripts/</code>에 커밋되어 있어 값만 바꿔 재실행할 수 있습니다.</p>
