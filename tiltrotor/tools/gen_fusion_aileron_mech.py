@@ -17,7 +17,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from tiltrotor.airfoils import open_trailing_edge, resolve  # noqa: E402
 
 CHORD, TE_H, INC = 200.0, 2.5, 3.0
-LE_Y, DATUM_Z = 335.0, 31.25
+LE_Y = 335.0
+DATUM_Z = float(sys.argv[1]) if len(sys.argv) > 1 else 31.25            # wing chord datum at the LE (21.25 after the -10 mm move)
 HINGE_FRAC = 0.75
 X_IN, X_OUT, X_TIP = 750.0, 960.0, 1000.0        # aileron span 750..960, tip block 960..1000
 ROD_D, ROD_CLR, HINGE_GAP, LE_MARGIN = 3.0, 0.2, 0.5, 0.3
@@ -125,9 +126,12 @@ def run(_context: str):
 P = __P__
 def run(_context: str):
     app = adsk.core.Application.get(); des = adsk.fusion.Design.cast(app.activeProduct); root = des.rootComponent
-    if root.occurrences.count: print('ABORT: components already exist'); return
+    existing = {root.occurrences.item(i).component.name: root.occurrences.item(i) for i in range(root.occurrences.count)}
+    if 'aileron_R' in existing: print('ABORT: aileron components already exist'); return
     def comp(name, bodies):
-        occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create()); occ.component.name = name
+        occ = existing.get(name)
+        if occ is None:
+            occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create()); occ.component.name = name
         for n in bodies:
             b = root.bRepBodies.itemByName(n)
             if b: b.moveToComponent(occ)

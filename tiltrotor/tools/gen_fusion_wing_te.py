@@ -18,9 +18,14 @@ sys.path.insert(0, str(ROOT / "src"))
 from tiltrotor.airfoils import open_trailing_edge, resolve, te_thickness_over_chord  # noqa: E402
 
 CHORD, TE_H, INC_DEG = 200.0, float(sys.argv[1]) if len(sys.argv) > 1 else 1.6, 3.0
-LE_Y, DATUM_Z = 335.0, 31.25
-BORES = [[370.29483, 35.96187, 7.15], [435.26018, 33.59861, 6.15]]      # (Y, z, r) in the document frame, unchanged
+LE_Y = 335.0
+DATUM_Z = float(sys.argv[2]) if len(sys.argv) > 2 else 31.25            # chord datum height at the LE (31.25 shoulder, 21.25 = -10)
+FRESH = "--fresh" in sys.argv                                            # do not delete an old wing chain; join to 'pod_v6'
+_DZ = DATUM_Z - 31.25
+BORES = [[370.29483, 35.96187 + _DZ, 7.15], [435.26018, 33.59861 + _DZ, 6.15]]      # (Y, z, r) in the document frame
 SPAN_FULL_CM = 200.0          # setSymmetricExtent(value, isFullLength=True): value is the whole 2000 mm span
+for _a in sys.argv:
+    if _a.startswith("span="): SPAN_FULL_CM = float(_a[5:])       # e.g. span=14 -> a 140 mm centre piece
 
 def section_points():
     coords = np.array(resolve("sd7062").coordinates, dtype=float)      # Selig order, unit chord
@@ -56,6 +61,10 @@ def run(_context: str):
     # ---- 1. unwind the old wing chain: fillet -> combine -> extrude -> sketch ----
     tl = des.timeline
     i_ext = None
+    if __FRESH__:
+        pod = root.bRepBodies.itemByName('pod_v6')
+        if not pod or root.bRepBodies.itemByName('pod_wing_v5'): print('ABORT: need pod_v6 in root and no pod_wing_v5'); return
+        build_wing(root, feats, pod); return
     for i in range(tl.count):
         e = tl.item(i).entity
         try:
@@ -78,8 +87,12 @@ def run(_context: str):
     pod = root.bRepBodies.itemByName('pod_wing_v5') or root.bRepBodies.itemByName('pod_v5')
     if not pod: print('ABORT: pod body not found'); return
     pod.name = 'pod_v5'
+    build_wing(root, feats, pod)
+
+def build_wing(root, feats, pod):
+    des = adsk.fusion.Design.cast(adsk.core.Application.get().activeProduct)
     # ---- 2. new section: exact B-spline + semicircular TE + spar bores ----
-    sk = root.sketches.add(root.yZConstructionPlane); sk.name = 'wing_SD7062_c200_te_round'
+    sk = root.sketches.add(root.yZConstructionPlane); sk.name = 'wing_SD7062_c200_z__DZTAG__'
     cps = [sk.modelToSketchSpace(P(y, z)) for y, z in POLES]
     spl = sk.sketchCurves.sketchFittedSplines.addByNurbsCurve(adsk.core.NurbsCurve3D.createNonRational(cps, DEGREE, KNOTS, False))
     sk.sketchCurves.sketchArcs.addByThreePoints(spl.endSketchPoint, sk.modelToSketchSpace(P(TE_MID[0], TE_MID[1])), spl.startSketchPoint)
@@ -103,7 +116,7 @@ def run(_context: str):
     tools = adsk.core.ObjectCollection.create(); tools.add(wing)
     ci = feats.combineFeatures.createInput(pod, tools); ci.operation = adsk.fusion.FeatureOperations.JoinFeatureOperation; ci.isKeepToolBodies = False
     feats.combineFeatures.add(ci)
-    body = root.bRepBodies.itemByName('pod_v5'); body.name = 'pod_wing_v5'
+    body = root.bRepBodies.itemByName('pod_v5') or root.bRepBodies.itemByName('pod_v6'); body.name = 'pod_wing_v5'
     print('joined: vol %.1f cm3 faces %d | bodies %d | timeline %d' % (body.volume, body.faces.count, root.bRepBodies.count, des.timeline.count))
 '''
 
@@ -116,7 +129,8 @@ def main():
     code = TEMPLATE
     for k, v in {"__POLES__": "[\n" + ",\n".join("[%.5f, %.5f]" % (y, z) for y, z in poles) + "\n]",
                  "__KNOTS__": "[\n" + ",\n".join("%.9f" % t for t in knots) + "\n]", "__DEGREE__": deg,
-                 "__TEMID__": "[%.5f, %.5f]" % tuple(arc_mid), "__BORES__": json.dumps(BORES), "__SPANHALF__": SPAN_FULL_CM}.items():
+                 "__TEMID__": "[%.5f, %.5f]" % tuple(arc_mid), "__BORES__": json.dumps(BORES), "__SPANHALF__": SPAN_FULL_CM,
+                 "__FRESH__": "True" if FRESH else "False", "__DZTAG__": ("%.2f" % DATUM_Z).replace(".", "p")}.items():
         code = code.replace(k, str(v))
     (out / "fz_wing_te.py").write_text(code, encoding="utf-8")
     te_now = te_thickness_over_chord(coords) * CHORD
