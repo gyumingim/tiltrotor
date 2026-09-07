@@ -1,6 +1,6 @@
 # Replace the wing-pod junction fillet with the largest constant radius that Fusion accepts (component airframe_fixed).
 import adsk.core, adsk.fusion, math
-RADII = [40.0, 38.0, 35.0, 32.0, 30.0, 28.0]
+RADII = [40.0, 38.0, 36.0, 35.0, 34.0, 33.0, 32.0, 31.0, 30.0, 29.0, 28.0, 26.0, 25.0]
 def ext(bb): return tuple((getattr(bb.maxPoint, a) - getattr(bb.minPoint, a))*10 for a in 'xyz')
 def run(_context: str):
     app = adsk.core.Application.get(); des = adsk.fusion.Design.cast(app.activeProduct); root = des.rootComponent
