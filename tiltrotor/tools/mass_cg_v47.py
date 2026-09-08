@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Mass and CG re-tally of the Fusion v46 configuration (tail v4 loop) (tail v3 slim).
+"""Mass and CG re-tally of the Fusion v47 configuration (tail v4 loop, thick carbon, MFE 5020 pusher) (tail v3 slim).
 
 Printed PLA parts: mass = 1.24 g/cm3 x (skin 0.8 mm x outer area + 5 % of the interior + solid ends), from the body
-volumes/areas read out of the Fusion document (outputs/fusion/v46_bodies.json, written by fz_dump_bodies.py).
+volumes/areas read out of the Fusion document (outputs/fusion/v47_bodies.json, written by fz_dump_bodies.py).
 Non-printed items (carbon, motors, electronics, battery) from the decided/assumed list below. Frame: Fusion Y aft from
 the old pod nose (wing LE 335, design CG 391 = 28 % chord), z up.
 """
@@ -18,16 +18,16 @@ ITEMS = [
     ("camera 60x60 gimbal (behind the battery)", 100, 185.0, -10.0),
     ("FC + GPS + RX + telemetry", 150, 315.0, 0.0),
     ("ESC x5 + PDB + wiring", 180, 420.0, 5.0),
-    ("pusher motor 4110 380 KV (120 g; the 267 g 5015 is +12 mm CG)", 120, 788.0, 0.0),
-    ("pusher prop 15x5.5 + spinner", 45, 825.0, 0.0),
+    ("pusher motor Makeflyeasy 5020 (A: 230 g, spec not found online)", 230, 789.0, 0.0),
+    ("pusher prop 17 in + spinner", 60, 830.0, 0.0),
     ("lift motors 4 x 4010 380 KV (80 g)", 320, 391.0, 41.0),   # front 97 / rear 685 symmetric about the CG
     ("lift props 4 x 13 in", 80, 391.0, 63.0),
-    ("wing spars 14x12 (2 m) + 12x10 (2 m) carbon", 150, 405.0, 34.0),
-    ("booms 18x16 (OD 18) x 955 x2 carbon", 200, 542.0, 0.3),
-    ("tail carbon: stab 5 mm 850, fin 5 mm 227 x2, hinge 3 mm 850 + 238 x2", 45, 1010.0, 200.0),
+    ("wing spars 22x20 (2 m) + 20x18 (2 m) carbon", 362, 405.0, 25.0),
+    ("booms Ø25x23 x 1010 x2 carbon", 244, 570.0, -3.2),
+    ("tail carbon: stab 8x6 700, fins 8x6 175 x2, hinge 4 mm 690 + 188 x2", 45, 1010.0, 200.0),
     ("aileron hinge rods 3 mm x 260 x2", 6, 485.0, 28.0),
     ("servos 6 x MG90S 14 g + horns/rods", 100, 850.0, 60.0),
-    ("landing legs 4 x carbon 8 mm + clamps", 120, 391.0, -120.0),
+    ("landing legs 4 x carbon 12x10 x 245 + clamps", 100, 391.0, -120.0),
 ]
 TAIL_LW = "--lw" in sys.argv                                        # tail group printed in LW-PLA (x 0.5 mass)
 
@@ -51,7 +51,7 @@ def printed(bodies):
     return out
 
 def main():
-    data = json.loads((ROOT / "outputs" / "fusion" / "v46_bodies.json").read_text(encoding="utf-8"))
+    data = json.loads((ROOT / "outputs" / "fusion" / "v47_bodies.json").read_text(encoding="utf-8"))
     parts = printed(data["bodies"])
     rows = [(p["name"], p["g"], p["y"], p["z"]) for p in parts] + ITEMS
     M = sum(r[1] for r in rows); Y = sum(r[1] * r[2] for r in rows) / M; Z = sum(r[1] * r[3] for r in rows) / M
@@ -64,7 +64,7 @@ def main():
     print("battery centre needed for CG 391: Y %.0f (now %.0f) -> battery %s" % (y_need, yb, "moves %+.0f mm" % (y_need - yb)))
     for p in sorted(parts, key=lambda p: -p["g"])[:12]:
         print("  %-26s %6.0f g  Y %6.0f" % (p["name"], p["g"], p["y"]))
-    (ROOT / "outputs" / "fusion" / "mass_cg_v46.json").write_text(json.dumps(dict(total_g=M, pla_g=pla, cg_y=Y, cg_z=Z, battery_y_for_391=y_need,
+    (ROOT / "outputs" / "fusion" / "mass_cg_v47.json").write_text(json.dumps(dict(total_g=M, pla_g=pla, cg_y=Y, cg_z=Z, battery_y_for_391=y_need,
         printed=parts, items=ITEMS), indent=1, ensure_ascii=False), encoding="utf-8")
 
 if __name__ == "__main__":

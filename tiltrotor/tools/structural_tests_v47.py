@@ -8,7 +8,7 @@
 3. Tail: stab as a beam between the fins (30 N), fin as a cantilever (2 kgf hand load / 15 N gust side load), Ø5 rod + skin.
 4. Control surfaces: hinge-rod shear, aileron/elevator torsion, hinge moments vs. 9 g servo torque.
 5. Landing: vertical touchdown at 1.5 m/s on 4 carbon Ø8 legs (280 mm), energy / peak load / leg bending.
-Writes outputs/tests/structural_v46.json and prints a pass/fail table.
+Writes outputs/tests/structural_v47.json and prints a pass/fail table.
 """
 import json, math, sys
 from pathlib import Path
@@ -18,13 +18,13 @@ sys.path.insert(0, str(ROOT / "src"))
 from tiltrotor.fem import solve_cantilever_beam  # noqa: E402
 
 G = 9.81
-MASS, N_ULT, N_LIM = 4.93, 6.0, 4.0
+MASS, N_ULT, N_LIM = 5.25, 6.0, 4.0
 E_CF, SIG_CF = 120e3, 500.0            # MPa (roll-wrapped carbon tube, flexural)
 E_PLA, SIG_PLA_PERIM, SIG_PLA_LAYER, G_PLA = 3000.0, 50.0, 25.0, 1100.0
 RHO_CF = 1.6e-3                        # g/mm3
 B, C, SKIN = 2000.0, 200.0, 0.8
-SPARS = [(14.0, 12.0), (12.0, 10.0)]   # OD, ID
-BOOM = (18.0, 16.0); BOOM_L = 1020.0 - 435.0     # cantilever aft of the rear spar (Y 435) to the boom end
+SPARS = [(22.0, 20.0), (20.0, 18.0)]   # OD, ID
+BOOM = (25.0, 23.0); BOOM_L = 1020.0 - 435.0     # cantilever aft of the rear spar (Y 435) to the boom end
 STAB = dict(span=840.0, c_root=100.0, c_tip=100.0, tc=0.14, rod=5.0)
 FIN = dict(h=250.0, c_root=100.0, c_tip=100.0, tc=0.14, rod=5.0)
 V_MAX, RHO = 25.0, 1.225
@@ -52,7 +52,7 @@ def wing_test():
     front_alone = M_root * (SPARS[0][0] / 2) / I_tube(*SPARS[0])
     return dict(load_case="n=%g ultimate, elliptical" % N_ULT, root_moment_Nm=M_root / 1e3, tip_deflection_mm=tip, tip_deflection_1g_mm=tip / N_ULT,
                 EI_share=share, stress_MPa=sig, front_spar_alone_MPa=front_alone,
-                margin_carbon=SIG_CF / max(sig["14x12"], sig["12x10"]), margin_skin=SIG_PLA_LAYER / sig["skin"], margin_front_alone=SIG_CF / front_alone)
+                margin_carbon=SIG_CF / max(v for k, v in sig.items() if k != "skin"), margin_skin=SIG_PLA_LAYER / sig["skin"], margin_front_alone=SIG_CF / front_alone)
 
 def boom_test(BOOM=BOOM):
     I = I_tube(*BOOM); EI = E_CF * I
@@ -105,7 +105,7 @@ def controls_test():
     return out
 
 def landing_test():
-    v = 1.5; leg_L, od, idd = 280.0, 8.0, 6.0; n_legs = 4
+    v = 1.5; leg_L, od, idd = 280.0, 12.0, 10.0; n_legs = 4
     E_k = 0.5 * MASS * v ** 2                                 # J
     # legs as cantilever springs bending under the vertical load (splayed 15 deg -> component)
     I = I_tube(od, idd); k_leg = 3 * E_CF * I / leg_L ** 3    # N/mm at the tip, bending
@@ -126,9 +126,9 @@ def main():
     for k, v in res["boom_options"].items():
         print("  boom %-6s f1 %.0f Hz, stress %.0f MPa (margin %.1f), tail deflection %.1f mm, tube mass %.0f g/955 mm" % (
             k, v["f1_Hz"], v["stress_MPa"], v["margin"], v["deflection_mm"], RHO_CF * math.pi / 4 * (float(k.split("x")[0])**2 - float(k.split("x")[1])**2) * 955))
-    (out / "structural_v46.json").write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
+    (out / "structural_v47.json").write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
     w = res["wing"]; print("WING  n=6: root M %.0f N m, tip defl %.0f mm (1 g: %.0f), spars %.0f/%.0f MPa, skin %.1f MPa -> margins carbon %.2f, skin %.2f, front alone %.2f" % (
-        w["root_moment_Nm"], w["tip_deflection_mm"], w["tip_deflection_1g_mm"], w["stress_MPa"]["14x12"], w["stress_MPa"]["12x10"], w["stress_MPa"]["skin"], w["margin_carbon"], w["margin_skin"], w["margin_front_alone"]))
+        w["root_moment_Nm"], w["tip_deflection_mm"], w["tip_deflection_1g_mm"], w["stress_MPa"]["22x20"], w["stress_MPa"]["20x18"], w["stress_MPa"]["skin"], w["margin_carbon"], w["margin_skin"], w["margin_front_alone"]))
     b = res["boom"]; print("BOOM  %.0f MPa (margin %.1f), defl %.1f mm, f1 %.0f Hz vs 1/rev %.0f Hz (ratio %.2f)" % (b["stress_MPa"], b["margin"], b["deflection_mm"], b["f1_Hz"], b["rotor_1rev_Hz"], b["f1_over_1rev"]))
     t = res["tail"]; print("STAB  30 N: rod %.0f MPa, skin %.1f MPa, defl %.1f mm, margin %.1f | FIN 20 N hand: rod %.0f MPa, skin %.1f MPa, tip %.1f mm, margin %.1f (gust side load %.1f N)" % (
         t["stab"]["rod_MPa"], t["stab"]["skin_MPa"], t["stab"]["deflection_mm"], t["stab"]["margin"], t["fin"]["rod_MPa"], t["fin"]["skin_MPa"], t["fin"]["tip_deflection_mm"], t["fin"]["margin"], t["fin"]["gust_side_load_N"]))

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Longitudinal / lateral check of the v46 configuration (tail v4 loop) with AeroSandbox's vortex-lattice method.
+"""Longitudinal / lateral check of the v47 configuration (loop tail, thick carbon, MFE 5020 pusher, 5.25 kg) with AeroSandbox's vortex-lattice method.
 
 Geometry (Fusion frame -> ASB: x aft from the old pod nose, y span, z up): wing SD7062 2000 x 200 at +3 deg (LE 335,
 z 31.25), Pi-tail v2: H-stab NACA0012 100/79.3 x 880 (LE 958.5 root / 979.2 tip, chord line z 261.5, +1 deg built in),
 loop tail: stab NACA0014 c100 x 840 (LE 958.5) and fins c100 z 9.3..262 at y +-420 (R70 corners ignored). ASB's VLM has no flap model, so a control deflection d is applied as a twist of the surface panel by tau*d
 (tau 0.52 for the 25 % aileron, 0.58 for the 30-37 % elevator/rudder). The pod's destabilising moment is added
-analytically (Munk, k2-k1 = 0.9). Writes outputs/tests/vlm_v46.json.
+analytically (Munk, k2-k1 = 0.9). Writes outputs/tests/vlm_v47.json.
 """
 import json, math, sys
 from pathlib import Path
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 V = float(sys.argv[1]) if len(sys.argv) > 1 else 15.0          # cruise speed m/s
 XREF = float(sys.argv[2]) / 1e3 if len(sys.argv) > 2 else 0.391  # CG, mm from the old pod nose
-RHO, MASS = 1.225, 4.93
+RHO, MASS = 1.225, 5.25
 S, C, B = 0.4, 0.2, 2.0
 CL_CRUISE = MASS * 9.81 / (0.5 * RHO * V**2 * S)
 TAU_A, TAU_E, TAU_R = 0.52, 0.58, 0.58
@@ -39,7 +39,7 @@ def airplane(i_tail_deg, d_elev=0.0, d_ail=0.0, d_rud=0.0):
         fins.append(asb.Wing(name="fin_%s" % ("R" if s > 0 else "L"), symmetric=False, xsecs=[
             asb.WingXSec(xyz_le=[0.9585, s * 0.420, 0.0093], chord=0.100, twist=tr, airfoil=sym),
             asb.WingXSec(xyz_le=[0.9585, s * 0.420, 0.262], chord=0.100, twist=tr, airfoil=sym)]))
-    return asb.Airplane(name="recon_v46", xyz_ref=[XREF, 0, 0.02], s_ref=S, c_ref=C, b_ref=B, wings=[wing, stab] + fins)
+    return asb.Airplane(name="recon_v47", xyz_ref=[XREF, 0, 0.02], s_ref=S, c_ref=C, b_ref=B, wings=[wing, stab] + fins)
 
 def run(ap, alpha, beta=0.0, p=0.0, q=0.0, r=0.0):
     op = asb.OperatingPoint(velocity=V, alpha=alpha, beta=beta, p=p, q=q, r=r)
@@ -75,7 +75,7 @@ def main():
     roll = math.degrees(-Clda * math.radians(20) / Clp * 2 * V / B) if Clp else None
     res["lateral"] = dict(Cnb=Cnb, Clb=Clb, Clda=Clda, Cnda=Cnda, Cndr=Cndr, Clp=Clp, roll_rate_deg_s_20deg=roll)
     print("lateral: Cnb %+.4f (>0 ok), Clb %+.4f (<0 ok), Clda %.3f, Cnda %+.4f, Cndr %+.4f, Clp %+.3f -> roll %.0f deg/s at 20 deg" % (Cnb, Clb, Clda, Cnda, Cndr, Clp, roll))
-    (out / ("vlm_v46_V%.0f_cg%.0f.json" % (V, XREF * 1e3))).write_text(json.dumps(res, indent=1), encoding="utf-8")
+    (out / ("vlm_v47_V%.0f_cg%.0f.json" % (V, XREF * 1e3))).write_text(json.dumps(res, indent=1), encoding="utf-8")
 
 if __name__ == "__main__":
     main()
