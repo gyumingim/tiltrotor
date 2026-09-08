@@ -1,0 +1,73 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fusion 정적 응력 설정표</title>
+<style>
+:root{--ink:#1f2a33;--muted:#5c6b76;--line:#d5dde3;--bg:#f7f8f9;--card:#fff;--navy:#1d4e6e;--steel:#2f6f8f;--amber:#c7791f;--red:#a8402f;--ok:#2f7d4f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"Malgun Gothic","Segoe UI",system-ui,sans-serif;font-size:14.5px;line-height:1.6}
+header{background:var(--navy);color:#fff;padding:24px 32px}header h1{margin:0 0 4px;font-size:22px;font-weight:600}header p{margin:0;opacity:.85}
+main{max-width:1100px;margin:0 auto;padding:22px 28px 60px}h2{font-size:18px;color:var(--navy);margin:30px 0 8px;border-bottom:2px solid var(--line);padding-bottom:5px}h3{font-size:15px;color:var(--steel);margin:16px 0 6px}
+p,li{max-width:88ch}.scroll{overflow-x:auto;margin:8px 0}table{border-collapse:collapse;width:100%;font-size:13.5px;background:var(--card)}th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}th{background:#eef2f5;color:var(--navy);font-weight:600;white-space:nowrap}
+.case{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--steel);border-radius:6px;padding:12px 16px;margin:14px 0}.case h3{margin-top:0}.note{border-left:4px solid var(--amber);background:#fff8ee;padding:8px 12px;margin:10px 0;max-width:92ch}
+.warn{border-left:4px solid var(--red);background:#fdf0ee;padding:8px 12px;margin:10px 0;max-width:92ch}code{background:#eef2f5;padding:1px 5px;border-radius:3px;font-size:13px}ol li{margin:4px 0}.kv td:first-child{width:22%;font-weight:600;color:var(--navy)}
+</style></head><body>
+<header><h1>Fusion 정적 응력(Static Stress) 설정표 — 어디에 힘이 세게 걸리는가</h1><p>정찰 VTOL 쿼드플레인 · Fusion 문서 "제목 없음" v43 · 2026-09-08 · 케이스 5개, 각 10분</p></header>
+<main>
+<p>Fusion API에는 시뮬레이션 기능이 없어 스터디는 UI에서 직접 만들어야 합니다. 아래 표의 몸체·면은 모델에서 측정한 좌표(Y 뒤로, x 스팬, z 위, mm)로 적어 두었으니 그대로 클릭하면 됩니다. 하중 크기는 근사식으로 이미 잡아둔 설계 하중이고, 기준값은 PLA 인쇄물 강도(결 방향 50 MPa, 층 사이 25 MPa)에 안전율 1.5를 나눈 값입니다.</p>
+
+<h2>0. 공통 준비</h2>
+<ol>
+<li><b>작업공간</b>: 디자인 → 시뮬레이션 → 새 스터디 → <b>정적 응력</b>.</li>
+<li><b>몸체 선택</b>: 브라우저에서 케이스에 적힌 몸체만 눈(가시성)을 켜고 나머지는 끕니다. 시뮬레이션에서는 숨긴 몸체가 해석에서 빠집니다. 문서에 숨겨진 옛 몸체(old_*, old6_*, old7_*)와 플레이스홀더(servo_*, pushrod_*, horn_*, disc_*, motor_*)는 반드시 꺼 두세요. 146개를 다 넣으면 접촉 계산 때문에 메시가 안 끝납니다.</li>
+<li><b>재료</b> (스터디 재료 → 라이브러리에 PLA·카본이 없으면 ABS를 복제해 값만 고침):
+<div class="scroll"><table class="kv"><tr><td>PLA (인쇄물)</td><td>탄성계수 3000 MPa, 포아송비 0.36, 밀도 1.24 g/cm³, 항복 50 MPa. 몸체: pod_wing_v5, hstab, fin_R/L, elevator, rudder, clamp_leg_*, mount_lift_*, foot_*, nacelle_*, saddle_*</td></tr>
+<tr><td>카본 튜브·봉</td><td>탄성계수 120 000 MPa(롤랩 굴곡), 포아송비 0.30, 밀도 1.6 g/cm³, 항복 500 MPa. 몸체: 날개 스파 2개(14×12, 12×10), spar_hstab_5mm, spar_fin_5mm_R/L, hinge_rod_*, boom_R/L_18x16, leg_*</td></tr></table></div></li>
+<li><b>접촉</b>: 접촉 관리자 → 자동 접촉 → 전부 <b>본디드</b>(스파–구멍, 클램프–붐은 실제로 접착/체결). 틈 허용 0.3 mm 이상으로 잡아야 0.15 mm 여유 구멍이 붙습니다.</li>
+<li><b>메시</b>: 기본 메시에 국부 세밀화 2 mm를 필렛·구멍·모서리에. 크레딧이 되면 적응형 세밀화 2회.</li>
+<li><b>결과 보기</b>: 응력(von Mises) 최대점 위치 + 변위. 아래 "볼 곳"과 비교해 보세요.</li>
+</ol>
+<div class="warn"><b>해석값을 그대로 믿으면 안 되는 이유</b>: 모델은 통짜 PLA 솔리드인데 실제 부품은 0.8~1.2 mm 스킨 + 5 % 내부입니다. 솔리드 해석은 <b>위치는 맞게 짚지만 응력·변위 값은 낙관적</b>(대략 2~4배)입니다. 특히 날개 토막은 스팬을 세워서 출력하므로 스팬 방향 굽힘이 층 사이(25 MPa)를 가로지릅니다. 그래서 날개 스킨 기준값을 17 MPa로 잡았습니다. 값이 의심되면 같은 하중을 절반 두께의 껍질(셸) 모델로 한 번 더 돌리는 게 맞습니다.</div>
+
+<h2>1. 케이스</h2>
+
+<div class="case"><h3>A. 날개 6 g 기동 (극한 하중)</h3>
+<div class="scroll"><table class="kv">
+<tr><td>몸체</td><td>pod_wing_v5 (PLA), 날개 스파 카본 튜브 2개 (있으면 켜기), aileron_R/L은 꺼도 됨</td></tr>
+<tr><td>고정</td><td>포드 바깥 원통면 1개 (NURBS 2157 cm², x ±50, Y −130~770). 포드를 통째로 잡는 셈이라 날개 굽힘엔 문제없음</td></tr>
+<tr><td>하중</td><td><b>힘(Force)</b> +z 방향 <b>145 N</b>을 날개 스킨 면 2개(각 3596 cm², x −1000~−40 / 40~1000, 위아래를 한 면이 감쌈)에 각각 → 합 290 N = 6 × 4.93 kg × 9.81. 압력은 위아래가 상쇄되므로 쓰지 말 것</td></tr>
+<tr><td>볼 곳</td><td>① 몸통–날개 접합 필렛(R33) 뒷전 끝(Y 535~565, x ±35~75) ② 스파 구멍 벽 뿌리 쪽(x ±50~150, Y 363~377 / 429~441) ③ 에일러론 절개 모서리(x ±750, Y 485)</td></tr>
+<tr><td>기준</td><td>PLA 스킨 ≤ 17 MPa(층 사이), 필렛·구멍 벽 ≤ 33 MPa, 카본 스파 ≤ 330 MPa; 팁 변위 ≤ 60 mm (근사식: 스파 188/161 MPa, 스킨 9 MPa, 팁 51 mm)</td></tr></table></div></div>
+
+<div class="case"><h3>B. 수평꼬리 30 N (2 g 꼬리 하중)</h3>
+<div class="scroll"><table class="kv">
+<tr><td>몸체</td><td>hstab (PLA), spar_hstab_5mm (카본). elevator_R/L·hinge_rod_elevator는 켜면 더 실제적(본디드로 붙음)</td></tr>
+<tr><td>고정</td><td>하면의 핀 포켓 천장면 2개 (x 412~428 / −428~−412, Y 983~1058, z ≈ 259, 1° 기운 면). 이 면이 핀 상단에 얹힌다</td></tr>
+<tr><td>하중</td><td>힘 −z <b>15 N</b>을 스킨 면 2개(각 550 cm², x 0~440 / −440~0)에 각각 → 합 30 N. 반대 방향(+z)도 한 번</td></tr>
+<tr><td>볼 곳</td><td>① 스파 구멍(Ø5.3, Y 1000~1005) 벽, 특히 핀 안쪽 x ±400~412 ② 포켓 모서리 ③ 엘리베이터 리세스(Y 1025~1028) 뒷전 근처 얇은 부분</td></tr>
+<tr><td>기준</td><td>PLA ≤ 33 MPa, 카본 ≤ 330 MPa, 중앙 처짐 ≤ 25 mm (근사식: 로드 89 MPa, 스킨 4.8 MPa, 처짐 22 mm)</td></tr></table></div></div>
+
+<div class="case"><h3>C. 핀 옆하중 20 N (손으로 잡거나 돌풍)</h3>
+<div class="scroll"><table class="kv">
+<tr><td>몸체</td><td>fin_R (핀+포드 한 몸체, PLA), spar_fin_5mm_R (카본). rudder_R은 꺼도 됨</td></tr>
+<tr><td>고정</td><td>붐 구멍 4면 (평면 4개: x 411 / x 429 / z −8.8 / z 9.5, Y 893~1021). 붐이 포드를 잡는 자리</td></tr>
+<tr><td>하중</td><td>힘 −x(안쪽) <b>20 N</b>을 핀 스킨 면(NURBS 314 cm², x 413~427, z 14~259)에. 상단 집중이 아니라 면 전체에 퍼지므로 근사식(끝 하중)보다 완만함. 끝 하중을 흉내 내려면 핀 상단 30 mm를 분할선으로 나눠 그 면에만 걸 것</td></tr>
+<tr><td>볼 곳</td><td>① 붐 구멍 네 모서리와 포드–핀 이음(Y 940~1020, z 10~35) ② 스파 구멍 상단(z 240~253) ③ 서보 포켓 벽(Y 964~987, z 11~34)</td></tr>
+<tr><td>기준</td><td>PLA ≤ 33 MPa, 팁 변위 ≤ 20 mm (근사식: 로드 146 MPa, 스킨 8.6 MPa, 팁 14 mm)</td></tr></table></div></div>
+
+<div class="case"><h3>D. 착륙 충격 444 N (1.5 m/s, 9 g, 다리 1개)</h3>
+<div class="scroll"><table class="kv">
+<tr><td>몸체</td><td>clamp_leg_FR (PLA), leg_FR (카본 Ø8), foot_FR (PLA), boom_R_18x16 (카본)</td></tr>
+<tr><td>고정</td><td>boom_R 양 끝면 (Y 65, Y 1020). 붐이 길어 클램프 자리엔 영향 없음</td></tr>
+<tr><td>하중</td><td>힘 +z <b>444 N</b>을 foot_FR 바닥면에. 다리가 15° 벌어져 있으니 x 방향 성분은 자동으로 클램프에 비틀림으로 들어감</td></tr>
+<tr><td>볼 곳</td><td>① 클램프 원통면(Ø18 붐 자리) 끝 모서리 ② 클램프–다리 구멍 ③ 다리 뿌리(카본 234 MPa, 여유 2.1이라 제일 빠듯한 곳)</td></tr>
+<tr><td>기준</td><td>PLA 클램프 ≤ 33 MPa, 카본 다리 ≤ 330 MPa (근사식: 다리 234 MPa, 클램프 111 N)</td></tr></table></div></div>
+
+<div class="case"><h3>E. 호버 모터 마운트 18 N (1.5 g 한 로터)</h3>
+<div class="scroll"><table class="kv">
+<tr><td>몸체</td><td>mount_lift_FR (PLA), nacelle_FR (PLA, 있으면), boom_R_18x16 (카본)</td></tr>
+<tr><td>고정</td><td>boom_R 양 끝면</td></tr>
+<tr><td>하중</td><td>힘 +z <b>18 N</b>을 마운트 윗면(평면 9 cm², z 12.3)에 + 모멘트 0.3 N·m(z축, 모터 반토크)</td></tr>
+<tr><td>볼 곳</td><td>마운트–붐 접합면 모서리. 마운트는 플레이스홀더 3 mm 판이라 값보다 "붐 위 어느 자리가 받는지"만 보면 됨</td></tr>
+<tr><td>기준</td><td>PLA ≤ 33 MPa</td></tr></table></div></div>
+
+<h2>2. 결과 기록</h2>
+<p>케이스마다 <b>최대 von Mises 위치(좌표)·값, 최대 변위, 스크린샷</b>을 저에게 주시면 근사식과 비교해서 어디를 두껍게/얇게 할지 정리하겠습니다. 위치가 예상("볼 곳")과 다르면 그게 제일 중요한 정보입니다.</p>
+<div class="note">참고: 같은 해석을 저장소 도구(CalculiX + gmsh, <code>fem3d.py</code>)로도 돌릴 수 있습니다. Fusion 결과와 비교용으로 필요하면 말씀해 주세요.</div>
+</main></body></html>
