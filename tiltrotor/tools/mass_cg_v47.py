@@ -12,12 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 PLA, SKIN, INFILL = 1.24e-3, 0.8, 0.05   # g/mm3, mm, -
 
 # ---- non-printed items: (name, mass g, Y centroid mm, z) — assumptions marked A ----
-BATTERY_Y = float(sys.argv[1]) if len(sys.argv) > 1 else 70.0     # battery centre; 6S2P 21700 pack is 140 long -> 0..140 fits from Y 0
+BATTERY_Y = float(sys.argv[1]) if len(sys.argv) > 1 else 60.0     # battery centre; 6S2P 21700 pack is 140 long -> 0..140 fits from Y 0
 ITEMS = [
     ("battery 6S2P 21700 Li-ion 8.4 Ah (850 g)", 850, BATTERY_Y, 0.0),
-    ("camera 60x60 gimbal (behind the battery)", 100, 185.0, -10.0),
-    ("FC + GPS + RX + telemetry", 150, 315.0, 0.0),
-    ("ESC x5 + PDB + wiring", 180, 420.0, 5.0),
+    ("camera 60x60 gimbal (Y 130-220, belly window)", 100, 175.0, -5.0),
+    ("FC + GPS + RX + telemetry (FC Y 380-440 under the wing, IMU near CG)", 150, 410.0, -15.0),
+    ("ESC x5 + PDB + wiring (Y 225-285, floor)", 180, 255.0, -25.0),
     ("pusher motor Makeflyeasy 5020 (A: 230 g, spec not found online)", 230, 789.0, 0.0),
     ("pusher prop 17 in + spinner", 60, 830.0, 0.0),
     ("lift motors 4 x 4010 380 KV (80 g)", 320, 391.0, 41.0),   # front 97 / rear 685 symmetric about the CG
