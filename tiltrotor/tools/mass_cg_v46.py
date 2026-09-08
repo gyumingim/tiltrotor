@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Mass and CG re-tally of the Fusion v45 configuration (tail v3 slim).
+"""Mass and CG re-tally of the Fusion v46 configuration (tail v4 loop) (tail v3 slim).
 
 Printed PLA parts: mass = 1.24 g/cm3 x (skin 0.8 mm x outer area + 5 % of the interior + solid ends), from the body
-volumes/areas read out of the Fusion document (outputs/fusion/v45_bodies.json, written by fz_dump_bodies.py).
+volumes/areas read out of the Fusion document (outputs/fusion/v46_bodies.json, written by fz_dump_bodies.py).
 Non-printed items (carbon, motors, electronics, battery) from the decided/assumed list below. Frame: Fusion Y aft from
 the old pod nose (wing LE 335, design CG 391 = 28 % chord), z up.
 """
@@ -51,7 +51,7 @@ def printed(bodies):
     return out
 
 def main():
-    data = json.loads((ROOT / "outputs" / "fusion" / "v45_bodies.json").read_text(encoding="utf-8"))
+    data = json.loads((ROOT / "outputs" / "fusion" / "v46_bodies.json").read_text(encoding="utf-8"))
     parts = printed(data["bodies"])
     rows = [(p["name"], p["g"], p["y"], p["z"]) for p in parts] + ITEMS
     M = sum(r[1] for r in rows); Y = sum(r[1] * r[2] for r in rows) / M; Z = sum(r[1] * r[3] for r in rows) / M
@@ -64,7 +64,7 @@ def main():
     print("battery centre needed for CG 391: Y %.0f (now %.0f) -> battery %s" % (y_need, yb, "moves %+.0f mm" % (y_need - yb)))
     for p in sorted(parts, key=lambda p: -p["g"])[:12]:
         print("  %-26s %6.0f g  Y %6.0f" % (p["name"], p["g"], p["y"]))
-    (ROOT / "outputs" / "fusion" / "mass_cg_v45.json").write_text(json.dumps(dict(total_g=M, pla_g=pla, cg_y=Y, cg_z=Z, battery_y_for_391=y_need,
+    (ROOT / "outputs" / "fusion" / "mass_cg_v46.json").write_text(json.dumps(dict(total_g=M, pla_g=pla, cg_y=Y, cg_z=Z, battery_y_for_391=y_need,
         printed=parts, items=ITEMS), indent=1, ensure_ascii=False), encoding="utf-8")
 
 if __name__ == "__main__":
