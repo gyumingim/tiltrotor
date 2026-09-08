@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Can it fly? Whole-aircraft feasibility of the v47 configuration (loop tail, thick carbon, Ø25 booms, MFE 5020 pusher).
 
-Pulls together: mass/CG (outputs/fusion/mass_cg_v47.json), VLM stability/trim (outputs/tests/vlm_v47.json), structural
+Pulls together: mass/CG (outputs/fusion/mass_cg_v50.json), VLM stability/trim (outputs/tests/vlm_v47.json), structural
 margins (outputs/tests/structural_v47.json), NeuralFoil section polars (SD7062 with the 5 mm TE), a drag build-up,
 momentum-theory hover, and the APC-family prop model of mission_propulsion_v20 for the pusher. Writes
 outputs/tests/flight_feasibility_v47.json and outputs/flight_feasibility_v47.html (+ docs/ copy).
@@ -59,7 +59,7 @@ def cd0_items(M, faired_legs, folding):
 
 
 def main():
-    mass = json.loads((ROOT / "outputs" / "fusion" / "mass_cg_v47.json").read_text(encoding="utf-8"))
+    mass = json.loads((ROOT / "outputs" / "fusion" / "mass_cg_v50.json").read_text(encoding="utf-8"))
     vlm = json.loads((ROOT / "outputs" / "tests" / "vlm_v47.json").read_text(encoding="utf-8"))
     st = json.loads((ROOT / "outputs" / "tests" / "structural_v47.json").read_text(encoding="utf-8"))
     M = mass["total_g"] / 1000.0; W = M * G; CG = mass["cg_y"]
