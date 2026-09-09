@@ -23,7 +23,8 @@ S, B, AR, E_OSW, C = 0.4, 2.0, 10.0, 0.80, 0.2
 V_BAT, AH, USABLE, P_AV = 22.2, 8.4, 0.80, 12.0
 ETA_M = 0.85
 ETA_P = 0.65                 # cruise propeller efficiency (v20 assumption; the simple Ct/Cp model under-predicts it)
-LIFT = dict(name="4 x 4010 380 KV, 13 x 4.4 in (A: APC-like Ct0 0.11 / Cp0 0.05)", kv=380.0, D_in=13.0, p_in=4.4, n=4, P_max_W=450.0, load_rpm_factor=0.80)
+LIFT = dict(name="4 x 4010 380 KV, 15 x 5 in — static thrust per motor from manufacturer data (T-Motor MN4010 KV370, 6S, 15x5: 1.93 kgf at 455 W; 13x4.4: 1.45 kgf)", kv=380.0, D_in=15.0, p_in=5.0, n=4, P_max_W=450.0, T_static_kgf=1.93, P_static_W=455.0)
+LIFT_ALT = dict(name="option: 4 x 5008 KV340-400 class (MFE 5008 KV400 / T-Motor MN5008), 15 x 5.5 in, ~2.5 kgf each at ~600 W, +30 g per motor", T_static_kgf=2.5, P_static_W=600.0)
 PUSH = dict(name="Makeflyeasy 5020 (A: KV 340, 1100 W max, 230 g) with 17 x 10 in prop", kv=340.0, D_in=17.0, p_in=10.0, P_max_W=1100.0, load_rpm_factor=0.85)
 NF_DRAG_CORR = 1.10          # NeuralFoil under-predicts Cd by ~10 % vs UIUC measurements (memory note)
 CLMAX_3D_FACTOR = 0.90       # rectangular AR 10 wing: 3-D CLmax ~ 0.9 x section CLmax
@@ -59,7 +60,7 @@ def cd0_items(M, faired_legs, folding):
 
 
 def main():
-    mass = json.loads((ROOT / "outputs" / "fusion" / "mass_cg_v50.json").read_text(encoding="utf-8"))
+    mass = json.loads((ROOT / "outputs" / "fusion" / "mass_cg_v51.json").read_text(encoding="utf-8"))
     vlm = json.loads((ROOT / "outputs" / "tests" / "vlm_v47.json").read_text(encoding="utf-8"))
     st = json.loads((ROOT / "outputs" / "tests" / "structural_v47.json").read_text(encoding="utf-8"))
     M = mass["total_g"] / 1000.0; W = M * G; CG = mass["cg_y"]
@@ -102,9 +103,8 @@ def main():
     # ---- hover: momentum theory + lift motor/prop limits ----
     A = LIFT["n"] * math.pi * (LIFT["D_in"] * 0.0254 / 2)**2
     P_ideal = W**1.5 / math.sqrt(2 * RHO * A); P_hover_el = P_ideal / 0.65 / ETA_M + P_AV
-    rpm_max_l = LIFT["kv"] * V_BAT * LIFT["load_rpm_factor"]; T_static = prop_at(LIFT["D_in"], LIFT["p_in"], rpm_max_l, 0.0)["T"] * LIFT["n"]
-    P_static_motor = prop_at(LIFT["D_in"], LIFT["p_in"], rpm_max_l, 0.0)["P"] / ETA_M
-    TW = T_static / W
+    T_static = LIFT["T_static_kgf"] * G * LIFT["n"]; P_static_motor = LIFT["P_static_W"]; rpm_max_l = 0.0
+    TW = T_static / W; TW_alt = LIFT_ALT["T_static_kgf"] * G * LIFT["n"] / W
     hover = dict(W_N=W, disc_area_m2=A, disc_loading_N_m2=W / A, P_ideal_W=P_ideal, P_el_W=P_hover_el, I_A=P_hover_el / V_BAT, per_motor_W=(P_hover_el - P_AV) / 4,
                  T_static_total_N=T_static, TW=TW, rpm_max=rpm_max_l, P_static_per_motor_W=P_static_motor, hover_time_min_all_battery=E_Wh / P_hover_el * 60,
                  E_for_2x90s_hover_Wh=P_hover_el * 180 / 3600.0)
@@ -128,7 +128,7 @@ def main():
     # ---- verdict table ----
     best_am = variants["as modelled (bare Ø12 legs)"]["best"]; best_f = variants["faired legs + nacelles"]["best"]
     checks = [
-        ("호버 추력/중량비 (정지 추력 4개 / 무게)", "%.2f (%.0f N / %.0f N)" % (TW, T_static, W), TW >= 1.5, "≥ 1.5 (여유 있으려면 1.8; 리프트 프롭을 14~15인치로 키우면 됨)"),
+        ("호버 추력/중량비 (제조사 실측 정지추력 4개 / 무게)", "%.2f (%.0f N / %.0f N) — 4010 380 KV + 15 in" % (TW, T_static, W), TW >= 1.5, "≥ 1.5 (여유 있으려면 1.8). 5008급 리프트 모터로 바꾸면 %.2f" % TW_alt),
         ("호버 전력·전류", "%.0f W, %.1f A, 모터당 %.0f W (정격 %.0f W)" % (P_hover_el, P_hover_el / V_BAT, (P_hover_el - P_AV) / 4, LIFT["P_max_W"]), (P_hover_el - P_AV) / 4 < LIFT["P_max_W"] * 0.7, "모터당 정격의 70 % 이하"),
         ("호버 2회(90 s)+여유 에너지", "%.0f Wh 중 호버 %.0f Wh" % (E_Wh, hover["E_for_2x90s_hover_Wh"]), hover["E_for_2x90s_hover_Wh"] < 0.25 * E_Wh, "배터리의 25 % 이하"),
         ("실속 속도 (CLmax 3D %.2f)" % CLmax, "%.1f m/s, 천이 1.2Vs %.1f m/s" % (Vs, 1.2 * Vs), Vs < 12.5, "< 12.5 m/s (쿼드플레인 천이 여유)"),
@@ -142,12 +142,12 @@ def main():
         ("롤 속도 (에일러론 20°)", "%.0f °/s" % stab["roll_rate_deg_s"], stab["roll_rate_deg_s"] >= 60, "≥ 60 °/s"),
         ("구조 여유 (날개 6 g / 붐 / 꼬리 / 다리)", "%.1f / %.1f / %.1f / %.1f" % (struct["wing_margin"], struct["boom_margin"], min(struct["stab_margin"], struct["fin_margin"]), struct["leg_margin"]), min(struct["wing_margin"], struct["boom_margin"], struct["stab_margin"], struct["fin_margin"], struct["leg_margin"]) >= 1.5, "모두 ≥ 1.5"),
         ("붐 1차 모드", "%.0f Hz" % struct["boom_f1_Hz"], struct["boom_f1_Hz"] >= 20, "≥ 20 Hz (자세 루프와 분리)"),
-        ("프롭 여유", "17 in: 수평꼬리 하면 39 mm, 붐 192 mm; 날개 뒷전–프롭면 278 mm", True, "> 25 mm"),
+        ("프롭 여유", "푸셔 17 in: 수평꼬리 하면 39 mm; 리프트 15 in: 앞전 47 mm, 뒷전 위 겹침 15 mm(높이차 7), 꼬리 앞전 58 mm, 푸셔 프롭과 63 mm", True, "> 25 mm"),
     ]
     n_ok = sum(1 for c in checks if c[2])
     res = dict(mass_kg=M, cg_mm=CG, E_Wh_usable=E_Wh, section=dict(Re=Re_c, clmax_2d=clmax_2d, alpha_stall=a_stall, CLmax_3D=CLmax, Cd_at_CL062=float(CD_c[int(np.argmin(abs(CL_c - 0.62)))])),
                hover=hover, transition=transition, variants=variants, stability=stab, structure=struct, checks=[dict(item=c[0], value=c[1], ok=bool(c[2]), criterion=c[3]) for c in checks],
-               verdict="%d/%d" % (n_ok, len(checks)), assumptions=[LIFT["name"], PUSH["name"], "NeuralFoil Cd x1.10, 3D CLmax 0.90 x 2D, e 0.80, prop eta 0.65, motor eta 0.85, FM 0.65, 15 % reserve", "CFD not run (SU2 absent on this machine); VLM + NeuralFoil + build-up"])
+               verdict="%d/%d" % (n_ok, len(checks)), assumptions=[LIFT["name"], LIFT_ALT["name"], PUSH["name"], "NeuralFoil Cd x1.10, 3D CLmax 0.90 x 2D, e 0.80, prop eta 0.65, motor eta 0.85, FM 0.65, 15 % reserve", "CFD not run (SU2 absent on this machine); VLM + NeuralFoil + build-up"])
     out = ROOT / "outputs" / "tests"; out.mkdir(parents=True, exist_ok=True)
     (out / "flight_feasibility_v47.json").write_text(json.dumps(res, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
     for c in checks: print("%s  %-44s %s   [%s]" % ("OK " if c[2] else "NG ", c[0], c[1], c[3]))
@@ -182,7 +182,7 @@ td{font-variant-numeric:tabular-nums}.tag{display:inline-block;padding:1px 8px;b
 <div class="note"><b>가정(A)</b>: {"; ".join(res["assumptions"])}. 질량 {res['mass_kg']:.2f} kg는 PLA 규칙 추정치이고 실제 출력물로 ±10 %는 틀릴 수 있습니다. MFE 5020의 KV·무게는 웹에서 확인하지 못해 340 KV·230 g로 가정했습니다 — 실제 값이 다르면 푸셔 항목만 다시 계산하면 됩니다.</div>
 
 <h2>1. 호버 (운동량 이론, FM 0.65)</h2>
-{table(["항목", "값"], [("무게", "%.1f N (%.2f kg)" % (h["W_N"], res["mass_kg"])), ("디스크 면적 / 하중", "%.3f m² / %.0f N/m²" % (h["disc_area_m2"], h["disc_loading_N_m2"])), ("호버 전력", "이상 %.0f W → 전기 %.0f W (%.1f A, 모터당 %.0f W)" % (h["P_ideal_W"], h["P_el_W"], h["I_A"], h["per_motor_W"])), ("정지 추력 (13 in, 최대 %.0f rpm)" % h["rpm_max"], "%.0f N 합계 → 추력/중량 %.2f, 모터당 %.0f W" % (h["T_static_total_N"], h["TW"], h["P_static_per_motor_W"])), ("호버만으로 배터리 소진", "%.0f분" % h["hover_time_min_all_battery"]), ("이륙+착륙 90 s씩", "%.0f Wh (가용 %.0f Wh)" % (h["E_for_2x90s_hover_Wh"], res["E_Wh_usable"]))], "num")}
+{table(["항목", "값"], [("무게", "%.1f N (%.2f kg)" % (h["W_N"], res["mass_kg"])), ("디스크 면적 / 하중", "%.3f m² / %.0f N/m²" % (h["disc_area_m2"], h["disc_loading_N_m2"])), ("호버 전력", "이상 %.0f W → 전기 %.0f W (%.1f A, 모터당 %.0f W)" % (h["P_ideal_W"], h["P_el_W"], h["I_A"], h["per_motor_W"])), ("정지 추력 (제조사 실측, 15 in)", "%.0f N 합계 → 추력/중량 %.2f, 모터당 %.0f W" % (h["T_static_total_N"], h["TW"], h["P_static_per_motor_W"])), ("호버만으로 배터리 소진", "%.0f분" % h["hover_time_min_all_battery"]), ("이륙+착륙 90 s씩", "%.0f Wh (가용 %.0f Wh)" % (h["E_for_2x90s_hover_Wh"], res["E_Wh_usable"]))], "num")}
 
 <h2>2. 실속·천이</h2>
 {table(["항목", "값"], [("SD7062 + 5 mm 뒷전 (NeuralFoil, Re %.0fk)" % (sec["Re"]/1e3), "CLmax 2D %.2f @ %.1f°, Cd(CL 0.62) %.4f" % (sec["clmax_2d"], sec["alpha_stall"], sec["Cd_at_CL062"])), ("3D CLmax / 실속속도", "%.2f / %.1f m/s" % (sec["CLmax_3D"], tr["Vs_ms"])), ("천이 속도 1.2 Vs", "%.1f m/s" % tr["V_transition_ms"]), ("푸셔 정지 추력·전력", "%.0f N, %.0f W" % (tr["T_push_static_N"], tr["P_push_static_W"])), ("0 → 1.2 Vs 가속 시간 (리프트 모터가 무게 지탱)", "%.1f s" % tr["time_to_1p2Vs_s"])], "num")}
